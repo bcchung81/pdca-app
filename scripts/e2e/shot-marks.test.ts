@@ -1,10 +1,13 @@
-// 페이지 안 작업(shot-marks.mjs): 실명 가림(글 노드·요소 경계를 넘는 일치), 파일 올리기 단계, 모달 창 위 번호 표기. 정적 HTML + 헤드리스 Chrome, Chrome이 없으면 건너뜀. 시험 데이터는 모두 가상.
+// 페이지 안 작업(shot-marks.mjs): 실명 가림(글 노드·요소 경계를 넘는 일치), 파일 올리기 단계, 모달 창 위 번호 표기,
+// 영상 모드(녹화 중 가림·허용 클릭 실행 검사·장면 녹화 shot-video.mjs). 정적 HTML + 헤드리스 Chrome, Chrome이 없으면 건너뜀(녹화는 ffmpeg도). 시험 데이터는 모두 가상.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { applyMasks, drawMarks, runStep } from "./shot-marks.mjs";
+import { applyMasks, drawMarks, liveMaskScript, runStep } from "./shot-marks.mjs";
+import { startScene, videoLaunchArgs } from "./shot-video.mjs";
 
 const chromePath = "/Applications/Google Chrome.app";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -109,4 +112,145 @@ test("모달 창이 열려 있어도 번호 표기: 표기는 최상위 층(popo
       assert.equal(await drawMarks(page, [{ n: 5, target: { css: "#under" } }], "modal"), 1);
     },
   );
+});
+
+test("녹화 중 가림: 나중에 그려진 글·속성도 가리고, 도구 층([data-shot-overlay])은 안 건드림", { skip }, async () => {
+  await withPage("<p id=a>홍길동 과장</p><div id=box></div>", async (page) => {
+    await page.evaluate(liveMaskScript([["홍길동", "이가상"]]));
+    await page.evaluate(liveMaskScript([["홍길동", "이가상"]])); // 두 번 불러도 한 번만 설치
+    assert.equal(await page.textContent("#a"), "이가상 과장");
+    await page.evaluate(() => {
+      const d = document.createElement("div");
+      d.id = "ans";
+      d.innerHTML = "<p>담당 <b>홍</b>길동 차장이 보낸 답</p><span title='홍길동'>x</span>";
+      document.getElementById("box")!.append(d);
+      const o = document.createElement("div");
+      o.setAttribute("data-shot-overlay", "");
+      o.textContent = "홍길동";
+      document.documentElement.append(o);
+    });
+    await page.waitForTimeout(50);
+    assert.equal(await page.textContent("#ans p"), "담당 이가상 차장이 보낸 답");
+    assert.equal(await page.getAttribute("#ans span", "title"), "이가상");
+    assert.equal(await page.textContent("[data-shot-overlay]"), "홍길동");
+    await page.evaluate(() => { document.querySelector("#ans p b")!.textContent = "홍길동"; });
+    await page.waitForTimeout(50);
+    assert.match((await page.textContent("#ans p"))!, /이가상/);
+    assert.doesNotMatch((await page.textContent("#ans p"))!, /홍길동/);
+  });
+});
+
+/** 커서·녹화 없이 runStep의 영상 모드 클릭 검사만 보는 가짜 장면 */
+const stubScene = () => ({ pendingCancel: false, clicks: [] as string[], event() {}, async click(loc: { click: () => Promise<void> }, label: string) { this.clicks.push(label); await loc.click(); }, async step() {}, async type() {} });
+
+test("영상 모드 허용 클릭(실행 때): 이름·자리·확인 창 「취소」를 다시 확인", { skip }, async () => {
+  await withPage(
+    `<section aria-label="AI 작성지원"><button onclick="this.dataset.hit=1">실적 반영 요청</button></section>
+     <button id=out onclick="this.dataset.hit=1">질문 보내기</button>
+     <button id=ok onclick="document.getElementById('d').showModal()">확정(원장 반영)</button><button id=other>취소</button>
+     <dialog id=d><button onclick="this.closest('dialog').close()">취소</button><button id=yes>확정</button></dialog>`,
+    async (page) => {
+      const scene = stubScene();
+      await runStep(page, { click: "실적 반영 요청", allow: "assist-send" }, { scene });
+      assert.equal(await page.getAttribute("section button", "data-hit"), "1");
+      // AI 작성지원 밖의 같은 이름 단추는 거부(누르지 않음)
+      await assert.rejects(runStep(page, { click: "질문 보내기", allow: "assist-send" }, { scene }), /안에 없음/);
+      assert.equal(await page.getAttribute("#out", "data-hit"), null);
+      // 허용 목록 밖 이름·영상 모드 밖 allow·절대 금지 단추
+      await assert.rejects(runStep(page, { click: "질문 보내기", allow: "assist-apply" }, { scene }), /허용되지 않은/);
+      await assert.rejects(runStep(page, { click: "실적 반영 요청", allow: "assist-send" }), /허용되지 않은/);
+      await assert.rejects(runStep(page, { click: "확정" }, { scene }), /누를 수 없는/);
+      // 「확정(원장 반영)」 뒤에는 열린 확인 창 안 「취소」만
+      await runStep(page, { click: "확정(원장 반영)" }, { scene });
+      assert.equal(scene.pendingCancel, true);
+      await assert.rejects(runStep(page, { click: { css: "#out" } }, { scene }), /취소」만/);
+      await runStep(page, { click: "취소" }, { scene });
+      assert.equal(await page.evaluate(() => (document.getElementById("d") as HTMLDialogElement).open), false);
+      assert.equal(scene.pendingCancel, false);
+      // 영상 전용 단계는 장면 없이 실행하면 오류
+      await assert.rejects(runStep(page, { at: 1 }), /영상 모드/);
+    },
+  );
+});
+
+const ffmpegOk = spawnSync("ffmpeg", ["-version"]).status === 0;
+test("장면 녹화: 2880×1800 30fps mp4 두 벌 + events.json, 대기 구간 압축·사건 시각·표기", { skip: skip || (!ffmpegOk && "ffmpeg 없음") }, async () => {
+  const out = mkdtempSync(join(tmpdir(), "shotvideo-"));
+  const browser = await chromium.launch({ channel: "chrome", args: videoLaunchArgs() });
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    const page = await ctx.newPage();
+    await page.setContent(`<body style="font:15px sans-serif;padding:40px"><button id=b>보내기 예시</button> <span id=n>홍길동</span>
+      <script>document.getElementById('b').onclick=()=>setTimeout(()=>{const p=document.createElement('p');p.id='ans';p.textContent='답: 홍길동 담당';document.body.append(p)},2500)</script></body>`);
+    const marks = [{ n: 1, target: { css: "#b" } }];
+    const scene = await startScene(page, { name: "T1", out, marks, maskPairs: [["홍길동", "이가상"]], maxMs: 1000 });
+    await runStep(page, { at: 0.3 }, { scene });
+    await runStep(page, { mark: [1] }, { scene });
+    await runStep(page, { click: { css: "#b" } }, { scene });
+    await runStep(page, { unmark: "all" }, { scene });
+    await runStep(page, { waitAi: { until: { css: "#ans" }, label: "AI 답" } }, { scene });
+    await runStep(page, { hover: { css: "#ans" } }, { scene });
+    assert.equal(await page.textContent("#ans"), "답: 이가상 담당");
+    await runStep(page, { dragSelect: { css: "#ans" } }, { scene });
+    assert.match(await page.evaluate(() => String(getSelection())), /이가상/);
+    const r = await scene.finish();
+    const doc = JSON.parse(readFileSync(join(out, "T1.events.json"), "utf8"));
+    assert.deepEqual([doc.scene, doc.video, doc.size, doc.viewport, doc.fps], ["T1", "T1.mp4", { w: 2880, h: 1800 }, { w: 1440, h: 900 }, 30]);
+    assert.deepEqual(doc.events.map((e: { kind: string }) => e.kind), ["mark", "click", "unmark", "wait", "hover", "drag"]);
+    assert.ok(doc.events[5].rect.w > 0);
+    const wait = doc.events[3];
+    assert.ok(wait.rawMs > 1000 && wait.toMs - wait.fromMs === 1000, JSON.stringify(wait));
+    assert.ok(doc.events[0].t >= 300 && doc.events[0].rect.w > 0);
+    assert.ok(doc.events[4].t >= wait.toMs);
+    const probe = (f: string) => spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=width,height,r_frame_rate,pix_fmt,codec_name:format=duration", "-of", "json", f], { encoding: "utf8" }).stdout;
+    const cut = JSON.parse(probe(join(out, "T1.mp4"))), raw = JSON.parse(probe(join(out, "raw", "T1.mp4")));
+    assert.deepEqual([cut.streams[0].codec_name, cut.streams[0].width, cut.streams[0].height, cut.streams[0].r_frame_rate, cut.streams[0].pix_fmt], ["h264", 2880, 1800, "30/1", "yuv420p"]);
+    assert.ok(Math.abs(Number(cut.format.duration) * 1000 - doc.durationMs) < 40, `${cut.format.duration} vs ${doc.durationMs}`);
+    assert.ok(Math.abs(Number(raw.format.duration) * 1000 - r.rawMs) < 40);
+    assert.ok(Number(raw.format.duration) * 1000 - doc.durationMs > wait.rawMs - 1000 - 80);
+    assert.equal(existsSync(join(out, "raw", ".frames-T1")), false);
+  } finally { await browser.close(); }
+});
+
+test("허용 클릭 shape-preview(실행 때): 「다른 모양으로」 패널 안 「안 만들기 · …」만 누름", { skip }, async () => {
+  await withPage(
+    `<section aria-label="다른 모양으로"><button onclick="this.dataset.hit=1">안 만들기 · 1~2분</button></section><button id=out>안 만들기 · 1분</button>`,
+    async (page) => {
+      const scene = stubScene();
+      await runStep(page, { click: "안 만들기", allow: "shape-preview" }, { scene });
+      assert.equal(await page.getAttribute("section button", "data-hit"), "1");
+      await page.evaluate(() => document.querySelector("section")!.remove());
+      await assert.rejects(runStep(page, { click: "안 만들기", allow: "shape-preview" }, { scene }), /안에 없음/);
+    },
+  );
+});
+
+test("문서 시작부터 가림(addInitScript): 처음 받은 HTML의 실명도 그려지기 전에 바뀜", { skip }, async () => {
+  const browser = await chromium.launch({ channel: "chrome" });
+  try {
+    const ctx = await browser.newContext();
+    await ctx.addInitScript(liveMaskScript([["홍길동", "이가상"]]));
+    const page = await ctx.newPage();
+    await page.route("http://shot.test/", (r: { fulfill: (o: object) => Promise<void> }) => r.fulfill({ contentType: "text/html; charset=utf-8", body: "<title>홍길동</title><p id=a>담당 홍길동 차장</p><script>window.seen=document.getElementById('a').textContent</script><p id=b title='홍길동'>x</p>" }));
+    await page.goto("http://shot.test/");
+    assert.equal(await page.textContent("#a"), "담당 이가상 차장");
+    assert.equal(await page.getAttribute("#b", "title"), "이가상");
+    assert.equal(await page.evaluate(() => (window as unknown as { seen: string }).seen), "담당 이가상 차장"); // 바로 뒤 스크립트가 읽을 때 이미 가려짐
+  } finally { await browser.close(); }
+});
+
+test("장면 녹화: 안쪽 스크롤로 표기 대상이 화면 밖으로 나가면 상자를 끔(가장자리에 붙여 그리지 않음)", { skip: skip || (!ffmpegOk && "ffmpeg 없음") }, async () => {
+  const out = mkdtempSync(join(tmpdir(), "shotvideo-"));
+  const browser = await chromium.launch({ channel: "chrome", args: videoLaunchArgs() });
+  try {
+    const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage();
+    await page.setContent(`<div id=box style="height:600px;overflow:auto"><p id=top>위 글</p><div style="height:3000px"></div><p id=low>아래 글</p></div>`);
+    const scene = await startScene(page, { name: "T2", out, marks: [{ n: 2, target: { css: "#top" } }] });
+    await runStep(page, { mark: [2] }, { scene });
+    await runStep(page, { scroll: { css: "#low" } }, { scene });
+    assert.equal(await page.locator("[data-shot-marks] [data-n]").count(), 0);
+    await scene.finish();
+    const ev = JSON.parse(readFileSync(join(out, "T2.events.json"), "utf8")).events;
+    assert.deepEqual(ev.map((e: { kind: string; moved?: boolean }) => [e.kind, Boolean(e.moved)]), [["mark", false], ["scroll", false], ["unmark", true]]);
+  } finally { await browser.close(); }
 });

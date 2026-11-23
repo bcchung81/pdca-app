@@ -2,18 +2,21 @@
 // 인자 없이 부르면 주요 화면 전부, 인자로 [["pmo","/cards","이름", { click, key, type, eval, full }], ...] JSON을 주면 그 화면만(eval = 찍기 전에 페이지에서 실행할 글 — 예: 접힌 상자 열기). 폭·높이는 VW·VH(기본 1440×900).
 // 인자는 계획 객체({ out, team, track, assign, fixtures, shots })나 @파일경로도 받습니다 — 단계(steps)·번호 표기(marks)·실명 자동 가림. 계약: data/manual/dept-user/shots-plan-contract.md
 // 접속 주소는 E2E_BASE(기본 http://localhost:3000). --plan-only면 계획 검증과 「DB에 만들 것/지울 것」만 출력하고 끝냄(DB·브라우저에 닿지 않음).
+// 계획에 video({ out, voice, speedup })가 있으면 화면마다 스크린샷 대신 장면 클립을 녹화합니다(shot-video.mjs — mp4 두 벌 + events.json).
+// 문장 기준 at({ s, plus })은 video.voice 폴더의 <장면>.json 나레이션 시각으로 풉니다 — 파일이 없으면 멈춤(--no-voice면 그 at을 건너뛰고 리허설).
 // 브라우저 콘솔 오류·경고도 함께 출력합니다. 끝나면 시험 계정이 만든 데이터(작성본·점검표·카드 전용 자료·AI 기록) → 담당 지정 → 계정 순으로 지우고 표로 보입니다.
 import { chromium } from "playwright-core";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { currentPeriod } from "../../lib/cards/view.ts";
 import { guardProduction } from "../lib/db-target.ts";
-import { CARD_PSEUDO, SHOT_USERS, UID_RE, cleanupTable, formatWrites, loadPlan, parseCardRef, personMaskPairs, planWrites, validatePlan } from "./shot-plan.mjs";
+import { CARD_PSEUDO, NO_VOICE, SHOT_USERS, UID_RE, VIDEO_SCALE, VIDEO_VIEWPORT, VIDEO_WAIT_MAX_MS, cleanupTable, formatWrites, loadPlan, parseCardRef, personMaskPairs, planWrites, resolveAt, validatePlan } from "./shot-plan.mjs";
 import { inspectionRow } from "./shot-fixtures.mjs";
-import { applyMasks, drawMarks, runStep } from "./shot-marks.mjs";
+import { applyMasks, drawMarks, liveMaskScript, runStep } from "./shot-marks.mjs";
+import { startScene, videoLaunchArgs } from "./shot-video.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const DEFAULT = [
@@ -38,7 +41,17 @@ const DEFAULT = [
 // 계획은 DB에 닿기 전에 검증(금지어 클릭 등) — 잘못되면 아무것도 만들지 않고 멈춤
 const listArg = process.argv.slice(2).find((a) => !a.startsWith("--"));
 const plan = listArg ? loadPlan(listArg) : { shots: DEFAULT };
-const planErrors = validatePlan(plan, { fileExists: (p) => existsSync(resolve(ROOT, p)) });
+/** 장면 나레이션 문장(<video.voice>/<장면>.json의 sentences) — 없으면 null */
+const voiceOf = (scene) => {
+  const f = plan.video?.voice ? resolve(ROOT, plan.video.voice, `${scene}.json`) : null;
+  return f && existsSync(f) ? JSON.parse(readFileSync(f, "utf8")).sentences ?? null : null;
+};
+const allErrors = validatePlan(plan, { fileExists: (p) => existsSync(resolve(ROOT, p)), voice: voiceOf });
+// 나레이션 없음은 --plan-only·--no-voice(리허설)에서 경고만
+const NO_VOICE_OK = process.argv.includes("--plan-only") || process.argv.includes("--no-voice");
+const voiceWarnings = NO_VOICE_OK ? allErrors.filter((e) => e.startsWith(NO_VOICE)) : [];
+const planErrors = allErrors.filter((e) => !voiceWarnings.includes(e));
+if (voiceWarnings.length) console.log(`[경고] 나레이션이 없어 문장 기준 at을 못 푸는 장면(그 at은 건너뜀):\n${voiceWarnings.map((e) => `- ${e}`).join("\n")}`);
 const PERIOD = currentPeriod();
 
 // 미리보기: 여기서 끝냄 — 아래의 운영 DB 보호·DB 클라이언트·폴더 만들기·브라우저는 이 줄 뒤에만 있음
@@ -54,9 +67,11 @@ const BASE = (process.env.E2E_BASE ?? "http://localhost:3000").replace(/\/+$/, "
 const TRACK_COOKIE = "pdca_track"; // lib/tracks/index.ts TRACK_COOKIE와 같음(track-switch.tsx는 encodeURIComponent로 씀)
 const MATERIAL_BUCKET = "card-materials"; // app/(app)/cards/materials-actions.ts — 경로는 {cards.uid}/{무작위}{확장자}
 const shots = plan.shots;
-const OUT = plan.out ? (isAbsolute(plan.out) ? plan.out : resolve(ROOT, plan.out)) : (process.env.E2E_SHOTS ?? join(tmpdir(), "pdca-e2e-shots"));
+const VIDEO = plan.video ?? null; // 영상 녹화 모드
+const outDir = VIDEO?.out ?? plan.out;
+const OUT = outDir ? (isAbsolute(outDir) ? outDir : resolve(ROOT, outDir)) : (process.env.E2E_SHOTS ?? join(tmpdir(), "pdca-e2e-shots"));
 
-const DEFAULT_VIEWPORT = { width: Number(process.env.VW ?? 1440), height: Number(process.env.VH ?? 900) };
+const DEFAULT_VIEWPORT = VIDEO ? VIDEO_VIEWPORT : { width: Number(process.env.VW ?? 1440), height: Number(process.env.VH ?? 900) };
 const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
 // 가림용 가상 이름(저장소에는 실명을 적지 않음 — 진짜 이름은 실행할 때 DB에서 읽음)
 const PSEUDO = ["김가온", "이나래", "박다솜", "최라온", "정마루", "한소람", "오두리", "윤하늘", "강보람", "임새롬"];
@@ -74,8 +89,10 @@ async function del(email) {
 }
 let browser;
 // email이 없으면 로그인하지 않는 세션(anon)
-async function session(email) {
-  const ctx = await browser.newContext({ viewport: DEFAULT_VIEWPORT, deviceScaleFactor: 1, locale: "ko-KR" });
+async function session(email, maskPairs = []) {
+  const ctx = await browser.newContext({ viewport: DEFAULT_VIEWPORT, deviceScaleFactor: VIDEO ? VIDEO_SCALE : 1, locale: "ko-KR" });
+  // 영상: 모든 문서의 시작부터 가림(장면 안에서 문서가 바뀌어도 실명이 한 프레임도 그려지지 않게)
+  if (VIDEO && maskPairs.length) await ctx.addInitScript(liveMaskScript(maskPairs));
   if (plan.track) await ctx.addCookies([{ name: TRACK_COOKIE, value: encodeURIComponent(plan.track), url: BASE }]);
   const page = await ctx.newPage();
   page.on("console", async (m) => {
@@ -245,21 +262,41 @@ try {
     }
   }
 
-  browser = await chromium.launch({ channel: "chrome", headless: true });
+  browser = await chromium.launch({ channel: "chrome", headless: true, args: VIDEO ? videoLaunchArgs() : [] });
   const pages = {};
   for (const [who, rawPath, name, rawOpts] of shots) {
     if (!pages[who]) {
-      if (who === "anon") pages[who] = await session(null);
-      else { userIds[who] ??= await ensureUser(...users[who]); pages[who] = await session(users[who][0]); }
+      if (who === "anon") pages[who] = await session(null, maskPairs);
+      else { userIds[who] ??= await ensureUser(...users[who]); pages[who] = await session(users[who][0], maskPairs); }
     }
     const page = pages[who];
     const path = subst(rawPath);
     const opts = rawOpts ? JSON.parse(subst(JSON.stringify(rawOpts))) : undefined;
     if (opts?.viewport) await page.setViewportSize(opts.viewport);
-    await page.goto(BASE + path, { waitUntil: "networkidle" });
+    if (!opts?.stay) await page.goto(BASE + path, { waitUntil: "networkidle" }); // stay(영상 모드): 앞 장면 화면을 이어서
     if (opts?.click) { await page.getByRole("button", { name: opts.click }).first().click(); await page.waitForTimeout(1200); }
     if (opts?.eval) { await page.evaluate(opts.eval); await page.waitForTimeout(500); }
     if (opts?.key) { await page.keyboard.press(opts.key); await page.waitForTimeout(500); if (opts.type) { await page.keyboard.type(opts.type); await page.waitForTimeout(400); } }
+    if (VIDEO) {
+      // 영상: 가림을 먼저 적용하고 녹화 시작(녹화 중 새로 그려지는 글도 계속 가림) → 단계 → 클립·사건 목록
+      await applyMasks(page, maskPairs);
+      const scene = await startScene(page, { name, out: OUT, marks: opts?.marks ?? [], maskPairs, maxMs: VIDEO.speedup?.maxMs ?? VIDEO_WAIT_MAX_MS });
+      try {
+        const sentences = voiceOf(name);
+        for (const step of opts?.steps ?? []) {
+          if ("seedInspection" in step) await seedInspection(step.seedInspection);
+          else if ("at" in step) {
+            const sec = resolveAt(step.at, sentences);
+            if (sec === null) console.log(`[at 건너뜀] ${name} ${JSON.stringify(step.at)} — 나레이션 없음`);
+            else await runStep(page, { at: sec }, { root: ROOT, scene });
+          } else await runStep(page, step, { root: ROOT, scene });
+        }
+      } catch (e) { await scene.abort(); throw e; }
+      const r = await scene.finish();
+      failedMarks += scene.failedMarks;
+      console.log(`녹화 ${name} ${r.size.w}×${r.size.h} ${(r.durationMs / 1000).toFixed(1)}초(원본 ${(r.rawMs / 1000).toFixed(1)}초, 프레임 ${r.frames}장, 사건 ${r.events.length}개)`);
+      continue;
+    }
     for (const step of opts?.steps ?? []) {
       if ("seedInspection" in step) await seedInspection(step.seedInspection);
       else await runStep(page, step, { root: ROOT });

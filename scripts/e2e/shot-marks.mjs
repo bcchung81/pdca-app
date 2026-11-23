@@ -2,9 +2,9 @@
 // 계획 모양과 안전 규칙(클릭 금지어)은 shot-plan.mjs, 이 파일은 실행만 합니다. 계약: data/manual/dept-user/shots-plan-contract.md
 // DB에 쓰는 단계 seedInspection은 실행기(shots.mjs)가 맡고 여기로 오지 않습니다.
 import { basename, resolve } from "node:path";
-import { CLICK_ALLOW } from "./shot-plan.mjs";
+import { CLICK_ALLOW, VIDEO_ALLOW, VIDEO_STEPS, allowNamePattern, neverClick } from "./shot-plan.mjs";
 
-/** 대상 → 보이는 요소 중 nth번째(기본 0) locator. 글자 일치는 부분 일치가 기본(exact: true면 정확히) */
+/** 대상 → 보이는 요소 중 nth번째(기본 0) locator. 글자 일치는 부분 일치가 기본(exact: true면 정확히). page 대신 locator를 주면 그 안에서 찾음 */
 export function resolveTarget(page, t) {
   const o = { exact: t.exact === true };
   let loc;
@@ -43,14 +43,45 @@ const union = (rs) => {
   return { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, h: Math.max(...rs.map((r) => r.y + r.h)) - y };
 };
 
-/** 단계 하나 실행. ctx.root = upload 파일 경로의 기준(저장소 루트) */
+/** 대상을 사람이 읽는 이름으로(영상 사건의 label) */
+export const targetLabel = (v) => (typeof v === "string" ? v : v.name ?? v.text ?? v.label ?? v.title ?? v.placeholder ?? v.css ?? "");
+
+/**
+ * 단계 하나 실행. ctx.root = upload 파일 경로의 기준(저장소 루트), ctx.scene = 영상 모드 장면(shot-video.mjs startScene — 없으면 스크린샷 모드).
+ * 영상 모드: 클릭·입력은 가짜 커서로 보이고 사건을 기록, 허용 클릭(allow)과 「확정(원장 반영)」 뒤 「취소」를 실행 때도 다시 확인
+ */
 export async function runStep(page, step, ctx = {}) {
-  const [k, v] = Object.entries(step)[0];
+  const k = "click" in step ? "click" : Object.keys(step)[0], v = step[k];
+  const scene = ctx.scene;
+  if (VIDEO_STEPS.includes(k)) {
+    if (!scene) throw new Error(`영상 모드(video)에서만 쓰는 단계: ${k}`);
+    return scene.step(k, v);
+  }
   if (k === "click") {
-    // 금지어 예외 이름(「확정(원장 반영)」)은 정확히 그 이름의 단추만
-    const loc = typeof v === "string" ? page.getByRole("button", { name: v, exact: CLICK_ALLOW.includes(v.trim()) }).filter({ visible: true }).first() : resolveTarget(page, v);
-    await loc.click();
+    const name = typeof v === "string" ? v.trim() : v.name?.trim();
+    const allow = step.allow ? VIDEO_ALLOW[step.allow] : null;
+    if (step.allow && (!scene || !allow || !allow.names.includes(name))) throw new Error(`허용되지 않은 클릭: ${step.allow} ${name}`);
+    if (scene && neverClick(targetLabel(v))) throw new Error(`누를 수 없는 클릭: ${targetLabel(v)}`);
+    const cancel = Boolean(scene?.pendingCancel);
+    if (cancel && name !== "취소") throw new Error(`「확정(원장 반영)」 뒤에는 확인 창 「취소」만 누를 수 있음: ${targetLabel(v)}`);
+    // 금지어 예외 이름(「확정(원장 반영)」)·허용 클릭·확인 창 「취소」는 정확히 그 이름의 단추만
+    const exact = Boolean(allow) || cancel || (typeof v === "string" && CLICK_ALLOW.includes(name));
+    const scope = cancel ? page.locator("dialog[open]") : page; // 확인 창 「취소」는 열린 창 안에서만 찾음
+    const loc = allow
+      ? scope.getByRole("button", { name: allowNamePattern(allow, name), exact: true }).filter({ visible: true }).nth(typeof v === "string" ? 0 : (v.nth ?? 0))
+      : typeof v === "string" ? scope.getByRole("button", { name: v, exact }).filter({ visible: true }).first() : resolveTarget(scope, exact ? { ...v, exact: true } : v);
+    // 허용 단추는 제자리(AI 작성지원·도구줄 안)에 있어야 하고, 「취소」는 열린 확인 창 안의 것이어야 함
+    const where = cancel ? "dialog[open]" : allow?.within;
+    if (where && !(await loc.evaluate((el, sel) => Boolean(el.closest(sel)), where))) throw new Error(`단추가 ${where} 안에 없음: ${name}`);
+    if (scene) await scene.click(loc, targetLabel(v));
+    else await loc.click();
+    if (scene) scene.pendingCancel = name === "확정(원장 반영)";
     await page.waitForTimeout(800);
+  } else if (k === "dblclick") {
+    const loc = resolveTarget(page, v);
+    if (scene) await scene.click(loc, targetLabel(v), { double: true });
+    else await loc.dblclick();
+    await page.waitForTimeout(500);
   } else if (k === "eval") {
     // 글을 돌려주면 로그에 남김(예: 찾을 대상이 없을 때 'no-need')
     const r = await page.evaluate(v);
@@ -58,13 +89,19 @@ export async function runStep(page, step, ctx = {}) {
     await page.waitForTimeout(500);
   }
   else if (k === "wait") await page.waitForTimeout(v);
-  else if (k === "reload") await page.reload({ waitUntil: "networkidle" });
+  else if (k === "reload") {
+    if (scene) throw new Error("영상 모드에서는 reload를 쓰지 않음(새 문서가 가림 전에 그려질 수 있음)");
+    await page.reload({ waitUntil: "networkidle" });
+  }
   else if (k === "waitFor") await resolveTarget(page, v).waitFor({ state: "visible", timeout: 15000 });
   else if (k === "scrollTo") await resolveTarget(page, v).evaluate((el) => el.scrollIntoView({ block: "center", inline: "center" }));
-  else if (k === "key") { await page.keyboard.press(v); await page.waitForTimeout(500); }
-  else if (k === "dragSelect") await dragSelect(page, v);
-  else if (k === "type") { await page.keyboard.type(v); await page.waitForTimeout(400); }
-  else if (k === "upload") await upload(page, v, ctx);
+  else if (k === "key") { scene?.event("key", { label: v }); await page.keyboard.press(v); await page.waitForTimeout(500); }
+  else if (k === "dragSelect") await dragSelect(page, v, scene);
+  else if (k === "type") {
+    if (scene) await scene.type(v);
+    else await page.keyboard.type(v);
+    await page.waitForTimeout(400);
+  } else if (k === "upload") { await upload(page, v, ctx); scene?.event("upload", { label: basename(v.file) }); }
   else throw new Error(`알 수 없는 단계: ${k}`);
 }
 
@@ -90,8 +127,8 @@ export async function upload(page, spec, { root = process.cwd() } = {}) {
   await page.waitForTimeout(500);
 }
 
-/** 마우스로 글(또는 요소)을 실제로 끌어 선택: down → move → up. spec = { text } | 대상 */
-export async function dragSelect(page, spec) {
+/** 마우스로 글(또는 요소)을 실제로 끌어 선택: down → move → up. spec = { text } | 대상. scene(영상 모드)이 있으면 가짜 커서가 시작점으로 간 뒤 끝점까지 따라감 */
+export async function dragSelect(page, spec, scene) {
   let from, to;
   if (spec.text) {
     // 보이는 글 노드에서 그 글 부분만 Range로 잡아 첫 줄 왼쪽 끝 ~ 마지막 줄 오른쪽 끝 좌표를 얻음
@@ -120,6 +157,7 @@ export async function dragSelect(page, spec) {
     if (!b) throw new Error(`끌어 선택할 요소가 안 보임: ${JSON.stringify(spec)}`);
     from = [b.x + 2, b.y + 2]; to = [b.x + b.width - 2, b.y + b.height - 2];
   }
+  if (scene) { await scene.drag(from, to, spec.text ?? targetLabel(spec)); await page.waitForTimeout(500); return; }
   await page.mouse.move(from[0], from[1]);
   await page.mouse.down();
   await page.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, { steps: 6 });
@@ -134,56 +172,96 @@ export async function dragSelect(page, spec) {
  */
 export async function applyMasks(page, pairs) {
   if (!pairs.length) return 0;
-  return page.evaluate((prs) => {
-    const map = new Map(prs);
-    const keys = [...map.keys()].filter(Boolean).sort((a, b) => b.length - a.length);
-    if (!keys.length) return 0;
-    const re = new RegExp(keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g");
-    let n = 0;
-    const sub = (s) => s.replace(re, (m) => { n += 1; return map.get(m); });
-    // 글 노드를 문서 순서로 모아, 같은 블록 조상 안에서 이어진 것끼리 한 묶음으로(한 줄 글이 단어마다 다른 요소로 쪼개져 있어도 찾도록)
-    const isBlock = (el) => { const d = getComputedStyle(el).display; return d !== "inline" && d !== "inline-block"; };
-    const blockOf = (node) => { let e = node.parentElement; while (e && e !== document.body && !isBlock(e)) e = e.parentElement; return e; };
-    const runs = [];
-    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  return page.evaluate(maskDom, pairs);
+}
+
+/**
+ * applyMasks의 페이지 안 본체(문자열로 페이지에 넘기므로 바깥 변수를 쓰지 않음). roots = 바꿀 범위(기본 document.body) — 녹화 중 가림(liveMaskScript)은 바뀐 곳만 넘김
+ */
+function maskDom(prs, roots) {
+  roots = roots ?? [document.body];
+  const map = new Map(prs);
+  const keys = [...map.keys()].filter(Boolean).sort((a, b) => b.length - a.length);
+  if (!keys.length) return 0;
+  const re = new RegExp(keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g");
+  let n = 0;
+  const sub = (s) => s.replace(re, (m) => { n += 1; return map.get(m); });
+  // 글 노드를 문서 순서로 모아, 같은 블록 조상 안에서 이어진 것끼리 한 묶음으로(한 줄 글이 단어마다 다른 요소로 쪼개져 있어도 찾도록)
+  const isBlock = (el) => { const d = getComputedStyle(el).display; return d !== "inline" && d !== "inline-block"; };
+  const blockOf = (node) => { let e = node.parentElement; while (e && e !== document.body && !isBlock(e)) e = e.parentElement; return e; };
+  const runs = [];
+  for (const root of roots) {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let t = w.nextNode(); t; t = w.nextNode()) {
-      if (/^(SCRIPT|STYLE)$/.test(t.parentElement?.tagName ?? "")) continue;
+      if (/^(SCRIPT|STYLE)$/.test(t.parentElement?.tagName ?? "") || t.parentElement?.closest("[data-shot-overlay],[data-shot-marks]")) continue;
       const b = blockOf(t), last = runs[runs.length - 1];
       if (last && last.block === b) last.nodes.push(t); else runs.push({ block: b, nodes: [t] });
     }
-    for (const { nodes } of runs) {
-      const starts = [], ends = [];
-      let joined = "";
-      for (const t of nodes) { starts.push(joined.length); joined += t.data; ends.push(joined.length); }
-      const hits = [];
-      for (const m of joined.matchAll(re)) hits.push([m.index, m.index + m[0].length, map.get(m[0])]);
-      // 뒤에서부터 적용: 원래 길이로 잰 시작 오프셋은 앞쪽 노드가 안 흔들림
-      for (let h = hits.length - 1; h >= 0; h--) {
-        const [s, e, rep] = hits[h];
-        n += 1;
-        let first = true;
-        for (let i = 0; i < nodes.length; i++) {
-          const a = starts[i], b = ends[i];
-          if (b <= s || a >= e) continue;
-          const d = nodes[i].data;
-          const head = first ? d.slice(0, s - a) + rep : "";
-          const tail = e < b ? d.slice(e - a) : "";
-          nodes[i].data = head + tail;
-          first = false;
-        }
+  }
+  for (const { nodes } of runs) {
+    const starts = [], ends = [];
+    let joined = "";
+    for (const t of nodes) { starts.push(joined.length); joined += t.data; ends.push(joined.length); }
+    const hits = [];
+    for (const m of joined.matchAll(re)) hits.push([m.index, m.index + m[0].length, map.get(m[0])]);
+    // 뒤에서부터 적용: 원래 길이로 잰 시작 오프셋은 앞쪽 노드가 안 흔들림
+    for (let h = hits.length - 1; h >= 0; h--) {
+      const [s, e, rep] = hits[h];
+      n += 1;
+      let first = true;
+      for (let i = 0; i < nodes.length; i++) {
+        const a = starts[i], b = ends[i];
+        if (b <= s || a >= e) continue;
+        const d = nodes[i].data;
+        const head = first ? d.slice(0, s - a) + rep : "";
+        const tail = e < b ? d.slice(e - a) : "";
+        nodes[i].data = head + tail;
+        first = false;
       }
     }
-    for (const el of document.querySelectorAll("[title],[aria-label],[placeholder],[alt]")) {
-      for (const a of ["title", "aria-label", "placeholder", "alt"]) {
-        const v = el.getAttribute(a);
-        if (v) { const s = sub(v); if (s !== v) el.setAttribute(a, s); }
+  }
+  const within = (sel) => roots.flatMap((r) => [...(r.matches?.(sel) ? [r] : []), ...r.querySelectorAll(sel)]);
+  for (const el of within("[title],[aria-label],[placeholder],[alt]")) {
+    for (const a of ["title", "aria-label", "placeholder", "alt"]) {
+      const v = el.getAttribute(a);
+      if (v) { const s = sub(v); if (s !== v) el.setAttribute(a, s); }
+    }
+  }
+  for (const el of within("input,textarea")) {
+    if (el.value) { const s = sub(el.value); if (s !== el.value) { el.value = s; if (el.hasAttribute("value")) el.setAttribute("value", s); } }
+  }
+  return n;
+}
+
+/**
+ * 녹화 중 가림: 페이지에서 실행할 글(page.evaluate). DOM이 바뀔 때마다(MutationObserver — 그리기 전에 돎) 바뀐 곳의 블록 조상만 다시 가림.
+ * 나중에 그려지는 AI 답·목록도 가려지고, 도구가 붙인 커서·번호 표기([data-shot-overlay]·[data-shot-marks])는 건드리지 않음. 한 문서에 한 번만 설치
+ */
+export function liveMaskScript(pairs) {
+  return `(${liveMasks.toString()})(${JSON.stringify(pairs)}, ${maskDom.toString()})`;
+}
+function liveMasks(prs, mask) {
+  if (window.__shotLiveMasks || !prs.length) return;
+  window.__shotLiveMasks = true;
+  const OURS = "[data-shot-overlay],[data-shot-marks]";
+  const lift = (e) => { while (e && e !== document.body && e.parentElement && getComputedStyle(e).display.startsWith("inline")) e = e.parentElement; return e; };
+  const obs = new MutationObserver((recs) => {
+    const roots = new Set();
+    for (const r of recs) {
+      // 붙은 노드만(떼어 낸 것은 볼 것 없음), 글·속성 바뀜은 그 요소
+      for (const x of r.type === "childList" ? r.addedNodes : [r.target]) {
+        const el = x.nodeType === 1 ? x : x.parentElement;
+        if (el && el.isConnected && !el.closest(OURS)) roots.add(lift(el));
       }
     }
-    for (const el of document.querySelectorAll("input,textarea")) {
-      if (el.value) { const s = sub(el.value); if (s !== el.value) { el.value = s; if (el.hasAttribute("value")) el.setAttribute("value", s); } }
-    }
-    return n;
-  }, pairs);
+    const list = [...roots].filter((r) => ![...roots].some((o) => o !== r && o.contains(r)));
+    if (list.length) mask(prs, list);
+    obs.takeRecords(); // 방금 가림으로 생긴 기록은 버림(되풀이 막기)
+  });
+  // 문서 시작(addInitScript)에서도 돌도록: 아직 body가 없으면 지금 있는 것만, 관찰은 document 전체(파서가 붙이는 노드도 그리기 전에 가림)
+  const start = document.body ?? document.documentElement;
+  if (start) mask(prs, [start]);
+  obs.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["title", "aria-label", "placeholder", "alt", "value"] });
 }
 
 /**
@@ -221,11 +299,13 @@ export async function drawMarks(page, marks, name = "", { full = false } = {}) {
         const x = clamp(rect.x - pad, 0, W), y = clamp(rect.y - pad, 0, H);
         const w = clamp(rect.x + rect.w + pad, 0, W) - x, h = clamp(rect.y + rect.h + pad, 0, H) - y;
         const box = document.createElement("div");
+        box.dataset.n = String(n); // 영상 모드 unmark가 번호로 지움
         box.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;box-sizing:border-box;border:3px solid ${RED};border-radius:4px;pointer-events:none`;
         // 배지 중심을 상자 모서리에 두고 문서 가장자리 안으로 밀어 넣음
         const cx = badge.endsWith("r") ? x + w : x, cy = badge.startsWith("b") ? y + h : y;
         const b = document.createElement("div");
         b.textContent = String(n);
+        b.dataset.n = String(n);
         b.style.cssText = `position:absolute;left:${clamp(cx - D / 2, 2, W - D - 2)}px;top:${clamp(cy - D / 2, 2, H - D - 2)}px;width:${D}px;height:${D}px;border-radius:50%;background:${RED};color:#fff;font:700 14px/${D}px sans-serif;text-align:center;pointer-events:none`;
         root.append(box, b);
       }
