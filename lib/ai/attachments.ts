@@ -6,11 +6,11 @@ import { parse } from "kordoc";
 import { isRetryableDescribeError } from "./describe.ts";
 import { type ReadDeps, readAttachmentWith } from "./read-attachment.ts";
 import { type AiRequestStart, DESCRIBE_FEATURE, startAiRequest } from "./request-log.ts";
-import { AttachmentError, type MaterialDoc, type MaterialRow, type MaterialTable, type ParseOutcome, materialState, saveParsed } from "./material-text.ts";
+import { AttachmentError, MATERIAL_TABLES, type MaterialDoc, type MaterialKindOf, type MaterialRow, type MaterialTable, type ParseOutcome, materialState, saveParsed } from "./material-text.ts";
 import { AiUnavailableError, aiErrorMessage, aiProvider, callDescribe } from "./run.ts";
 import { ATTACH_LABEL, isAttachableName } from "./writer.ts";
 
-// 첨부(카드 전용 자료·보고서 추가자료) 읽기. 한글(HWP·HWPX)·PDF·워드·엑셀을 kordoc으로 글(마크다운)로 바꾸고, 이미지와 글 없는 스캔 PDF는 그림 설명으로 글을 만듭니다(4단계).
+// 첨부(카드 전용 자료·보고서 추가자료·평가구분 자료 파일) 읽기. 한글(HWP·HWPX)·PDF·워드·엑셀을 kordoc으로 글(마크다운)로 바꾸고, 이미지와 글 없는 스캔 PDF는 그림 설명으로 글을 만듭니다(4단계).
 // 참고자료 설계 1단계: 올릴 때 한 번 읽어 전체 글을 저장하고(finish*Upload), AI 요청 때는 저장본만 씀 — 자르지 않음.
 // 글이 있는 PDF는 글만 씁니다(D2 — 원본 문서로 보내지 않음). 그래서 API·CLI 두 경로와 숫자 대조가 같은 글을 봅니다. 판단은 lib/ai/read-attachment.ts(순수).
 
@@ -76,7 +76,7 @@ export async function parseStored(supabase: SupabaseClient, bucket: string, path
  * 그 행이 보이고 경로가 같을 때만, 쓰기 판정은 RLS — 20261117170000). 저장 실패(잠긴 근거·쓰기 권한 없음·DB 오류)는 기록만 하고 읽은 결과는 돌려줌
  */
 export async function parseAndStore(supabase: SupabaseClient, table: MaterialTable, row: { id: string; storage_path: string; file_name: string }, cardId: string | null = null): Promise<ParseOutcome> {
-  const o = await parseStored(supabase, table === "card_materials" ? "card-materials" : "report-materials", row.storage_path, row.file_name, cardId);
+  const o = await parseStored(supabase, MATERIAL_TABLES[table].bucket, row.storage_path, row.file_name, cardId);
   if (!o.sha256) return o;
   if (!(await saveParsed(supabase, table, row.id, row.storage_path, o))) console.error("parseAndStore", table, "저장 안 됨(읽을 수 없는 행·경로 다름·잠김·쓰기 권한 없음·DB 오류)"); // 다음 요청에서 다시 읽음
   return o;
@@ -86,13 +86,13 @@ export async function parseAndStore(supabase: SupabaseClient, table: MaterialTab
  * 요청 때 첨부 글 모으기(행 순서대로). 저장본이 같은 판이면 그대로 쓰고, 아직 안 읽었거나 판이 다르면 읽어서 저장합니다(parseAndStore).
  * 못 읽은 자료는 failed로 돌려줌.
  */
-export async function loadMaterialTexts(
+export async function loadMaterialTexts<T extends MaterialTable>(
   supabase: SupabaseClient,
-  table: MaterialTable,
+  table: T,
   rows: MaterialRow[],
-): Promise<{ docs: MaterialDoc[]; failed: Array<{ id: string; name: string; error: string }> }> {
-  const kind = table === "card_materials" ? "card" : "report";
-  const docs: MaterialDoc[] = [];
+): Promise<{ docs: MaterialDoc<MaterialKindOf<T>>[]; failed: Array<{ id: string; name: string; error: string }> }> {
+  const kind = MATERIAL_TABLES[table].kind as MaterialKindOf<T>;
+  const docs: MaterialDoc<MaterialKindOf<T>>[] = [];
   const failed: Array<{ id: string; name: string; error: string }> = [];
   for (const r of rows) {
     const id = String(r.id);

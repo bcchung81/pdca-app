@@ -1,0 +1,148 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Empty, PageHeader, Screen, StatPanel, T, Tag, Toolbar } from "../../../components/ui/kit";
+import { requireUser } from "../../../lib/auth/dal.ts";
+import { requireEvalManager, requireEvalReader } from "../../../lib/evals/access.ts";
+import { EVAL_YEAR, isEvalKind } from "../../../lib/evals/kinds.ts";
+import { loadUnitSettings } from "../../../lib/evals/settings.ts";
+import { withReturn } from "../../../lib/nav/return-to.ts";
+import { createClient } from "../../../lib/supabase/server.ts";
+import { getView, visibleEvalKinds } from "../../../lib/tracks/current.ts";
+import { type DraftState, DRAFT_STATE_LABEL, draftStateOf } from "./[unit]/derive.ts";
+import { loadEvalMaterialItems, loadStoredMatches } from "./settings/data.ts";
+import { confirmedCardIds } from "./settings/match-model.ts";
+
+export const metadata: Metadata = { title: "지표 초안 · 경평AI비서" };
+
+/** 초안 상태 → 표지 색 */
+const STATE_TONE: Record<DraftState, "muted" | "link" | "navy" | "solid"> = { none: "muted", outline: "link", draft: "navy", confirmed: "solid" };
+
+/**
+ * 평가구분(기관장평가·동반성장) 지표 목록 · 진행. 머리띠에서 고른 평가구분의 지표(그 해 쓰는 것)를 줄로 보이고, 줄을 누르면 지표 초안(/evals/<지표 id>).
+ * 보기 게이트는 requireEvalReader(평가담당·성과관리팀·관리자) — 성과관리팀은 보기만. 읽기는 모두 사용자 권한(RLS).
+ */
+export default async function EvalsPage() {
+  await requireUser("/evals");
+  const [view, visible] = await Promise.all([getView(), visibleEvalKinds()]);
+  if (!isEvalKind(view)) {
+    return (
+      <Screen header={<PageHeader title="지표 초안" />}>
+        <Empty title="평가구분 보기가 아닙니다">
+          {visible.size ? "머리띠의 보기 스위치에서 기관장평가나 동반성장을 고르면 그 평가구분의 지표 초안이 보입니다." : "지표가 적재된 평가구분이 없습니다. 평가담당·성과관리팀·관리자에게만 보입니다."}
+        </Empty>
+      </Screen>
+    );
+  }
+  const kind = view;
+  if (!(await requireEvalReader(kind))) {
+    return (
+      <Screen header={<PageHeader title={`${kind} 지표 초안`} />}>
+        <Empty title="볼 수 없는 평가구분입니다">이 평가구분은 평가담당·성과관리팀·관리자만 볼 수 있습니다.</Empty>
+      </Screen>
+    );
+  }
+  const canManage = (await requireEvalManager(kind)) !== null;
+  const supabase = await createClient();
+  const units = await loadUnitSettings(kind);
+  const ids = units.map((u) => u.id);
+  const [{ data: drafts }, materials, stored, { data: metas }] = await Promise.all([
+    ids.length
+      ? supabase.from("eval_unit_drafts").select("eval_unit_id, confirmed_at, outline_status, ver:spec->>version").eq("year", EVAL_YEAR).in("eval_unit_id", ids)
+      : Promise.resolve({ data: [] as Array<{ eval_unit_id: string; confirmed_at: string | null; outline_status: string | null; ver: string | null }> }),
+    loadEvalMaterialItems(kind),
+    loadStoredMatches(ids),
+    ids.length ? supabase.from("eval_unit_settings").select("eval_unit_id, meta").eq("year", EVAL_YEAR).in("eval_unit_id", ids) : Promise.resolve({ data: [] as Array<{ eval_unit_id: string; meta: unknown }> }),
+  ]);
+  const stateOf = new Map<string, DraftState>((drafts ?? []).map((d) => [d.eval_unit_id, draftStateOf({ confirmed_at: d.confirmed_at, has_spec: d.ver !== null, outline_status: d.outline_status })]));
+  const priority = new Set((metas ?? []).filter((m) => typeof m.meta === "object" && m.meta !== null && (m.meta as { priority?: unknown }).priority === true).map((m) => m.eval_unit_id));
+  const common = materials.items.filter((m) => m.unitId === null).length;
+  const rows = units.map((u) => ({
+    u,
+    state: stateOf.get(u.id) ?? ("none" as DraftState),
+    files: materials.items.filter((m) => m.unitId === u.id).length,
+    matched: confirmedCardIds(stored[u.id] ?? []).length,
+    priority: priority.has(u.id),
+  }));
+  const count = (s: DraftState) => rows.filter((r) => r.state === s).length;
+  const here = "/evals";
+
+  return (
+    <Screen header={<PageHeader title={`${kind} 지표 초안`} />}>
+      <StatPanel
+        title={`${EVAL_YEAR}년 지표`}
+        total={rows.length}
+        unit="개"
+        segments={[
+          { label: "확정", n: count("confirmed"), tone: "navy" },
+          { label: "집필", n: count("draft"), tone: "accent" },
+          { label: "구성안", n: count("outline"), tone: "handoff" },
+          { label: "없음", n: count("none"), tone: "line" },
+        ]}
+        metrics={[{ label: "공통 자료 파일", value: common, sub: "개", href: "/evals/settings?tab=kind" }]}
+      />
+      <Toolbar>
+        <Link href="/evals/settings?tab=match" className={T.btnQuiet}>
+          과제 매칭
+        </Link>
+        <Link href="/evals/settings?tab=unit" className={T.btnQuiet}>
+          지표 설정
+        </Link>
+        {!canManage && <Tag title="평가담당·관리자만 고칠 수 있습니다">보기 전용</Tag>}
+      </Toolbar>
+      <section aria-label="지표 목록" className={T.wrap}>
+        <div className="overflow-x-auto">
+          <table className={`${T.table} min-w-[860px]`}>
+            <colgroup>
+              <col className="w-[72px]" />
+              <col />
+              <col className="w-[72px]" />
+              <col className="w-[84px]" />
+              <col className="w-[84px]" />
+              <col className="w-[96px]" />
+              <col className="w-[84px]" />
+            </colgroup>
+            <thead>
+              <tr className={T.headRow}>
+                {["번호", "지표", "쪽수", "평가내용", "자료 파일", "확정 매칭", "초안"].map((h, i) => (
+                  <th key={h} scope="col" className={`${T.th} ${i === 0 ? T.stickTh : ""}`}>
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.u.id} className={T.row}>
+                  <td className={`${T.td} font-mono text-xs text-muted-2 ${T.stickTd}`}>{r.u.officialNo ?? r.u.id}</td>
+                  <td className={T.td}>
+                    <Link href={withReturn(`/evals/${encodeURIComponent(r.u.id)}`, here)} title="눌러서 지표 초안 열기" className="flex min-w-0 items-center gap-1.5 no-underline hover:underline">
+                      <span className="truncate font-semibold text-navy">{r.u.name}</span>
+                      {r.priority && <Tag tone="warn" title="우선 작성 지표">우선</Tag>}
+                      {r.u.itemMode === "project" && <Tag title="평가내용 하나가 사업 한 건">평가내용=사업</Tag>}
+                    </Link>
+                  </td>
+                  <td className={`${T.td} font-mono text-ui text-muted-2`}>{r.u.pages !== null ? `${r.u.pages}쪽` : "—"}</td>
+                  <td className={`${T.td} font-mono text-ui text-muted-2`}>{r.u.evals.length}개</td>
+                  <td className={`${T.td} font-mono text-ui text-muted-2`} title={`이 지표 파일 ${r.files}개 (평가구분 공통 ${common}개는 따로)`}>
+                    {r.files}개
+                  </td>
+                  <td className={`${T.td} font-mono text-ui text-muted-2`}>{r.matched}건</td>
+                  <td className={T.td}>
+                    <Tag tone={STATE_TONE[r.state]}>{DRAFT_STATE_LABEL[r.state]}</Tag>
+                  </td>
+                </tr>
+              ))}
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="px-3 py-8 text-center text-sm text-muted">
+                    {EVAL_YEAR}년에 쓰는 지표가 없습니다.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </Screen>
+  );
+}

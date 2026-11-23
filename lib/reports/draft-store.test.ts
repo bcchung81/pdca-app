@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { DRAFT_CONFLICT_MSG, UNIT_PART_CONFLICT_MSG, saveDraftRow, saveUnitPartRow } from "./draft-store.ts";
+import { DRAFT_CONFLICT_MSG, UNIT_DRAFT_CONFLICT_MSG, UNIT_PART_CONFLICT_MSG, saveDraftRow, saveUnitDraftRow, saveUnitPartRow } from "./draft-store.ts";
 
 /** 한 표(기본 card_report_drafts)만 흉내 내는 가짜 클라이언트(update·insert + eq 조건 + select) — 저장 때마다 updated_at이 바뀜 */
 function fakeDb(initial: Record<string, any> | null, expectTable = "card_report_drafts") {
@@ -133,4 +133,51 @@ test("saveDraftRow: 저장 종류(kind)를 주면 그 저장에만 판 기록 �
   assert.equal((await saveDraftRow(db, key, { spec: {} }, "t0", "restore")).ok, true);
   assert.equal((await saveDraftRow(db, key, { spec: {} }, "t0")).ok, true);
   assert.deepEqual(seen, [{ "x-draft-save": "restore" }, {}]);
+});
+
+test("saveUnitDraftRow(평가구분 지표 초안, 20261123120000): 키 = 지표·연도, 처음이면 insert·조건 update·바뀌었으면(확정 포함 — 정책이 0행) 덮지 않고 지표 문구로 conflict", async () => {
+  const k = { evalUnitId: "SG-3", year: 2026 };
+  const f = fakeDb(null, "eval_unit_drafts");
+  const first = await saveUnitDraftRow(f.db, k, { spec: { a: 1 } }, null);
+  assert.deepEqual(first, { ok: true, version: "t1" });
+  assert.deepEqual([f.row?.eval_unit_id, f.row?.year, "card_id" in (f.row ?? {})], ["SG-3", 2026, false], "카드 열쇠 없이 지표 열쇠만");
+  assert.equal("confirmed_at" in (f.row ?? {}), false, "확정 칸은 보내지 않음");
+  const next = await saveUnitDraftRow(f.db, k, { spec: { a: 2 } }, "t1");
+  assert.deepEqual(next, { ok: true, version: "t2" });
+  assert.deepEqual(f.calls, ["insert", "update eval_unit_id,updated_at,year"]);
+  const stale = await saveUnitDraftRow(f.db, k, { spec: { a: "옛 버전" } }, "t1");
+  assert.deepEqual(stale, { ok: false, conflict: true, message: UNIT_DRAFT_CONFLICT_MSG });
+  assert.match(UNIT_DRAFT_CONFLICT_MSG, /이 지표의 초안.*확정/);
+  assert.deepEqual(f.row?.spec, { a: 2 });
+  const raced = await saveUnitDraftRow(f.db, k, { spec: {} }, null);
+  assert.deepEqual(raced, { ok: false, conflict: true, message: UNIT_DRAFT_CONFLICT_MSG }, "그 사이 누가 먼저 넣음(23505)");
+});
+
+test("saveUnitDraftRow: 확정된 행(정책 USING confirmed_at is null — 0행)은 같은 버전이어도 conflict, 판 기록 머리글은 카드와 같게", async () => {
+  const seen: Array<Record<string, string>> = [];
+  const db: any = {
+    from(table: string) {
+      assert.equal(table, "eval_unit_drafts");
+      return {
+        update: () => {
+          const headers: Record<string, string> = {};
+          const q: any = {
+            eq: () => q,
+            setHeader(name: string, value: string) {
+              headers[name] = value;
+              return q;
+            },
+            select: async () => {
+              seen.push(headers);
+              return { data: [], error: null };
+            },
+          };
+          return q;
+        },
+      };
+    },
+  };
+  const r = await saveUnitDraftRow(db, { evalUnitId: "SG-1", year: 2026 }, { spec: {} }, "t0", "restore");
+  assert.deepEqual(r, { ok: false, conflict: true, message: UNIT_DRAFT_CONFLICT_MSG });
+  assert.deepEqual(seen, [{ "x-draft-save": "restore" }]);
 });

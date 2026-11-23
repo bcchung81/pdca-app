@@ -15,6 +15,7 @@ import { mgPartLabel } from "../../../../lib/reports/mg-outline.ts";
 import type { PlanRevise } from "../../../../lib/reports/draft-sources.ts";
 import type { JobKind } from "../../../../lib/ai/jobs.ts";
 import { type Prepared, type ReportDraftState, type ReportJob, beginAi, beginJob, launchReportJob, logAiError, mgAiFiles } from "./draft-prepare.ts";
+import { type UnitJob, type UnitPrepared, beginUnitAi, beginUnitJob, launchUnitJob, saveUnitFirstThenFill, unitSpecSources, unitWarnings } from "../../evals/prepare-unit.ts";
 
 /** 호출 기록 mode 꼬리(구성안 뒤 추가된 자료 수·담당자 요청 있음) */
 const reviseTag = (r?: PlanRevise | null) => `${r?.added.length ? `+${r.added.length}new` : ""}${r?.request.trim() ? "+req" : ""}`;
@@ -111,6 +112,7 @@ async function writeMgDraftWork(p: Prepared & { mg: MgDraftContext }, r: ReportJ
  * revise = 구성안 뒤 추가된 자료·담당자 요청(구성안대로 집필·자료 반영 고치기 — 「승인된 구성안」 끝에 붙음, 짜임은 그대로), kind = 작업 종류(plan·revise·draft — 진행 표시 이름)
  */
 export async function writeDraft(p: Prepared, plan?: Composition, revise?: PlanRevise | null, kind: JobKind = plan ? "plan" : "draft"): Promise<ReportDraftState> {
+  if (isUnitPrepared(p)) return writeUnitDraft(p, plan, revise, kind);
   if (p.mg) return writeMgDraft({ ...p, mg: p.mg }, plan, revise, kind);
   const b = await beginJob(p, kind, `${p.mode}${plan ? `+plan${reviseTag(revise)}` : ""}`);
   if (!b.ok) return b;
@@ -196,6 +198,85 @@ async function writeDraftWork(r: ReportJob, plan?: Composition, revise?: PlanRev
       ok: true,
       message: `${plan ? "승인한 구성안대로 " : ""}초안을 만들었습니다${note ? `(${note} 반영)` : ""}${files.length || prior.length || lens.length ? `(${[files.length ? `첨부 ${files.length}건` : "", prior.length ? `전년 보고서 절 ${prior.length}개` : "", lens.length ? `평가 근거 ${lens.length}건` : ""].filter(Boolean).join(" · ")} 반영)` : ""}${v.unknownNumbers.length ? ` — ${where}에 없는 숫자 ${v.unknownNumbers.length}개(붉은 점선)를 원자료로 확인해 주세요` : ""}.`,
     };
+  } catch (e) {
+    return { ok: false, message: await logAiError(ai, "report_section", e) };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 평가구분 지표 초안(주체 열쇠 unit:<지표 id> — app/(app)/evals/prepare-unit.ts): writeMgDraft와 같은 흐름(승인된 구성안대로 한 번 → 1차 저장 → 분량 채움 보강)에
+// -ev 묶음·지표 재료 글·상한·평가내용별 쪽(p.unit.engine)을 넘기고, 저장은 eval_unit_drafts·호출 기록은 card_id null + mode 앞머리. 공통 지식은 넘기지 않음(D8)
+
+/** prepareDraft가 지표 열쇠로 부르면 unit 칸이 있음 */
+const isUnitPrepared = (p: Prepared): p is UnitPrepared => "unit" in p;
+
+/** 지표 분량 채움 보강의 블록 하나 AI 호출(fillCall의 지표판 — -ev 블록 묶음) */
+const unitFillCall =
+  (p: UnitPrepared): MgFillDeps["call"] =>
+  async (prompt, t) => {
+    const ai = await beginUnitAi(p, "report_block", `fill+b${t.index + 1}${p.files.length ? `+${p.files.length}f` : ""}`);
+    if (!ai.ok) return { ok: false, stop: true, message: ai.message };
+    const t0 = Date.now();
+    try {
+      const call = await callReportBlock({ kind: "edit", prompt, mg: true, sets: p.unit.engine.sets });
+      await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
+      return { ok: true, output: call.output, usage: call.usage, model: modelLabel(call) };
+    } catch (e) {
+      return { ok: false, stop: false, message: await logAiError(ai, "report_block", e) };
+    }
+  };
+
+/** 지표 집필 시작(승인된 구성안이 있어야 — 바로 만들기 없음). 시작만 하고 돌려줌 */
+export async function writeUnitDraft(p0: UnitPrepared, plan: Composition | undefined, revise: PlanRevise | null | undefined, kind: JobKind): Promise<ReportDraftState> {
+  if (!plan?.mg) return { ok: false, message: "지표 초안은 「구성안 만들기」로 평가내용·대주제·절을 정하고 승인한 뒤 씁니다." };
+  const mgPlan = { ...plan, mg: plan.mg };
+  const b = await beginUnitJob(p0, kind, `${p0.mode}+plan${reviseTag(revise)}`);
+  if (!b.ok) return b;
+  return launchUnitJob(b, "집필을 시작했습니다 — 다른 화면으로 가도 서버에서 끝까지 씁니다.", (r) => writeUnitDraftWork(r, mgPlan, revise));
+}
+
+/** 지표 집필 본문(after 안): 집필 → 점검(+ 지표 경고) → 1차 저장(구성안도 승인으로) → 분량 채움 보강 → 1차 버전 조건으로 갱신 */
+async function writeUnitDraftWork(r: UnitJob, plan: Composition & { mg: NonNullable<Composition["mg"]> }, revise?: PlanRevise | null): Promise<ReportDraftState> {
+  const p = r.p;
+  const { me, supabase, card, year, files, skipped, lens, actuals, known, quoteOnly } = p;
+  const ai = r.ai;
+  const t0 = Date.now();
+  try {
+    const call = await callReportDraftMg({ card: card.data, ctx: p.mg, year, files, lens, actuals, plan, revise, engine: p.unit.engine });
+    const firstMs = Date.now() - t0;
+    await ai.finish({ status: "ok", model: call.provider === "cli" ? `cli/${call.model}` : call.model, usage: call.usage, timings: { call: firstMs } });
+    const v = verifyMgDraft(call.output, card.data, plan, p.mg, known, quoteOnly, year, actuals.today);
+    const adherence = planAdherence(plan, v.spec.blocks ?? [], v.droppedShapes);
+    // 지표 경고(평가내용별 분량·계획 수치 완료형·다른 사업의 숫자 — 보강 뒤 다시 셈) + 재료 알림(읽지 못한 첨부·매칭 원장·판형)
+    const extra = unitWarnings(v.spec, p);
+    const warnings = [...v.warnings, ...extra, ...(skipped.length ? [`첨부: AI가 읽지 못해 빼고 썼습니다 — ${skipped.join(", ")}`] : []), ...p.unit.notes];
+    const planWarning = mgAdherenceWarning(adherence);
+    if (planWarning) warnings.push(planWarning);
+    // 근거 목록: 자료 파일(eval — 확정본이면 DB가 지우기를 막음)·평가 관점, spec.ev = 매칭 카드별 data_rev·설정 쪽수·지침 해시(다시 세기·「재료 바뀜」 알림이 읽음)
+    const spec: ReportSectionSpec = {
+      ...v.spec,
+      plan: { story: "", matched: adherence.matched, total: adherence.total, ...(r.job.kind === "revise" ? { revise: true as const } : {}) },
+      sources: unitSpecSources(p),
+      priorKeys: [],
+      promptVersion: call.promptVersion,
+      ev: p.unit.meta,
+    };
+    const row: Record<string, unknown> = { spec, warnings, unknown_numbers: v.unknownNumbers, model: modelLabel(call), created_by: me.id, outline: plan, outline_status: "approved", outline_approved_by: me.id, outline_approved_at: new Date().toISOString() };
+    // 보탤 재료는 원장 사실만(공통 지식 조각 없음), 1쪽 이하 지표는 보강 라운드 상한(evMinShape)
+    const fillIn: MgFillInput = { card: card.data, known, quoteOnly, year, today: actuals.today, closed: v.closed, plan, dropped: v.droppedShapes, refs: [], ...(p.unit.min ? { rounds: p.unit.min.fillRounds } : {}) };
+    const saved = await saveUnitFirstThenFill<MgFillRun>(supabase, p.unit.id, year, row, p.base, async () => {
+      const run = await runMgFill(spec, fillIn, { prompts: p.unit.engine.sets.block.prompts, call: unitFillCall(p), t0, firstMs, deadlineMs: fixDeadlineMs() });
+      if (!run) return null;
+      const patch = mgFillPatch({ spec, warnings }, run, fillIn);
+      return { patch: { spec: patch.spec, warnings: [...patch.warnings.filter((w) => !extra.includes(w)), ...unitWarnings(patch.spec, p)], unknown_numbers: patch.unknownNumbers }, value: run };
+    });
+    if (!saved.ok) {
+      if (!saved.conflict) console.error("writeUnitDraft save", saved.message);
+      return { ok: false, message: saved.conflict ? saved.message : "초안을 저장하지 못했습니다(권한을 확인해 주세요)." };
+    }
+    if (saved.second === "error") console.error("writeUnitDraft fill", saved.message);
+    const note = reviseNote(revise);
+    return { ok: true, message: `승인한 구성안대로 초안을 만들었습니다(${note ? `${note} 반영 · ` : ""}절 ${spec.mg?.parts.length ?? 0}개 · 블록 ${spec.blocks?.length ?? 0}개)${v.unknownNumbers.length ? ` — 근거에 없는 숫자 ${v.unknownNumbers.length}개(붉은 점선)를 원자료로 확인해 주세요` : ""}.${fillMessage(saved.value, saved.second, saved.message)}` };
   } catch (e) {
     return { ok: false, message: await logAiError(ai, "report_section", e) };
   }

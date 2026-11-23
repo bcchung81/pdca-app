@@ -9,7 +9,7 @@ import { inspectionsForPeriod } from "../../../../lib/inspections/queries.ts";
 import { logAccess } from "../../../../lib/ops/access-log.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { TRACK_SPECS } from "../../../../lib/tracks/index.ts";
-import { getTrack } from "../../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../../lib/tracks/current.ts";
 
 /**
  * 월간 점검 결과 내려받기(CSV, ?period=YYYY-MM) — 성과관리팀·관리자.
@@ -19,6 +19,8 @@ import { getTrack } from "../../../../lib/tracks/current.ts";
 export async function GET(request: NextRequest) {
   const me = await requireAtLeast("pmo", "/inspections");
   if (!me) return new Response("성과관리팀·관리자만 내려받을 수 있습니다.", { status: 403 });
+  // 평가구분 보기(기관장평가·동반성장)에서는 카드 트랙 자료를 내려주지 않음(lib/tracks/guard-static.test.ts)
+  if (!(await getCardTrack())) return new Response("Not Found", { status: 404 });
   const raw = request.nextUrl.searchParams.get("period") ?? "";
   const period = isPeriod(raw) ? raw : currentPeriod();
   const supabase = await createClient();

@@ -14,7 +14,7 @@ import { layoutGroups } from "./layout.ts";
 import type { FigureBundle } from "./mg-bundles.ts";
 import { MG_VOLUME_BAND, headOnly } from "./mg-draft.ts";
 import { CLOSE_LABEL } from "./mg-outcomes.ts";
-import { MG_LIMITS, mgBundleGaps, mgPartLabel, sortByParts } from "./mg-outline.ts";
+import { MG_LIMITS, type MgLimits, mgBundleGaps, mgPartLabel, sortByParts } from "./mg-outline.ts";
 import { figureKeys } from "./repeat-figures.ts";
 
 /** 넣는 블록의 라벨 — 짜임 사전의 라벨 제안(frameworks.ts LABEL_SUGGESTIONS) 「추진내용」(경영관리 짜임 사전 frameworks-mg.ts의 표 블록 라벨과 같음). 닫는 라벨(추진성과·추진실적·성과)은 쓰지 않음(성과로 닫기 판정이 바뀜) */
@@ -49,15 +49,16 @@ function insertAt(blocks: PlanBlock[], key: string): number {
  * 데이터 블록 넣기(결정론): mgBundleGaps의 절마다(only를 주면 그 절만 — 절 다시 짜기) 그 절의 묶음 재료 중 값이 가장 많은 것(같으면 먼저 쓴 것) 하나로
  * 막대 든 수치 표(barsFit), 아니면 수치 표 블록 하나를 닫는 「추진성과」 앞에 넣음. 칸 수는 새로 넣는 블록의 보통 칸 수(defaultCells), 그림 자리 없음.
  * 블록 수가 상한이면 넣지 않음. pages(배정 쪽)가 있으면 넣은 뒤 보통 모양 높이가 배정 × (1 + MG_VOLUME_BAND)(분량 보강 받기와 같은 위 끝)를 넘을 때 넣지 않음.
- * 넣은 절마다 참고 경고 「데이터 블록: … 넣었습니다」(warning-levels.ts 「데이터 블록」 — info)
+ * 넣은 절마다 참고 경고 「데이터 블록: … 넣었습니다」(warning-levels.ts 「데이터 블록」 — info).
+ * 평가구분 지표: pageMm = 한 쪽 높이(없으면 구성안 mg.pageMm, 그것도 없으면 판면 높이), limits = 블록 상한(없으면 MG_LIMITS)
  */
-export function addMgDataBlocks(c: Composition, pages: number | null | undefined, only?: string): { composition: Composition; notes: string[] } {
+export function addMgDataBlocks(c: Composition, pages: number | null | undefined, only?: string, pageMm?: number, limits: MgLimits = MG_LIMITS): { composition: Composition; notes: string[] } {
   if (!c.mg) return { composition: c, notes: [] };
-  const limit = typeof pages === "number" && pages > 0 ? pages * PAGE_MM.height * (1 + MG_VOLUME_BAND) : null;
+  const limit = typeof pages === "number" && pages > 0 ? pages * (pageMm ?? c.mg.pageMm ?? PAGE_MM.height) * (1 + MG_VOLUME_BAND) : null;
   const notes: string[] = [];
   let cur = c;
   for (const gap of mgBundleGaps(c).filter((g) => only === undefined || g.part.key === only)) {
-    if (cur.blocks.length >= MG_LIMITS.blocks) break;
+    if (cur.blocks.length >= limits.blocks) break;
     const pick = gap.bundles.reduce((a, b) => (b.bundle.values.length > a.bundle.values.length ? b : a));
     const m = cur.materials.find((x) => x.id === pick.id)!;
     const variant = barsFit(m, pick.bundle) ? "bars" : "";

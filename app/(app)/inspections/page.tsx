@@ -17,7 +17,8 @@ import { inspectionsForPeriod, peerCasesReady } from "../../../lib/inspections/q
 import { withReturn } from "../../../lib/nav/return-to.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import { TRACK_SPECS } from "../../../lib/tracks/index.ts";
-import { getTrack } from "../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../lib/tracks/current.ts";
+import { CardTrackOnly } from "../../../components/shell/track-gate";
 
 export const metadata: Metadata = { title: "월간 점검 · 경평AI비서" };
 // Vercel Pro 최대 800초 — 과제별 초안은 판면 맞추기 두 번까지 돌면 300초에 가까움, Hobby 플랜(최대 300초)에서는 배포가 거절되므로 운영은 Pro
@@ -30,6 +31,7 @@ const DRAFT_TONE: Record<string, Tone> = { "작성 중": "warn", 돌려받음: "
 export default async function InspectionsPage({ searchParams }: PageProps<"/inspections">) {
   const me = await requireAtLeast("pmo", "/inspections");
   if (!me) return <NoAccess title="월간 점검" need="성과관리팀" />;
+  if (!(await getCardTrack())) return <CardTrackOnly title="월간 점검" />;
   const track = await getTrack();
   const form = TRACK_SPECS[track].inspectionForm;
   const sp = await searchParams;

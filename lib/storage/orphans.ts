@@ -5,6 +5,7 @@
 // 버킷별로 무엇이 가리키나(코드에서 찾은 쓰는 곳 — 경로 모양을 바꾸면 여기와 스크립트가 읽는 열을 함께 고침):
 //  card-materials/{cards.uid}/{uuid}.{ext}    ← card_materials.storage_path (cards/materials-actions.ts finishCardMaterialUpload)
 //  report-materials/{reports.id}/{uuid}.{ext} ← report_materials.storage_path (reports/actions.ts finishMaterialUpload)
+//  eval-materials/{ce|sg}/{지표 id|common}/{uuid}.{ext} ← eval_materials.storage_path (evals/file-actions.ts finishEvalMaterialUpload — 경로 lib/evals/files.ts)
 //  card-imports/{card_imports.id}/{n}.{ext}   ← card_imports.files[].path (cards/import/actions.ts — 지운 원본은 path가 빈 글)
 //  card-originals/{폴더}/{이름}                ← 그 폴더에 딸린 행의 JSON·글 안에 이름이 나오면 참조:
 //      폴더 = cards.uid → cards.data·layout·original_html, card_versions.data, card_edits.before·after(되돌리기용 이력)
@@ -14,8 +15,17 @@
 //  knowledge 버킷은 범위 밖: 쓰기는 관리자만이고 그림은 pnpm knowledge:prune-images, 문서 파일은 removeDocumentFiles가 정리함.
 
 /** 정리하는 버킷 */
-export const PRUNE_BUCKETS = ["card-materials", "report-materials", "card-imports", "card-originals"] as const;
+export const PRUNE_BUCKETS = ["card-materials", "report-materials", "card-imports", "card-originals", "eval-materials"] as const;
 export type PruneBucket = (typeof PRUNE_BUCKETS)[number];
+
+/** 첨부 버킷 → 그 객체를 가리키는 표(행의 storage_path가 객체 경로 그대로) */
+export const MATERIAL_BUCKET_TABLE = {
+  "card-materials": "card_materials",
+  "report-materials": "report_materials",
+  "eval-materials": "eval_materials",
+} as const satisfies Partial<Record<PruneBucket, string>>;
+export type MaterialBucket = keyof typeof MATERIAL_BUCKET_TABLE;
+export const isMaterialBucket = (b: PruneBucket): b is MaterialBucket => b in MATERIAL_BUCKET_TABLE;
 
 export const isPruneBucket = (s: string): s is PruneBucket => (PRUNE_BUCKETS as readonly string[]).includes(s);
 

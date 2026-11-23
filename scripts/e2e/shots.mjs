@@ -15,6 +15,8 @@ import { currentPeriod } from "../../lib/cards/view.ts";
 import { guardProduction } from "../lib/db-target.ts";
 import { CARD_PSEUDO, NO_VOICE, SHOT_USERS, UID_RE, VIDEO_SCALE, VIDEO_VIEWPORT, VIDEO_WAIT_MAX_MS, cleanupTable, formatWrites, loadPlan, parseCardRef, personMaskPairs, planWrites, resolveAt, validatePlan } from "./shot-plan.mjs";
 import { inspectionRow } from "./shot-fixtures.mjs";
+import { buildEvalShotPlan } from "./eval-plan.mjs";
+import { createEvalFixtures, removeEvalFixtures, staleEvalFixtures } from "./eval-fixtures.mjs";
 import { applyMasks, drawMarks, liveMaskScript, runStep } from "./shot-marks.mjs";
 import { startScene, videoLaunchArgs } from "./shot-video.mjs";
 
@@ -40,7 +42,9 @@ const DEFAULT = [
 // 화면 목록 JSON은 「--」로 시작하지 않는 첫 인자(--allow-production 같은 플래그를 JSON으로 읽어 실패하던 것을 막음 — 2026-10-10)
 // 계획은 DB에 닿기 전에 검증(금지어 클릭 등) — 잘못되면 아무것도 만들지 않고 멈춤
 const listArg = process.argv.slice(2).find((a) => !a.startsWith("--"));
-const plan = listArg ? loadPlan(listArg) : { shots: DEFAULT };
+// --evals=cards|full(그냥 --evals는 full): 평가구분 캡처 계획(eval-plan.mjs) — cards는 데이터 없이 두 카드 트랙 주요 화면만(전후 대조용), full은 더미 지표·평가담당을 만들어 4 보기 × 역할
+const evalsArg = process.argv.slice(2).find((a) => a === "--evals" || a.startsWith("--evals="));
+const plan = evalsArg ? buildEvalShotPlan(evalsArg === "--evals" ? "full" : evalsArg.slice("--evals=".length)) : listArg ? loadPlan(listArg) : { shots: DEFAULT };
 /** 장면 나레이션 문장(<video.voice>/<장면>.json의 sentences) — 없으면 null */
 const voiceOf = (scene) => {
   const f = plan.video?.voice ? resolve(ROOT, plan.video.voice, `${scene}.json`) : null;
@@ -108,8 +112,14 @@ async function session(email, maskPairs = []) {
   await page.waitForURL((u) => !u.pathname.startsWith("/auth"), { timeout: 30000 });
   return page;
 }
-const users = { dept: [SHOT_USERS.dept.email, SHOT_USERS.dept.role, plan.team ?? "검사기획팀"], pmo: [SHOT_USERS.pmo.email, SHOT_USERS.pmo.role, null], admin: [SHOT_USERS.admin.email, SHOT_USERS.admin.role, null] };
+const users = {
+  dept: [SHOT_USERS.dept.email, SHOT_USERS.dept.role, plan.team ?? "검사기획팀"],
+  pmo: [SHOT_USERS.pmo.email, SHOT_USERS.pmo.role, null],
+  admin: [SHOT_USERS.admin.email, SHOT_USERS.admin.role, null],
+  evalmgr: [SHOT_USERS.evalmgr.email, SHOT_USERS.evalmgr.role, plan.team ?? "검사기획팀"],
+};
 const userIds = {};
+let evalFx = null; // 계획에 evals: true가 있을 때 만든 평가구분 시험 데이터(끝에 지움)
 let failedMarks = 0;
 const key = (unit, no) => `${unit}\u0000${no}`;
 
@@ -225,6 +235,17 @@ if (conflicts.length) {
 mkdirSync(join(OUT, "raw"), { recursive: true });
 
 try {
+  // 평가구분 시험 데이터(plan.evals): 남은 시험 지표(SG-9xx)를 먼저 지우고 더미 지표 2개·평가담당 행을 만듦 — 운영 지표·설정 행은 건드리지 않음
+  if (plan.evals) {
+    const stale = await staleEvalFixtures(admin, "pdca-shot-%");
+    if (stale.units.length) {
+      console.log(`이전 실행이 남긴 시험 지표부터 지움: ${stale.units.join(", ")}`);
+      console.log(cleanupTable(await removeEvalFixtures(admin, { kindRows: [], guides: [], uploadedPaths: [] }, { userIds: [] })).join("\n"));
+    }
+    userIds.evalmgr ??= await ensureUser(...users.evalmgr);
+    evalFx = await createEvalFixtures(admin, { managers: [{ userId: userIds.evalmgr, kind: "동반성장" }] });
+    console.log(`평가구분 시험 데이터를 만듦: 지표 ${evalFx.units.join(", ")} · 평가담당 ${users.evalmgr[0]} = 동반성장`);
+  }
   // 부서 시험 계정을 team에 두고 assign 과제의 담당자로 지정(담당 지정은 끝에서 명시 삭제 — assigned_by는 null 허용)
   if (plan.assign?.length) {
     userIds.dept = await ensureUser(...users.dept);
@@ -272,6 +293,8 @@ try {
     const page = pages[who];
     const path = subst(rawPath);
     const opts = rawOpts ? JSON.parse(subst(JSON.stringify(rawOpts))) : undefined;
+    // 장면마다 보기(머리띠 트랙 쿠키)를 바꿈 — 평가구분 캡처 계획(검증이 모든 장면에 적게 함)
+    if (opts?.track) await page.context().addCookies([{ name: TRACK_COOKIE, value: encodeURIComponent(opts.track), url: BASE }]);
     if (opts?.viewport) await page.setViewportSize(opts.viewport);
     if (!opts?.stay) await page.goto(BASE + path, { waitUntil: "networkidle" }); // stay(영상 모드): 앞 장면 화면을 이어서
     if (opts?.click) { await page.getByRole("button", { name: opts.click }).first().click(); await page.waitForTimeout(1200); }
@@ -319,6 +342,8 @@ try {
   try {
     const ids = await shotIds();
     if (ids.length) rows.push(...(await cleanupData(ids)));
+    // 평가구분 시험 데이터: 평가담당 행·권한 변경 기록을 계정보다 먼저(지표는 restrict라 지표 설정 → 지표 순서)
+    if (evalFx) rows.push(...(await removeEvalFixtures(admin, evalFx, { userIds: ids })));
     const assigned = ids.length ? await count(admin.from("card_assignees").select("*", { count: "exact", head: true }).in("user_id", ids)) : 0;
     if (assigned) await admin.from("card_assignees").delete().in("user_id", ids);
     for (const u of Object.values(users)) await del(u[0]);

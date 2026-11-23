@@ -4,7 +4,8 @@ import { Empty, NoAccess, PageHeader, Panel, Screen } from "../../../../componen
 import { requireAtLeast } from "../../../../lib/auth/dal.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { compareUnitId } from "../../../../lib/cards/view.ts";
-import { getTrack } from "../../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../../lib/tracks/current.ts";
+import { CardTrackOnly } from "../../../../components/shell/track-gate";
 
 export const metadata: Metadata = { title: "사업 조판 · 경평 초안 · 경평AI비서" };
 
@@ -12,6 +13,7 @@ export const metadata: Metadata = { title: "사업 조판 · 경평 초안 · �
 export default async function BusinessIndexPage() {
   const me = await requireAtLeast("pmo", "/reports/business");
   if (!me) return <NoAccess title="경평 초안 · 사업 조판" need="성과관리팀" />;
+  if (!(await getCardTrack())) return <CardTrackOnly title="경평 초안 · 사업 조판" />;
   const track = await getTrack();
   const supabase = await createClient();
   const { data: units } = await supabase.from("eval_units").select("id").eq("track", track).not("card_group", "is", null);

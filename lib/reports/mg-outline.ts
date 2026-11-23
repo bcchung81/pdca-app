@@ -28,6 +28,11 @@ type Json = LooseJson;
 
 /** 절·블록 상한 — 카드 1장이 평균 절 4.2개(분석 §5)라 넉넉히 */
 export const MG_LIMITS = { parts: 8, blocks: 32 } as const;
+/** 절·블록 상한의 모양 — 평가구분 지표는 지표 크기에 맞춘 값(lib/evals/engine.ts evLimits)을 인자로 줌. 인자를 안 주면 MG_LIMITS */
+export interface MgLimits {
+  parts: number;
+  blocks: number;
+}
 
 /**
  * 재료 상한(2026-10-12 C6): 절 수 × 6개, 최소 주요사업과 같은 20개·최대 40개. 절 하나는 블록 3~6개가 보통이고(report-outline-mg/system.md) 블록마다 재료 1~2개라 절당 6개 안팎 —
@@ -332,11 +337,12 @@ export function sortByParts(blocks: PlanBlock[], parts: MgPart[]): PlanBlock[] {
  * ctx.files(요청 글 첨부 — 순서 그대로)가 있으면 숫자 근거가 아닌 첨부(연결하지 않은 같은 보고서 자료)를 출처로 든 수치 재료는 「자료 필요」로(composition.ts unlinkedToNeed),
  * 그 첨부의 값을 쓸 값으로 고른 값 충돌은 뺌(unlinkedConflicts).
  * ctx.items(편람 항목표 — '26 번호, 2026-11-19 B1)를 주면: 평가내용 제목은 항목표 제목(같음 = 2025 제목, 수정·신설 = 편람 문구), 번호 확인은 항목표 기준(「편람 항목표에 없는 번호」),
- * AI 답 coverage를 정리해 mg.coverage에 남기고(cleanCoverage), 「자료 필요」 항목에 need 재료가 없으면 앱이 하나 더함(coverageNeeds — 블록 없음, 부서 자료 요청으로 흐름)
+ * AI 답 coverage를 정리해 mg.coverage에 남기고(cleanCoverage), 「자료 필요」 항목에 need 재료가 없으면 앱이 하나 더함(coverageNeeds — 블록 없음, 부서 자료 요청으로 흐름).
+ * ctx.pageMm(판형으로 환산한 한 쪽 높이 — 평가구분 지표)를 주면 mg.pageMm에 남김(없으면 열쇠 없음). limits = 절·블록 상한(없으면 MG_LIMITS)
  */
-export function cleanMgComposition(out: MgOutlineOutput, hayKey: string, known: Set<string>, ctx: { indicator: string; prior: MgPriorSection[]; axis?: string; outcomes?: MgOutcome[]; files?: readonly OutlineFile[]; items?: readonly MgItem[] }): { composition: Composition; warnings: string[] } {
+export function cleanMgComposition(out: MgOutlineOutput, hayKey: string, known: Set<string>, ctx: { indicator: string; prior: MgPriorSection[]; axis?: string; outcomes?: MgOutcome[]; files?: readonly OutlineFile[]; items?: readonly MgItem[]; pageMm?: number }, limits: MgLimits = MG_LIMITS): { composition: Composition; warnings: string[] } {
   // 재료 상한의 절 수 = AI가 낸 절 중 번호가 맞는 서로 다른 절(절 상한까지)
-  const partCount = Math.min(MG_LIMITS.parts, new Set((out.parts ?? []).filter((x) => Math.round(Number(x?.evalNo)) >= 1 && Math.round(Number(x?.themeNo)) >= 1).map((x) => mgPartKey(Math.round(Number(x.evalNo)), Math.round(Number(x.themeNo)), cleanMark(x.mark)))).size);
+  const partCount = Math.min(limits.parts, new Set((out.parts ?? []).filter((x) => Math.round(Number(x?.evalNo)) >= 1 && Math.round(Number(x?.themeNo)) >= 1).map((x) => mgPartKey(Math.round(Number(x.evalNo)), Math.round(Number(x.themeNo)), cleanMark(x.mark)))).size);
   const files = ctx.files ?? [];
   const { materials, warnings } = cleanMaterials(out.materials, hayKey, known, mgMaterialCap(partCount), files);
   const ids = new Set(materials.map((m) => m.id));
@@ -345,7 +351,7 @@ export function cleanMgComposition(out: MgOutlineOutput, hayKey: string, known: 
   const chipWarnings = new Set<string>();
   const parts: MgPart[] = [];
   const keyAt: Array<string | null> = [];
-  for (const raw of (out.parts ?? []).slice(0, MG_LIMITS.parts * 2)) {
+  for (const raw of (out.parts ?? []).slice(0, limits.parts * 2)) {
     const evalNo = Math.round(Number(raw?.evalNo));
     const themeNo = Math.round(Number(raw?.themeNo));
     if (!(evalNo >= 1) || !(themeNo >= 1)) {
@@ -355,7 +361,7 @@ export function cleanMgComposition(out: MgOutlineOutput, hayKey: string, known: 
     const mark = cleanMark(raw?.mark);
     const key = mgPartKey(evalNo, themeNo, mark);
     if (!parts.some((p) => p.key === key)) {
-      if (parts.length >= MG_LIMITS.parts) {
+      if (parts.length >= limits.parts) {
         keyAt.push(null);
         continue;
       }
@@ -385,7 +391,7 @@ export function cleanMgComposition(out: MgOutlineOutput, hayKey: string, known: 
   parts.sort(partOrder);
   const blocks: PlanBlock[] = [];
   let lost = 0;
-  for (const b of (out.blocks ?? []).slice(0, MG_LIMITS.blocks)) {
+  for (const b of (out.blocks ?? []).slice(0, limits.blocks)) {
     const at = keyAt[Math.round(Number(b?.part)) - 1] ?? null;
     const x = cleanPlanBlock(b, ids, true);
     if (!x) continue;
@@ -431,7 +437,7 @@ export function cleanMgComposition(out: MgOutlineOutput, hayKey: string, known: 
     resultShape: "bullets",
     materials: [...materials, ...added],
     memo: "",
-    mg: { indicator: ctx.indicator, parts: kept, ...(mgCloseRule(ctx.prior).strict ? { strictClose: true } : {}), ...(axis ? { axis } : {}), ...(ctx.outcomes?.length ? { outcomes: ctx.outcomes } : {}), ...(conflicts.length ? { conflicts } : {}), ...(coverage ? { coverage } : {}) },
+    mg: { indicator: ctx.indicator, parts: kept, ...(mgCloseRule(ctx.prior).strict ? { strictClose: true } : {}), ...(axis ? { axis } : {}), ...(ctx.outcomes?.length ? { outcomes: ctx.outcomes } : {}), ...(conflicts.length ? { conflicts } : {}), ...(coverage ? { coverage } : {}), ...(ctx.pageMm ? { pageMm: ctx.pageMm } : {}) },
   };
   return { composition, warnings };
 }
@@ -757,12 +763,12 @@ function partStories(p: MgPart, x: { story?: string; subStory?: string } | undef
 }
 
 /**
- * 사람 편집(경영관리): 블록 편집은 주요사업과 같은 규칙(applyCompositionEdit — 블록 상한만 MG_LIMITS)에 절 표지를 얹음.
+ * 사람 편집(경영관리): 블록 편집은 주요사업과 같은 규칙(applyCompositionEdit — 블록 상한만 limits, 없으면 MG_LIMITS)에 절 표지를 얹음.
  * 절은 저장된 구성안 안의 열쇠만 — 순서·제목·이야기 틀(주 틀·보조 틀 — partStories)·갈래 칩을 바꾸고, 목록에서 빠진 절은 뺌(모두 빼면 원래대로). 놓일 절이 없는 블록은 첫 절로, 블록은 절 순서대로 다시 섬.
  * 갈래 축(e.split.axis — 빈 글이면 지움, 빠뜨리면 그대로)·절 칩은 AI 답과 같은 규칙(hayKey = 근거 글 — 서버가 카드·재료표 글로 만듦, 같은 축이면 저장된 칩은 그대로 둘 수 있음)
  */
-export function applyMgCompositionEdit(c: Composition, e: CompositionEdit, hayKey = ""): { composition: Composition; notes: string[] } {
-  const r = applyCompositionEdit(c, e, MG_LIMITS.blocks);
+export function applyMgCompositionEdit(c: Composition, e: CompositionEdit, hayKey = "", limits: MgLimits = MG_LIMITS): { composition: Composition; notes: string[] } {
+  const r = applyCompositionEdit(c, e, limits.blocks);
   if (!c.mg) return r;
   const known = new Map(c.mg.parts.map((p) => [p.key, p]));
   const chipNotes = new Set<string>();
@@ -1053,16 +1059,16 @@ const materialNo = (id: string) => Number(/^m(\d+)$/.exec(id)?.[1] ?? 0);
  * 틀을 고르지 않은 다시 짜기(구성 패턴·예시 절·요청 글만 — 2026-10-12)는 AI가 그 절에 적은 주 틀·보조 틀(정리된 15종 — 없으면 지금 틀), 둔 이유는 새 답에 있으면 바꿈.
  * 고른 짜임(frame)은 그 절에 남김(주면 바꾸고, 안 주면 지움). 갈래 칩은 새 답에 (정리를 통과한) 칩이 있으면 그것, 없으면 지금 칩 그대로(축은 카드의 것 — 절 다시 짜기에서 안 바뀜).
  * 다른 절의 블록·재료·사람이 고친 내용은 그대로. 바뀐 절의 옛 블록만 가리키던 재료는 뺌.
- * 블록 상한(MG_LIMITS.blocks)을 넘는 새 블록은 버림. AI가 블록을 내지 못하면 바꾸지 않음(changed false)
+ * 블록 상한(limits.blocks — 없으면 MG_LIMITS)을 넘는 새 블록은 버림. AI가 블록을 내지 못하면 바꾸지 않음(changed false)
  */
-export function replaceMgPart(current: Composition, next: Composition, key: string, pick: MgMainStory | { story?: MgMainStory; frame?: OutlineFrame }): { composition: Composition; changed: boolean; notes: string[] } {
+export function replaceMgPart(current: Composition, next: Composition, key: string, pick: MgMainStory | { story?: MgMainStory; frame?: OutlineFrame }, limits: MgLimits = MG_LIMITS): { composition: Composition; changed: boolean; notes: string[] } {
   const chosen = typeof pick === "string" ? { story: pick } : pick;
   const notes: string[] = [];
   const parts = current.mg?.parts ?? [];
   if (!current.mg || !parts.some((p) => p.key === key)) return { composition: current, changed: false, notes: ["구성안에 없는 절입니다."] };
   const kept = current.blocks.filter((b) => b.at !== key);
-  const room = Math.max(0, MG_LIMITS.blocks - kept.length);
-  if (next.blocks.length > room) notes.push(`블록 상한(${MG_LIMITS.blocks}개)을 넘어 새 블록 ${next.blocks.length - room}개를 뺐습니다.`);
+  const room = Math.max(0, limits.blocks - kept.length);
+  if (next.blocks.length > room) notes.push(`블록 상한(${limits.blocks}개)을 넘어 새 블록 ${next.blocks.length - room}개를 뺐습니다.`);
   const fresh = next.blocks.slice(0, room);
   if (!fresh.length) return { composition: current, changed: false, notes: [...notes, "AI가 이 절의 블록을 내지 못해 구성안을 그대로 두었습니다."] };
   // 재료 번호 다시 매기기(같은 글·구절이면 지금 번호를 다시 씀)

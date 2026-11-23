@@ -63,11 +63,11 @@ export function AiJobsMenu() {
                 return (
                   <li key={j.id} className="flex min-w-0 items-center gap-2 px-3 py-1.5 text-xs">
                     <span className="min-w-0 grow">
-                      <span className="block truncate font-semibold text-ink" title={j.card?.title ?? ""}>
+                      <span className="block truncate font-semibold text-ink" title={j.card?.title ?? j.unit?.name ?? ""}>
                         {jobTitle(j)}
                       </span>
                       <span className="block truncate text-muted-2">
-                        {j.card?.title ?? ""} · <span className="font-mono tabular-nums">{elapsedLabel(j.at, now)}</span>
+                        {j.card?.title ?? j.unit?.name ?? ""} · <span className="font-mono tabular-nums">{elapsedLabel(j.at, now)}</span>
                       </span>
                     </span>
                     {href && (

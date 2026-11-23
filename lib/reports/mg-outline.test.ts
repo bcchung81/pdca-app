@@ -7,6 +7,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { MgOutlineOut, type MgOutlineOutput, type MgPriorSection, applyMgCompositionEdit, cleanMgComposition, defaultEvals, isMgMainStory, isMgStory, mgCloseRule, mgClosePrompt, mgCompositionIssues, mgDiagramPrompt, isDataBlock, mgBundleIssues, mgBundlePrompt, mgFindingOpenIssue, mgOutcomeIssues, mgOutcomePrompt, mgOverlapIssues, mgPartPrompt, mgPartRedo, mgSiblingOf, mgSiblingsPrompt, replaceMgPart, skeletonLines, toMgPriorSection, unclosedPartKeys } from "./mg-outline.ts";
 import { reportDraftPromptsMg, reportOutlinePromptsMg } from "../prompts/sets.ts";
+import { fillFrom } from "../prompts/template.ts";
 import { patternOf } from "./framework-patterns.ts";
 import { evidenceOf, sourceKey } from "./section.ts";
 import { mgPlanPrompt } from "./mg-draft.ts";
@@ -887,4 +888,45 @@ test("집필·구성안 공용 자료 블록: 항목표가 있으면 골격 머�
   assert.match(text, /「전년도\(2025\) 보고서 구성」 — 이 지표의 평가내용 → 대주제 → 절\('26 편람\(11\.13 수정\) 번호/);
   assert.match(text, /평가내용 3\. 기부·봉사, 지역인재 양성 \[수정\] \(2025 평가내용 2\)/);
   assert.match(text, /이 카드의 추천 평가내용[^\n]*: 평가내용 3/);
+});
+
+// ---------------------------------------------------------------------------
+// 평가구분 지표 인자(2026-11-23): 절·블록 상한 limits(lib/evals/engine.ts evLimits)·한 쪽 높이 pageMm, 전년 글 없는 골격의 닫기 관례
+
+/** 평가내용 n개 × 대주제 4개, 대주제마다 절 표지 없는 본문 + 블록 1개(16절 지표) */
+const grid = (evals: number): MgOutlineOutput => {
+  const parts = Array.from({ length: evals * 4 }, (_, i) => ({ evalNo: Math.floor(i / 4) + 1, themeNo: (i % 4) + 1, themeTitle: `대주제 ${i + 1}`, mark: "", title: "", story: "", why: "" }));
+  return { message: "m", points: [], parts, materials: [{ id: "m1", kind: "fact", text: "사실", when: "", source: "재료", quote: "" }], blocks: parts.map((_, i) => ({ part: i + 1, kind: "bullets", variant: "", label: "추진내용", purpose: "p", cells: 1, materials: ["m1"], figures: [], alts: [] })) } as MgOutlineOutput;
+};
+
+test("평가구분 상한(P3): 인자를 안 주면 MG_LIMITS(절 8개에서 자름), limits를 주면 그 상한까지 — 사람 편집·절 다시 짜기의 블록 상한도 같은 인자, 한 쪽 높이는 주면 mg.pageMm", () => {
+  const ctx = { indicator: "더미 지표", prior: [] as MgPriorSection[] };
+  const base = cleanMgComposition(grid(4), "", new Set(), ctx);
+  assert.equal(base.composition.mg?.parts.length, 8, "카드 한 장 전제 상한");
+  assert.deepEqual(cleanMgComposition(grid(4), "", new Set(), ctx, { parts: 8, blocks: 32 }), base, "기본값을 적어도 같음");
+  assert.equal("pageMm" in (base.composition.mg ?? {}), false, "한 쪽 높이를 안 주면 열쇠 없음");
+  const wide = cleanMgComposition(grid(4), "", new Set(), { ...ctx, pageMm: 117 }, { parts: 16, blocks: 48 });
+  assert.equal(wide.composition.mg?.parts.length, 16);
+  assert.equal(wide.composition.blocks.length, 16);
+  assert.equal(wide.composition.mg?.pageMm, 117);
+  const c = wide.composition;
+  const e = editOf(c);
+  const more = { ...e, blocks: [...e.blocks, ...e.blocks, ...e.blocks, ...e.blocks] };
+  assert.equal(applyMgCompositionEdit(c, more).composition.blocks.length, 32, "사람 편집 블록 상한 기본 32");
+  assert.equal(applyMgCompositionEdit(c, more, "", { parts: 16, blocks: 48 }).composition.blocks.length, 48, "넓힌 상한까지");
+  assert.equal(applyMgCompositionEdit(c, more).composition.mg?.pageMm, 117, "사람 편집에도 한 쪽 높이 유지");
+  const key = c.mg!.parts[0].key;
+  const redo = { ...c, blocks: Array.from({ length: 20 }, () => ({ ...c.blocks[0] })) };
+  assert.equal(replaceMgPart(c, redo, key, {}).composition.blocks.length, 32, "절 다시 짜기 기본 상한 32");
+  assert.equal(replaceMgPart(c, redo, key, {}, { parts: 16, blocks: 48 }).composition.blocks.length, 15 + 20);
+});
+
+test("닫기 관례(평가구분 골격 — 계획 §4.7 ③): 전년 글 없이 대주제 제목만 든 골격은 「없음」(close.none), 절 표지가 있으면 글이 없어도 「제각각」", () => {
+  const titles = [1, 2, 3, 4].map((n) => sec(1, n, "", "", ""));
+  assert.deepEqual(mgCloseRule(titles), { strict: false, majority: false, closed: 0, total: 0 });
+  assert.deepEqual(mgCloseRule([]), { strict: false, majority: false, closed: 0, total: 0 });
+  const op = reportOutlinePromptsMg().prompts;
+  assert.equal(mgClosePrompt(op, titles, "더미 지표"), fillFrom(op, "request", "close.none", { indicator: "더미 지표" }));
+  const marked = [sec(1, 1, "가", "가 절", ""), sec(1, 1, "나", "나 절", "")];
+  assert.deepEqual(mgCloseRule(marked), { strict: false, majority: false, closed: 0, total: 2 }, "절 표지가 있으면 none이 아님(loose)");
 });

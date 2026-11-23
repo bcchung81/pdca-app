@@ -3,7 +3,7 @@ import { listCards } from "../../../../lib/cards/queries.ts";
 import { versionLabel, versionStates } from "../../../../lib/cards/versions.ts";
 import { currentPeriod } from "../../../../lib/cards/view.ts";
 import { csvResponse } from "../../../../lib/csv.ts";
-import { getTrack } from "../../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../../lib/tracks/current.ts";
 import { fmtDate, monthLabel } from "../../../../lib/format.ts";
 import { logAccess } from "../../../../lib/ops/access-log.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
@@ -12,6 +12,8 @@ import { createClient } from "../../../../lib/supabase/server.ts";
 export async function GET() {
   const me = await requireAtLeast("pmo", "/cards");
   if (!me) return new Response("성과관리팀·관리자만 내려받을 수 있습니다.", { status: 403 });
+  // 평가구분 보기(기관장평가·동반성장)에서는 카드 트랙 자료를 내려주지 않음(lib/tracks/guard-static.test.ts)
+  if (!(await getCardTrack())) return new Response("Not Found", { status: 404 });
   const period = currentPeriod();
   const supabase = await createClient();
   const track = await getTrack();

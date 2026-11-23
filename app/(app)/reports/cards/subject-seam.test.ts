@@ -1,0 +1,421 @@
+// 경평 초안 서버 액션의 주체 이음매 연기 시험(동반성장 비계량 회차 4 — 계획 §7.2 「Prepared 동일」).
+// 카드 열쇠(cards.uid — uuid)로 부른 prepareDraft가 이음매를 넣기 전과 같은 값을 내는지(주요사업·경영관리 더미 카드 한 장씩 — 이음매 전에 뜬 subject-seam.snap.json과 견줌),
+// 지표 열쇠(unit:<지표 id>)는 카드 표를 읽지 않고 지표 갈래로 가는지, 지표 갈래의 거절(다른 지표 파일·확정 중·성과관리팀)과 확정 매칭만 재료에 드는지.
+// 서버 모듈(server-only·로그인·Supabase 클라이언트·부서 화면 보기 판정)은 resolve 훅으로 가짜 모듈로 바꿔 불러옴(draft-recount-queries.test.ts와 같은 방식).
+// 스냅숏을 다시 뜨려면(카드 경로를 일부러 바꾼 경우만): SEAM_WRITE=1 node --test <이 파일>
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import * as nodeModule from "node:module";
+import { mock, test } from "node:test";
+
+type Resolve = (specifier: string, context: unknown) => { url: string };
+const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: (specifier: string, context: unknown, next: Resolve) => unknown }) => void };
+const ROOT = new URL("../../../../", import.meta.url);
+const abs = (p: string) => new URL(p, ROOT).href;
+const stub = (code: string) => ({ url: `data:text/javascript,${encodeURIComponent(code)}`, shortCircuit: true });
+const STUBS: Record<string, string> = {
+  "lib/auth/dal.ts": `export { ROLE_LABEL } from "${abs("lib/auth/access.ts")}";
+const me = async () => globalThis.__seam.me;
+export const getCurrentUser = me; export const requireUser = me; export const requireRole = me; export const requireAtLeast = me;`,
+  "lib/supabase/server.ts": "export async function createClient() { globalThis.__seam.clients += 1; return globalThis.__seam.db; }",
+  // AI 작업 시작은 인자만 기록하고 시작하지 않음(작업 클라이언트·after는 요청 밖에서 못 씀)
+  "lib/ai/background.ts": "export async function startAiJob(o) { (globalThis.__seam.jobs ??= []).push(o); return { ok: false, message: '시험: 작업을 시작하지 않음' }; } export function launchAiJob() {}",
+  "lib/auth/preview.ts": `export { PREVIEW_WRITE_MSG } from "${abs("lib/auth/preview-url.ts")}";
+export async function previewWriteBlocked() { return globalThis.__seam.preview === true; }`,
+};
+/** Next 런타임 모듈(요청 밖에서는 못 씀) — 이 시험이 지나는 길에서 쓰는 이름만 */
+const NEXT_STUBS: Record<string, string> = {
+  "next/cache": "export const revalidatePath = () => {}; export const revalidateTag = () => {};",
+  "next/server": "export const after = (f) => { globalThis.__seam.after = (globalThis.__seam.after ?? 0) + 1; };",
+  "next/headers": "export const cookies = async () => ({ get: () => undefined }); export const headers = async () => new Headers();",
+};
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "server-only") return stub("");
+    if (specifier in NEXT_STUBS) return stub(NEXT_STUBS[specifier]);
+    const r = nextResolve(specifier, context);
+    for (const [path, code] of Object.entries(STUBS)) if (r.url === abs(path)) return stub(code);
+    return r;
+  },
+});
+
+// 날짜·환경에 따라 달라지는 값(올해 실적 작성일·공통 지식 선별 설정)을 고정
+mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-23T03:00:00Z") });
+for (const k of Object.keys(process.env)) if (k.startsWith("KNOWLEDGE_")) delete process.env[k];
+
+const { PARSER_VERSION } = await import("../../../../lib/ai/material-text.ts");
+const prep = await import("./draft-prepare.ts");
+const unitPrep = await import("../../evals/prepare-unit.ts");
+const actions = await import("./actions.ts");
+const confirm = await import("../../evals/confirm-actions.ts");
+const cardLoad = await import("./[uid]/load.ts");
+const outlineActions = await import("./outline-actions.ts");
+const editActions = await import("./edit-actions.ts");
+const { BIZ_ROW, MG_ROW, UNIT_C } = await import("../../../../lib/evals/fixtures/ev-dummy.ts");
+const { loadUnitRecountInputs } = await import("../../../../lib/reports/draft-recount-queries.ts");
+const { evBuild } = await import("../../../../lib/evals/known.ts");
+
+type Row = Record<string, unknown>;
+type Seam = { me: unknown; db: unknown; preview?: boolean; clients: number; jobs?: Array<Record<string, unknown>> };
+const g = globalThis as unknown as { __seam: Seam };
+
+/** 표마다 행을 두고 eq·in·is·neq로 거르는 가짜 클라이언트 — 다른 고르기(select·order·not·gte·like…)는 부른 기록만 남기고 그대로 이음 */
+function fakeDb(tables: Record<string, Row[]>, rpcs: Record<string, (args: Record<string, unknown>) => unknown> = {}) {
+  const log: string[] = [];
+  const from = (table: string) => {
+    log.push(`from ${table}`);
+    const conds: Array<(r: Row) => boolean> = [];
+    const rows = () => (tables[table] ?? []).filter((r) => conds.every((c) => c(r)));
+    const b: Record<string | symbol, unknown> = new Proxy(
+      {},
+      {
+        get(_, prop) {
+          if (prop === "then") return (ok: (v: unknown) => unknown, no?: (e: unknown) => unknown) => Promise.resolve({ data: rows(), error: null }).then(ok, no);
+          if (prop === "maybeSingle" || prop === "single") return async () => ({ data: rows()[0] ?? null, error: null });
+          if (prop === "eq") return (k: string, v: unknown) => (conds.push((r) => r[k] === v), b);
+          if (prop === "neq") return (k: string, v: unknown) => (conds.push((r) => r[k] !== v), b);
+          if (prop === "is") return (k: string, v: unknown) => (conds.push((r) => (r[k] ?? null) === v), b);
+          if (prop === "in") return (k: string, vs: unknown[]) => (conds.push((r) => vs.includes(r[k])), b);
+          return () => (log.push(`${table}.${String(prop)}`), b);
+        },
+      },
+    );
+    return b;
+  };
+  const db = {
+    from,
+    async rpc(fn: string, args: Record<string, unknown>) {
+      log.push(`rpc ${fn}`);
+      return { data: rpcs[fn]?.(args) ?? [], error: null };
+    },
+  };
+  return { db, log };
+}
+
+/** 키를 정렬한 JSON(jsonb·객체 키 순서와 무관하게 같은 값이면 같은 글) */
+function stable(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(stable);
+  if (v && typeof v === "object") return Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, stable((v as Row)[k])]));
+  return v;
+}
+/** 스냅숏에 남기는 값 — 사용자·클라이언트(가짜 객체)는 뺌 */
+const snap = (p: Row) => stable(Object.fromEntries(Object.entries(p).filter(([k]) => k !== "supabase" && k !== "me")));
+
+const ME = { id: "u-admin", email: "admin@example.invalid", displayName: "더미 관리자", role: "admin", team: { id: 7, name: "가나기획팀" }, active: true };
+const mat = (id: string, name: string, text: string): Row => ({ id, file_name: name, storage_path: `x/${id}.pdf`, bytes: 100, parsed_text: text, parse_status: "parsed", parser_version: PARSER_VERSION, parse_error: null });
+
+const BIZ_UID = "00000000-0000-4000-8000-0000000000b1";
+const MG_UID = "00000000-0000-4000-8000-0000000000m1".replace("m", "a");
+const BIZ_CARD: Row = {
+  id: "card-b1",
+  uid: BIZ_UID,
+  task_no: "1-가",
+  title: "더미 주요사업 과제",
+  eval_unit_id: "BZ-1",
+  status: "active",
+  data_rev: 3,
+  team_id: 7,
+  edition: null,
+  updated_at: "2026-10-01T09:00:00Z",
+  data: {
+    group: "주요사업1",
+    taskNo: "1-가",
+    title: "더미 주요사업 과제",
+    targetBusiness: "더미 대상사업",
+    executionTaskNo: "1",
+    executionTask: "더미 실행과제",
+    overview: { cells: ["더미 과제 목적"] },
+    act: { findings: ["∙ 더미 지적 하나"], selfAssessment: ["∙ 자체평가 줄"] },
+    plan: { lines: ["∙ 개선 계획 줄"] },
+    do: { lines: ["∙ 상담회 운영 37회"], monthly: [{ period: "’26.3", items: ["∙ 참여 기업 412개사"] }] },
+    check: { items: ["∙ 분기 점검 실시"] },
+    kpi: { rows: [{ name: "더미 지표 건수", nameRaw: "더미 지표 건수", unit: "건", prev: "120", target: "150", expected: "" }] },
+    outcome: { quantitative: ["∙ ’26년 성과 공동구매 58억원 달성"], qualitative: ["∙ 정성 성과 줄"] },
+  },
+};
+const MG_CARD: Row = {
+  id: "card-m1",
+  uid: MG_UID,
+  task_no: "3-1",
+  title: "더미 경영관리 과제",
+  eval_unit_id: "MG-3",
+  status: "active",
+  data_rev: 2,
+  team_id: 8,
+  edition: null,
+  updated_at: "2026-10-02T09:00:00Z",
+  data: {
+    group: "경영관리3",
+    taskNo: "3-1",
+    title: "더미 경영관리 과제",
+    overview: { cells: ["더미 개요"] },
+    feedback: { rows: [{ self: ["∙ 자체평가 둘"], plan: ["∙ 개선방안 둘"] }] },
+    findings: { rows: [{ finding: ["∙ 더미 지적 둘"], plan: ["∙ 더미 개선 둘"] }] },
+    do: { lines: ["□ 협력사 간담회 운영"], monthly: [{ period: "’26.5", items: ["∙ 간담회 참석 86명"] }] },
+    kpi: { rows: [{ name: "더미 만족도", unit: "점", prev: "80", target: "85", expected: "" }] },
+    outcome: { quantitative: ["∙ 결제 기간 4.2일 단축"], qualitative: [] },
+  },
+};
+const CARD_TABLES = (): Record<string, Row[]> => ({
+  cards: [BIZ_CARD, MG_CARD],
+  card_materials: [{ ...mat("m-b1", "더미 실적.pdf", "더미 첨부 참여 기업 412개사"), card_id: "card-b1" }, { ...mat("m-m1", "더미 간담회.pdf", "더미 첨부 간담회 참석 86명"), card_id: "card-m1" }],
+  reports: [{ id: 11, eval_unit_id: "BZ-1", team_id: 7, year: 2026 }],
+  report_materials: [{ ...mat("r-b1", "더미 추가자료.hwpx", "더미 추가자료 공동구매 58억원"), report_id: 11 }],
+  report_material_cards: [{ material_id: "r-b1", card_id: "card-b1", status: "confirmed" }],
+  card_report_drafts: [{ card_id: "card-b1", year: 2026, updated_at: "2026-11-01T00:00:00Z" }],
+});
+
+const SNAP = new URL("./subject-seam.snap.json", import.meta.url);
+const CASES: Array<{ name: string; uid: string; sources: { card: string[]; report: string[] } }> = [
+  { name: "주요사업", uid: BIZ_UID, sources: { card: ["m-b1"], report: ["r-b1"] } },
+  { name: "경영관리", uid: MG_UID, sources: { card: ["m-m1"], report: [] } },
+];
+
+test("카드 열쇠(uuid): prepareDraft 결과가 이음매 전과 같음(주요사업·경영관리 더미 카드 — 스냅숏 대조)", async () => {
+  const got: Record<string, unknown> = {};
+  for (const c of CASES) {
+    const { db, log } = fakeDb(CARD_TABLES());
+    g.__seam = { me: ME, db, clients: 0 };
+    const p = await prep.prepareDraft(c.uid, c.sources);
+    assert.equal(p.ok, true, `${c.name}: ${p.ok ? "" : p.message}`);
+    got[c.name] = { prepared: snap(p as unknown as Row), reads: log.filter((l) => l.startsWith("from ") || l.startsWith("rpc ")) };
+  }
+  if (process.env.SEAM_WRITE === "1") writeFileSync(SNAP, `${JSON.stringify(got, null, 1)}\n`);
+  const want = JSON.parse(readFileSync(SNAP, "utf8"));
+  assert.deepEqual(JSON.parse(JSON.stringify(got)), want);
+});
+
+// ── 지표 열쇠(unit:<지표 id>) ─────────────────────────────────────────────────────────────
+
+const UNIT_KEY = "unit:SG-91";
+const efile = (id: string, unit: string | null, over: Row = {}): Row => ({ ...mat(id, `${id}.hwpx`, `${id} 글 협력사 지원 345곳`), kind: "동반성장", year: 2026, eval_unit_id: unit, eval_no: 0, doc_type: 4, is_evidence: true, scanned: false, ...over });
+const UNIT_TABLES = (over: Record<string, Row[]> = {}): Record<string, Row[]> => ({
+  eval_unit_settings: [
+    {
+      eval_unit_id: "SG-91",
+      year: 2026,
+      pages: UNIT_C.pages,
+      guide: "더미 지표 지침",
+      evals: UNIT_C.evals,
+      item_notes: {},
+      findings: [{ no: 1, type: "평가위원 의견", text: "더미 의견 하나" }],
+      meta: { pagesBasis: "전년 기준" },
+      sort: 1,
+      active: true,
+      updated_by: null,
+      updated_at: null,
+      unit: { name: UNIT_C.name, track: "동반성장" },
+    },
+  ],
+  eval_kind_settings: [{ kind: "동반성장", year: 2026, guide: "더미 공통 지침", page_format: {}, meta: {}, updated_by: null, updated_at: null }],
+  eval_unit_cards: [
+    { eval_unit_id: "SG-91", year: 2026, card_id: BIZ_ROW.id, eval_no: 0, status: "confirmed" },
+    { eval_unit_id: "SG-91", year: 2026, card_id: MG_ROW.id, eval_no: 0, status: "auto" },
+  ],
+  eval_materials: [efile("f-own", "SG-91"), efile("f-common", null, { doc_type: 2, is_evidence: false }), efile("f-other", "SG-92")],
+  eval_unit_drafts: [],
+  eval_managers: [{ kind: "동반성장", user_id: "u-sg" }],
+  ...over,
+});
+const LEDGER_RPC = { eval_card_ledgers: (a: Record<string, unknown>) => [BIZ_ROW, MG_ROW].filter((r) => (a.p_ids as string[]).includes(r.id)) };
+const PMO = { ...ME, id: "u-pmo", role: "pmo", team: null };
+const SG_MANAGER = { ...ME, id: "u-sg", role: "dept_user" };
+const seamWith = (tables: Record<string, Row[]>, me: unknown = ME) => {
+  const f = fakeDb(tables, LEDGER_RPC);
+  g.__seam = { me, db: f.db, clients: 0 };
+  return f;
+};
+type UnitOk = Extract<Awaited<ReturnType<typeof unitPrep.prepareUnitDraft>>, { ok: true }>;
+
+test("지표 열쇠: prepareDraft가 지표 갈래로 감 — 카드 표(cards·card_*·reports·공통 지식)를 읽지 않고 같은 모양(Prepared + unit)", async () => {
+  const { log } = seamWith(UNIT_TABLES());
+  const p = await prep.prepareDraft(UNIT_KEY, { card: ["f-own"], report: ["f-common"] });
+  assert.equal(p.ok, true, p.ok ? "" : p.message);
+  const u = p as unknown as UnitOk;
+  assert.equal(u.unit.id, "SG-91");
+  assert.equal(u.card.eval_unit_id, "SG-91");
+  assert.ok(u.mg, "경영관리 엔진 맥락");
+  assert.deepEqual(u.mg.evals, [1, 2]);
+  assert.ok(u.mode.startsWith("ev+2f+1led"), u.mode);
+  const touched = log.filter((l) => /^from (cards|card_|reports|report_|knowledge|task_map)/.test(l));
+  assert.deepEqual(touched, [], "지표 갈래는 카드·보고서·공통 지식 표를 읽지 않음(D8·금기 4)");
+  // 요청 순서 = 공통 → 지표(evOrderFiles), 엔진 첨부 이름도 같은 순
+  assert.deepEqual(u.unit.files.map((f) => f.id), ["f-common", "f-own"]);
+  assert.deepEqual(u.files.map((f) => f.name), ["f-common.hwpx", "f-own.hwpx"]);
+  // -ev 묶음·상한·평가내용별 쪽·spec.ev(매칭 카드 data_rev·쪽·지침 해시)·근거 목록(읽은 판)
+  assert.match(u.unit.engine.sets.draft.prompts.version, /^report-draft-ev@/);
+  assert.match(u.unit.engine.sets.outline.prompts.version, /^report-outline-ev@/);
+  assert.match(u.unit.engine.sets.block.prompts.version, /^report-block-ev@/);
+  assert.deepEqual(u.unit.engine.volume?.items?.map((x) => x.no), [1, 2]);
+  assert.deepEqual(u.unit.meta.cards, [{ id: BIZ_ROW.id, rev: 3 }]);
+  assert.equal(u.unit.meta.pages, 4);
+  assert.match(u.unit.meta.guides?.kind ?? "", /^[0-9a-f]{8}$/);
+  assert.match(u.unit.meta.guides?.unit ?? "", /^[0-9a-f]{8}$/);
+  assert.deepEqual(u.unit.sources.map((s) => [s.kind, s.id, s.stamp]), [["eval", "f-common", `${PARSER_VERSION}#${"f-common 글 협력사 지원 345곳".length}`], ["eval", "f-own", `${PARSER_VERSION}#${"f-own 글 협력사 지원 345곳".length}`]]);
+  assert.equal(u.kb.layers.length, 0, "공통 지식 묶음은 빈 것");
+  // 구성안 근거: 부품 자리(지표 파일 card · 공통 파일 report)와 잠금 자리(eval)
+  assert.deepEqual(unitPrep.unitCompositionSources(u), { card: ["f-own"], report: ["f-common"], prior: [], eval: ["f-own", "f-common"] });
+});
+
+test("지표 갈래: 못 읽은 자료는 빼고 쓰되 경고·구성안 근거에는 남김(카드 갈래와 같음)", async () => {
+  seamWith(UNIT_TABLES({ eval_materials: [efile("f-own", "SG-91"), efile("f-bad", "SG-91", { parse_status: "failed", parse_error: "더미 실패" })] }));
+  const p = (await unitPrep.prepareUnitDraft("SG-91", { card: ["f-own", "f-bad"], report: [] })) as UnitOk;
+  assert.equal(p.ok, true);
+  assert.deepEqual(p.unit.files.map((f) => f.id), ["f-own"]);
+  assert.deepEqual(p.skipped, ["「f-bad.hwpx」(더미 실패)"]);
+  assert.deepEqual(unitPrep.unitCompositionSources(p).eval, ["f-own", "f-bad"]);
+  assert.deepEqual(p.unit.sources.map((s) => s.id), ["f-own"], "초안 근거 목록은 읽은 파일만(카드 spec.sources와 같음)");
+});
+
+test("지표 갈래: 확정 아닌 매칭(auto)은 재료·숫자 근거에 없음 — 원장 rpc에는 확정 과제 id만", async () => {
+  const { log } = seamWith(UNIT_TABLES());
+  const p = (await unitPrep.prepareUnitDraft("SG-91", { card: ["f-own"], report: [] })) as UnitOk;
+  assert.equal(p.ok, true);
+  assert.deepEqual(log.filter((l) => l.startsWith("rpc ")), ["rpc eval_card_ledgers"]);
+  assert.deepEqual(p.unit.ledgers.map((l) => l.id), [BIZ_ROW.id]);
+  assert.ok(p.known.includes("58억원"), "확정 과제 원장 글은 숫자 근거");
+  assert.ok(!p.known.includes("4.2일"), "auto 매칭 과제 원장은 근거 아님");
+  assert.ok(!JSON.stringify(p.card.data).includes("더미 경영관리 과제"), "auto 매칭 과제는 지표 재료 카드에도 없음");
+});
+
+test("지표 갈래: 만들 때 숫자 근거 = 다시 셀 때(loadUnitRecountInputs → evBuild)", async () => {
+  seamWith(UNIT_TABLES());
+  const p = (await unitPrep.prepareUnitDraft("SG-91", { card: ["f-own"], report: ["f-common"] })) as UnitOk;
+  const spec = { version: 3, sources: unitPrep.unitSpecSources(p), ev: p.unit.meta, mg: { indicator: "더미", parts: [], at: [] } };
+  const inputs = await loadUnitRecountInputs(g.__seam.db as never, "SG-91", spec as never, 2026);
+  const again = evBuild({ unit: inputs.unit, files: inputs.files, ledgers: inputs.ledgers });
+  assert.equal(again.known, p.known);
+  assert.deepEqual(again.card, p.card.data);
+});
+
+test("지표 갈래 거절: 다른 지표의 자료 파일 id · 확정 중 쓰기 · 성과관리팀 쓰기 · 쓰지 않는 지표", async () => {
+  const MISSING = "고른 자료 중 찾을 수 없는 것이 있습니다. 화면을 새로 고친 뒤 다시 골라 주세요.";
+  seamWith(UNIT_TABLES());
+  assert.deepEqual(await unitPrep.prepareUnitDraft("SG-91", { card: ["f-other"], report: [] }), { ok: false, message: MISSING });
+  // 저장된 근거(loose)에 있던 남의 파일도 읽지 않음(빠짐) — 거절하지 않고 빼고 씀
+  const loose = (await unitPrep.prepareUnitDraft("SG-91", { card: ["f-own", "f-other"], report: [] }, { loose: { card: ["f-other"], report: [] } })) as UnitOk;
+  assert.deepEqual(loose.unit.files.map((f) => f.id), ["f-own"]);
+  // 확정 중: 쓰기는 거절, 읽기 전용(블록 질문)은 됨
+  seamWith(UNIT_TABLES({ eval_unit_drafts: [{ eval_unit_id: "SG-91", year: 2026, updated_at: "2026-11-20T00:00:00Z", confirmed_at: "2026-11-21T00:00:00Z" }] }));
+  assert.deepEqual(await unitPrep.prepareUnitDraft("SG-91", { card: [], report: [] }), { ok: false, message: unitPrep.UNIT_CONFIRMED_MSG });
+  const ask = await unitPrep.prepareUnitDraft("SG-91", { card: [], report: [] }, { readOnly: true });
+  assert.equal(ask.ok, true, ask.ok ? "" : ask.message);
+  // 성과관리팀(평가담당 아님)은 쓰기 거절·읽기는 됨, 동반성장 평가담당 부서 담당자는 씀
+  seamWith(UNIT_TABLES(), PMO);
+  assert.deepEqual(await unitPrep.prepareUnitDraft("SG-91", { card: [], report: [] }), { ok: false, message: unitPrep.UNIT_NO_RIGHT_MSG });
+  assert.equal((await unitPrep.prepareUnitDraft("SG-91", undefined, { readOnly: true })).ok, true);
+  seamWith(UNIT_TABLES(), SG_MANAGER);
+  assert.equal((await unitPrep.prepareUnitDraft("SG-91", { card: ["f-own"], report: [] })).ok, true);
+  // 다른 평가구분(기관장평가) 지표는 동반성장 평가담당이 못 씀
+  seamWith(UNIT_TABLES(), SG_MANAGER);
+  assert.deepEqual(await unitPrep.prepareUnitDraft("CE-1", undefined), { ok: false, message: unitPrep.UNIT_NO_RIGHT_MSG });
+  // 그 해 쓰지 않는 지표(active false)
+  seamWith(UNIT_TABLES({ eval_unit_settings: [{ ...UNIT_TABLES().eval_unit_settings[0], active: false }] }));
+  const off = await unitPrep.prepareUnitDraft("SG-91", undefined);
+  assert.equal(off.ok, false);
+});
+
+test("지표 열쇠: 카드 전용 액션·조회는 카드 표를 읽지 않음(BP·바로 만들기 거절, 선별 미리보기 null, 카드 행 없음)", async () => {
+  const { log } = seamWith(UNIT_TABLES());
+  assert.deepEqual(await actions.setReportSectionBp(UNIT_KEY, true), { ok: false, message: "지표 초안에는 BP(우수사례) 표시가 없습니다." });
+  const direct = await actions.runReportSectionDraft(UNIT_KEY);
+  assert.equal(direct.ok, false);
+  assert.equal(await actions.getReportSelectPreview(UNIT_KEY), null);
+  assert.equal(await cardLoad.loadCard(g.__seam.db as never, UNIT_KEY), null);
+  assert.deepEqual(log, [], "DB를 부르지 않음");
+});
+
+test("지표 확정·풀기(confirmEvalUnit): 부서 화면 보기 → 평가담당 판정 → rpc eval_unit_confirm, 오류 코드는 사용자 글로", async () => {
+  // 성과관리팀(평가담당 아님): rpc 전에 거절
+  let f = seamWith(UNIT_TABLES(), PMO);
+  const no = await confirm.confirmEvalUnit("SG-91", true);
+  assert.equal(no.ok, false);
+  assert.ok(!f.log.some((l) => l.startsWith("rpc ")), "권한이 없으면 rpc를 부르지 않음");
+  // 부서 화면 보기(읽기 전용)면 아무것도 안 함
+  f = seamWith(UNIT_TABLES());
+  g.__seam.preview = true;
+  assert.equal((await confirm.confirmEvalUnit(UNIT_KEY, true)).ok, false);
+  assert.deepEqual(f.log, []);
+  // 관리자: 주체 열쇠·지표 id 둘 다 받음, rpc 인자
+  const calls: Array<Record<string, unknown>> = [];
+  const ok = fakeDb(UNIT_TABLES(), { eval_unit_confirm: (a) => (calls.push(a), { confirmed: a.p_on, changed: true, updated_at: "2026-11-23T03:00:00Z" }) });
+  g.__seam = { me: ME, db: ok.db, clients: 0 };
+  const r = await confirm.confirmEvalUnit(UNIT_KEY, true);
+  assert.deepEqual(r, { ok: true, confirmed: true, changed: true, version: "2026-11-23T03:00:00Z", message: "확정했습니다 — 풀기 전에는 누구도 초안·구성안을 고칠 수 없고, 근거로 쓴 자료 파일은 지울 수 없습니다." });
+  assert.equal((await confirm.confirmEvalUnit("SG-91", false)).ok, true);
+  assert.deepEqual(calls, [{ p_unit: "SG-91", p_year: 2026, p_on: true }, { p_unit: "SG-91", p_year: 2026, p_on: false }]);
+  // 집필본 없음(22023)·지표 아님
+  const bad = fakeDb(UNIT_TABLES(), {});
+  bad.db.rpc = async () => ({ data: null, error: { code: "22023", message: "x" } }) as never;
+  g.__seam = { me: ME, db: bad.db, clients: 0 };
+  assert.deepEqual(await confirm.confirmEvalUnit("SG-91", true), { ok: false, message: "집필한 초안이 있어야 확정할 수 있습니다(구성안만으로는 확정하지 않음)." });
+  assert.deepEqual(await confirm.confirmEvalUnit("MG-3", true), { ok: false, message: "지표를 찾을 수 없습니다." });
+});
+
+test("지표 근거 합치기(mergeUnitPick): 지표 파일(card)·공통 파일(report) 자리 모두 받고, 뺀 것은 두 자리 모두에서 뺌", () => {
+  assert.deepEqual(unitPrep.mergeUnitPick(["a", "b"]), { ids: ["a", "b"], added: [] });
+  assert.deepEqual(unitPrep.mergeUnitPick(["a", "b"], { card: ["c"], report: ["d"], off: { card: [], report: ["a"] } }), { ids: ["b", "c", "d"], added: ["c", "d"] });
+  assert.deepEqual(unitPrep.unitFileIds({ card: ["x"], report: ["y"], eval: ["x", "z"] }), ["x", "z", "y"]);
+});
+
+test("정적: 주체 열쇠(uid)를 받는 경평 초안 서버 액션·prepareDraft·loadCard는 맨 앞 문장에서 지표 열쇠를 가름(카드 경로로 새지 않게)", () => {
+  const FILES = ["actions.ts", "outline-actions.ts", "edit-actions.ts", "version-actions.ts", "draft-prepare.ts", "[uid]/load.ts"];
+  let n = 0;
+  for (const f of FILES) {
+    const src = readFileSync(fileURLToPath(new URL(`./${f}`, import.meta.url)), "utf8");
+    for (const m of src.matchAll(/^export async function (\w+)\((?:supabase: SupabaseClient, )?uid: string[^\n]*\{\n((?:[^\n]*\n){1,4})/gm)) {
+      n++;
+      const head = m[2].split("\n").filter((l) => l.trim() && !l.trim().startsWith("//"));
+      assert.match(head[0] ?? "", /unitOf\(uid\)|subjectOf\(uid\)/, `${f} ${m[1]}: 맨 앞 문장이 지표 열쇠 분기가 아님`);
+    }
+  }
+  assert.ok(n >= 20, `분기를 본 함수 수 ${n}`);
+});
+
+/** 블록 하나·절 하나짜리 지표 초안(경영관리 엔진 모양 — 더미) */
+const UNIT_PART = { key: "1.1", evalNo: 1, evalTitle: "더미 평가내용 가", themeNo: 1, themeTitle: "대주제 하나", mark: "", title: "", story: "", why: "" };
+const UNIT_SPEC = {
+  version: 3,
+  card: { id: "SG-91", taskNo: "SG-91", title: "더미 지표" },
+  business: { name: "더미 지표" },
+  task: { no: "SG-91", title: "더미 지표" },
+  sub: { mark: "", title: "대주제 하나", markers: [] },
+  rows: [],
+  blocks: [{ kind: "bullets", label: "추진성과", title: "", variant: "", text: "", items: ["∙ 공동구매 58억원 달성"], cells: [], rows: [], series: [], badge: "" }],
+  results: [],
+  caption: "",
+  module: 1,
+  sources: [{ kind: "eval", id: "f-own", name: "f-own.hwpx" }],
+  ev: { cards: [{ id: BIZ_ROW.id, rev: 3 }], pages: 4 },
+  mg: { indicator: "더미 지표", parts: [UNIT_PART], at: [UNIT_PART.key] },
+};
+
+test("지표 열쇠 → AI 작업 주체: 구성안 만들기는 startAiJob({ unitId })(card_id 없음), 블록 질문 호출 기록은 card_id null + mode 앞머리 unit:<id>|", async () => {
+  const f = seamWith(UNIT_TABLES());
+  const r = await outlineActions.runReportOutline(UNIT_KEY, { card: ["f-own"], report: ["f-common"] });
+  assert.deepEqual(r, { ok: false, message: "시험: 작업을 시작하지 않음" });
+  assert.equal(g.__seam.jobs?.length, 1);
+  const job = g.__seam.jobs![0];
+  assert.equal(job.unitId, "SG-91");
+  assert.equal(job.kind, "outline");
+  assert.ok(!("cardId" in job), "지표 작업에 카드 id 없음");
+  assert.ok(String(job.mode).startsWith("ev+2f+1led"), String(job.mode));
+  assert.ok(!f.log.some((l) => /^from (cards|card_)/.test(l)));
+  // 블록 질문(읽기 판정) — 호출 기록 rpc에서 멈춤(시험 rpc는 실패로 답함)
+  const calls: Array<Record<string, unknown>> = [];
+  const draftRow = { eval_unit_id: "SG-91", year: 2026, spec: UNIT_SPEC, outline: null, updated_at: "2026-11-22T00:00:00Z", confirmed_at: null };
+  const b = fakeDb(UNIT_TABLES({ eval_unit_drafts: [draftRow] }), { ...LEDGER_RPC, start_ai_request: (a) => (calls.push(a), null) });
+  g.__seam = { me: PMO, db: b.db, clients: 0 };
+  const ask = await editActions.runDraftBlockEdit(UNIT_KEY, { blockIndex: 0, kind: "ask", request: "이 숫자의 근거는?", quote: "", version: "2026-11-22T00:00:00Z" });
+  assert.equal(ask.ok, false, "호출 기록이 실패하면 AI를 부르지 않음");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].p_card_id, null);
+  assert.equal(calls[0].p_feature, "report_block");
+  assert.equal(calls[0].p_mode, "unit:SG-91|ask+b1+1f");
+  // 고치기는 성과관리팀이면 AI 호출 기록 전에 거절
+  calls.length = 0;
+  const edit = await editActions.runDraftBlockEdit(UNIT_KEY, { blockIndex: 0, kind: "edit", request: "줄여 주세요", quote: "", version: "2026-11-22T00:00:00Z" });
+  assert.deepEqual(edit, { ok: false, message: unitPrep.UNIT_NO_RIGHT_MSG });
+  assert.equal(calls.length, 0);
+});

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ORPHAN_MIN_AGE_MS, PRUNE_BUCKETS, type RefIndex, addRefs, importFilePaths, isPruneBucket, originalReferenced, planOrphans } from "./orphans.ts";
+import { MATERIAL_BUCKET_TABLE, ORPHAN_MIN_AGE_MS, PRUNE_BUCKETS, type RefIndex, addRefs, importFilePaths, isMaterialBucket, isPruneBucket, originalReferenced, planOrphans } from "./orphans.ts";
 
 const NOW = Date.parse("2026-11-18T12:00:00Z");
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -79,9 +79,29 @@ test("addRefs: 객체 키·깊은 배열·한글 사이에 붙은 이름도 모�
   assert.deepEqual([...index.keys()], ["u"]);
 });
 
-test("PRUNE_BUCKETS: 정리하는 버킷 넷(knowledge는 범위 밖), isPruneBucket은 그 넷만", () => {
-  assert.deepEqual([...PRUNE_BUCKETS], ["card-materials", "report-materials", "card-imports", "card-originals"]);
+test("PRUNE_BUCKETS: 정리하는 버킷 다섯(knowledge는 범위 밖, 평가구분 자료 파일 eval-materials 더함), isPruneBucket은 그 다섯만", () => {
+  assert.deepEqual([...PRUNE_BUCKETS], ["card-materials", "report-materials", "card-imports", "card-originals", "eval-materials"]);
+  assert.equal(isPruneBucket("eval-materials"), true);
   assert.equal(isPruneBucket("card-originals"), true);
   assert.equal(isPruneBucket("knowledge"), false);
   assert.equal(isPruneBucket(""), false);
+});
+
+test("첨부 버킷의 참조 표: 카드·보고서는 예전 표 그대로, eval-materials는 eval_materials.storage_path — 그림·현행화 버킷은 따로", () => {
+  assert.deepEqual(MATERIAL_BUCKET_TABLE, { "card-materials": "card_materials", "report-materials": "report_materials", "eval-materials": "eval_materials" });
+  assert.deepEqual(PRUNE_BUCKETS.filter(isMaterialBucket), ["card-materials", "report-materials", "eval-materials"]);
+  // 참조 판정은 행의 storage_path와 객체 경로가 글자까지 같을 때만
+  const now = Date.parse("2026-11-23T00:00:00Z");
+  const old = "2026-11-01T00:00:00Z";
+  const paths = new Set(["sg/SG-1/0f8fad5b-d9cb-469f-a165-70867728950e.pdf"]);
+  const plan = planOrphans(
+    [
+      { path: "sg/SG-1/0f8fad5b-d9cb-469f-a165-70867728950e.pdf", createdAt: old },
+      { path: "sg/common/7c9e6679-7425-40de-944b-e07fc1f90ae7.hwpx", createdAt: old },
+      { path: "sg/SG-2/0f8fad5b-d9cb-469f-a165-70867728950e.pdf", createdAt: old },
+    ],
+    (p) => paths.has(p),
+    now,
+  );
+  assert.deepEqual(plan, { orphans: ["sg/SG-2/0f8fad5b-d9cb-469f-a165-70867728950e.pdf", "sg/common/7c9e6679-7425-40de-944b-e07fc1f90ae7.hwpx"], referenced: 1, young: 0 });
 });

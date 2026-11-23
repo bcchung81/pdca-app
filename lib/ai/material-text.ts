@@ -1,4 +1,4 @@
-// 첨부(카드 전용 자료·보고서 추가자료)의 읽은 글 저장본 — 순수 함수(saveParsed만 받은 클라이언트로 씀). 읽기·내려받기는 lib/ai/attachments.ts.
+// 첨부(카드 전용 자료·보고서 추가자료·평가구분 자료 파일)의 읽은 글 저장본 — 순수 함수(saveParsed만 받은 클라이언트로 씀). 읽기·내려받기는 lib/ai/attachments.ts.
 // 참고자료 설계 1단계(docs/reference-materials.md §4.1): 올릴 때 kordoc으로 한 번 읽어 전체 글을 저장하고, AI 요청 때는 저장본만 씀(자르지 않음).
 // 저장본이 없거나(1단계 전에 올린 자료) 파서 판이 다르면 요청 때 다시 읽어 채움.
 
@@ -11,7 +11,7 @@ export const PARSER_VERSION = `kordoc-4.15.3/att-2+${DESCRIBE_VERSION}`;
 
 export type ParseStatus = "pending" | "parsed" | "failed";
 
-/** card_materials·report_materials 공통 칸(읽은 글 저장본 포함) */
+/** card_materials·report_materials·eval_materials 공통 칸(읽은 글 저장본 포함) */
 export interface MaterialRow {
   id: string;
   file_name: string;
@@ -51,10 +51,10 @@ export interface ParseOutcome {
   describe?: DescribeInfo;
 }
 
-/** AI에 넣는 첨부 하나(전체 글) */
-export interface MaterialDoc {
+/** AI에 넣는 첨부 하나(전체 글) — kind는 어느 표의 자료인지(MATERIAL_TABLES). 인자 없이 쓰면 예전처럼 카드·보고서 자료만(평가구분 자료는 MaterialDoc<"eval">) */
+export interface MaterialDoc<K extends MaterialKind = "card" | "report"> {
   id: string;
-  kind: "card" | "report";
+  kind: K;
   name: string;
   text: string;
 }
@@ -81,14 +81,29 @@ export function parseColumns(o: ParseOutcome, now: Date = new Date()) {
   };
 }
 
-export type MaterialTable = "card_materials" | "report_materials";
+export type MaterialTable = "card_materials" | "report_materials" | "eval_materials";
+
+/**
+ * 첨부 표 → 저장소 버킷·자료 종류(MaterialDoc.kind)·인용 대조 근거 종류(KnowledgeRef.unitType). 카드·보고서 값은 예전 삼항과 같음(material-text.test.ts).
+ * eval_materials = 평가구분(기관장평가·동반성장) 자료 파일(docs/design/evals.md — 경로 규칙 lib/evals/files.ts)
+ */
+export const MATERIAL_TABLES = {
+  card_materials: { bucket: "card-materials", kind: "card", unitType: "card_material" },
+  report_materials: { bucket: "report-materials", kind: "report", unitType: "report_material" },
+  eval_materials: { bucket: "eval-materials", kind: "eval", unitType: "eval_material" },
+} as const satisfies Record<MaterialTable, { bucket: string; kind: string; unitType: string }>;
+
+export type MaterialKind = (typeof MATERIAL_TABLES)[MaterialTable]["kind"];
+/** 표 → 그 표 자료의 kind */
+export type MaterialKindOf<T extends MaterialTable> = (typeof MATERIAL_TABLES)[T]["kind"];
 
 /** saveParsed가 쓰는 Supabase 클라이언트 모양(시험에서 가짜로 바꿈) */
 type Db = Pick<SupabaseClient, "from">;
 
 /**
  * 읽은 결과를 그 행에 저장 — 사용자 권한 클라이언트(앱 서버 경유 표지를 실은 서버 클라이언트)로 읽은 글 칸만 씀(20261117170000:
- * 로그인 사용자의 update는 그 칸들만, 행은 그 자료를 지울 수 있는 사람만 — 카드 자료는 카드 쓰기 권한 + 잠긴 근거가 아님, 보고서 추가자료는 제출 전 팀·성과관리팀).
+ * 로그인 사용자의 update는 그 칸들만, 행은 그 자료를 지울 수 있는 사람만 — 카드 자료는 카드 쓰기 권한 + 잠긴 근거가 아님, 보고서 추가자료는 제출 전 팀·성과관리팀,
+ * 평가구분 자료 파일은 그 평가구분 평가담당·관리자).
  * 먼저 그 행이 보이는지, 행의 경로가 방금 내려받아 읽은 파일(storagePath)과 같은지 확인. 잠겼거나 쓸 수 없는 행이면 저장하지 않음(false — 요청 때 다시 읽음). 썼으면 true
  */
 export async function saveParsed(db: Db, table: MaterialTable, id: string, storagePath: string, o: ParseOutcome, now: Date = new Date()): Promise<boolean> {
@@ -101,6 +116,7 @@ export async function saveParsed(db: Db, table: MaterialTable, id: string, stora
 }
 
 /** 첨부 → 인용 대조용 근거(열쇠 file:N — 프롬프트의 <source key="file:N"> 봉투와 같음). 글은 자르지 않음 */
-export function fileRefs(docs: MaterialDoc[]): KnowledgeRef[] {
-  return docs.map((d, i) => ({ key: `file:${i + 1}`, title: d.name, unitType: d.kind === "card" ? "card_material" : "report_material", text: d.text }));
+export function fileRefs(docs: MaterialDoc<MaterialKind>[]): KnowledgeRef[] {
+  const unitTypeOf = (k: MaterialKind) => Object.values(MATERIAL_TABLES).find((t) => t.kind === k)!.unitType;
+  return docs.map((d, i) => ({ key: `file:${i + 1}`, title: d.name, unitType: unitTypeOf(d.kind), text: d.text }));
 }

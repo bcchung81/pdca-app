@@ -21,6 +21,7 @@ export const WARNING_HEADS: Readonly<Record<string, WarningLevel>> = {
   "값 충돌": "block", // 경영관리: 구성안이 근거에서 찾은 같은 항목의 다른 값 중 쓰지 않을 값이 초안 블록에 남음 — 사실 어긋남(lib/reports/mg-consistency.ts conflictWarnings, 2026-10-30)
   "로드맵 계획": "block", // 로드맵 표(table:roadmap)의 계획 열 수치가 추진성과·결과 줄에 실적처럼 다시 나옴(lib/reports/branch-checks.ts roadmapPlanWarning, 2026-11-09 P2 C3)
   "비율 차": "block", // 「A%에서 B%로 C% 증가」처럼 두 비율의 차를 %로 씀 — %p여야 함(lib/reports/writing-checks.ts percentPointWarning, 2026-11-09 P6 C6)
+  "규정 분량 초과(어림)": "block", // 평가구분 지표: 쪽 근거가 「규정」인 평가내용의 어림 높이가 규정 쪽을 넘음 — 표시만, 저장은 막지 않음(lib/evals/engine.ts evItemVolumeWarnings, 2026-11-23)
   "없는 숫자 확인 불가": "block", // 저장된 초안의 없는 숫자를 다시 세지 못함(초안 모양이 깨짐·근거 읽기·다시 세기 실패) — 저장값을 믿지 않음(lib/reports/draft-recount.ts, 2026-11-17 3차)
   // ── info: 문장·표현·짜임
   문장: "info",
@@ -71,6 +72,11 @@ export const WARNING_HEADS: Readonly<Record<string, WarningLevel>> = {
   "반복 수치": "info", // 같은 수치를 서로 다른 블록 3개 이상(경영관리는 절 2개 이상)에 되풀이(lib/reports/repeat-figures.ts, 2026-10-27)
   "반복 문장": "info", // 서로 다른 블록에 거의 같은 문장(textSimilarity ≥ 0.8 — lib/reports/repeat-figures.ts sentenceRepeatWarning, 2026-10-29)
   "계획→실적": "info", // 실적 칸 줄이 카드 계획 줄과 많이 겹치고 실행 근거와는 적게 겹침(lib/reports/result-plan.ts planAsResult, 2026-10-27)
+  "재료 바뀜": "info", // 평가구분 지표: 집필 뒤 자료 파일·매칭 원장·쪽수·지침이 바뀜(lib/evals/changed.ts, 2026-11-23)
+  매칭: "info", // 평가구분 지표: 확정한 매칭 과제의 원장을 읽지 못해 빼고 씀(app/(app)/evals/prepare-unit.ts, 2026-11-23)
+  판형: "info", // 평가구분 지표: 평가구분 판형 값을 읽지 못해 화면 판면 기준으로 어림(app/(app)/evals/prepare-unit.ts, 2026-11-23)
+  "계획 수치 완료형": "info", // 평가구분 계획 평가 지표: 목표 근거(계획 파일)에만 있는 숫자를 완료형 문장에 씀(lib/evals/plan-check.ts planDoneWarnings, 2026-11-23)
+  "다른 사업의 숫자": "info", // 평가구분 사업 방식 지표: 절의 숫자가 그 평가내용 묶음 재료에는 없고 다른 평가내용 묶음에만 있음(lib/evals/plan-check.ts otherItemNumberWarnings, 2026-11-23)
   "제목 완료형": "info", // 경영관리: 절 제목은 완료 끝말(확정·정착·상승 등)인데 같은 절의 계획 줄(예정·아직 안 온 시점)이 같은 대상을 말함(lib/reports/mg-consistency.ts titleDoneWarning, 2026-10-30)
   계량지표: "info", // 카드 계량지표 이름이 초안에 없음 — 주요사업만(lib/reports/kpi-cover.ts, 2026-10-27)
   // 블록 정리가 근거 없는 인용·사례·정의를 뺀 줄의 머리(블록 종류 또는 종류(라벨))

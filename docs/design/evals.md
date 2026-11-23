@@ -1,0 +1,116 @@
+# 평가구분 지표 초안(기관장평가·동반성장) — 설계
+
+머리띠에 「기관장평가」·「동반성장」 보기를 더하고, 평가담당이 지표마다 자료 파일·매칭 과제 원장·지침을 모아 경영관리 경평 초안 엔진(구성안 → 승인 → 집필 → 보강)으로 **지표 초안**을 씁니다. 지금 실제로 쓰는 것은 **동반성장 비계량 지표 7개**뿐이고, 기관장평가는 틀만 있습니다(자료가 오면 적재만 하면 켜짐).
+
+- 계획·결정 배경: `docs/plan/동반성장-비계량-구현계획-2026-11-23.md`(실행 계획), `docs/plan/기관장-동반성장-평가추가-핸드오프-2026-11-18.md`(전체 설계·결정 D1~D17, §11 동반성장 회신)
+- 기관 자료(지표 정의 원문·평가의견·실적·명단)는 저장소에 두지 않습니다. git 밖 `data/evals/`와 DB에만 있습니다
+
+## 1. 범위
+
+| 넣음 | 넣지 않음 |
+|---|---|
+| 동반성장 추진실적보고서 **Ⅲ장(비계량 지표 추진실적)** — 지표 7개(`SG-1·2·3·4·6·8·9`), 평가내용 11개 | 요약·일반현황·계량 양식·가감점, 지표 단위 표(D13), AI 작성지원·질문·리뷰어, 월간 점검, 공통 지식 연동 |
+| 기관장평가 틀(평가구분 값·보기·id 검사·화면 공용) | 기관장평가 지표·자료(나중에 적재) |
+
+## 2. 창 사이 계약
+
+| 계약 | 내용 |
+|---|---|
+| `lib/evals/kinds.ts` | `EVAL_KINDS = ["기관장평가", "동반성장"]` · `EvalKind` · `EVAL_YEAR = 2026` · `EVAL_KIND_PREFIX`(CE·SG) · `EVAL_KIND_SLUG`(ce·sg) · `EVAL_UNIT_ID = /^(CE\|SG)-[0-9]+$/` · `isEvalKind` · `isEvalUnitId` · `evalKindOfUnit` |
+| 보기 | `TrackId`(2값)·`getTrack`·`parseTrack`·`trackOfUnit`·`TRACK_SPECS`는 그대로. `EvalView = TrackId \| EvalKind`(`lib/tracks/views.ts`), `getView()`·`getCardTrack()`(`lib/tracks/current.ts`). 쿠키는 같은 `pdca_track` |
+| 보이는 평가구분 | 그 해 `eval_unit_settings.active`인 지표가 하나 이상 있고 내가 읽을 수 있는 평가구분. 표가 없거나 오류면 빈 집합. **빈 집합이면 모든 화면·메뉴·머리띠가 예전과 같음** |
+| 카드 화면 가드 | `getCardTrack()`이 null(평가구분 보기)이면 페이지 `CardTrackOnly`·내려받기 404·일괄 액션 `CARD_TRACK_ONLY_MSG`. `visibleEvalKinds()`는 `lib/tracks/current.ts`(요청마다 한 번, RLS가 거름) |
+| 주체 열쇠 | 카드 = `cards.uid`(uuid), 지표 = `unit:<지표 id>`. 서버 액션 시그니처는 그대로. 풀이 `lib/evals/subject.ts` `subjectOf(key)` |
+| AI 작업 | DB 무변경. `card_id` null + `mode` 앞머리 `unit:<지표 id>\|`. 기능 이름(`report_outline`·`report_section`·`report_fix`·`report_block`) 재사용 |
+| 저장 경로 | 비공개 버킷 `eval-materials`, `<ce\|sg>/<지표 id 또는 common>/<파일 uuid><.확장자>`(영문만) |
+| 프롬프트 | `report-outline-ev`·`report-draft-ev`·`report-block-ev`(평가구분 공용, 일반 문구만 — 경영관리 절 전부 + 평가구분 절 19개, 명세 `lib/evals/prompt-spec.ts`). 기관 지침은 DB → `{{kindGuide}}`·`{{indicatorGuide}}`로 **요청 글**에(`lib/evals/guide.ts` `guideBlocks`, 판 `guideHash` = 정리 글 sha256 8자) |
+| 판형·상한 | 값이 없으면 예전 출력과 바이트까지 같음. 엔진 함수의 새 인자는 맨 뒤·기본값 = 예전 동작. `spec`의 새 칸은 값이 없으면 열쇠를 안 넣음 |
+| 권한 | 평가담당은 그 평가구분 모든 지표를 씀, **성과관리팀은 보기만**, 관리자는 전부. 화면 `requireEvalReader(kind)`, 쓰기 액션 `requireEvalManager(kind)` + 맨 앞 `previewWriteBlocked` |
+| 금기 4 | 매칭 과제는 원장 JSON만(rpc `eval_card_ledgers`). 카드 전용 자료·경평 초안은 쓰지 않음 |
+| 근거 목록 | `spec.sources`의 eval(`evSources`) · `outline.sources.eval`(`evSourceIds`) + `spec.ev`(`EvDraftMeta` — 원장 id·`data_rev`·쪽·지침 해시). 숫자 근거는 `evBuild`(`lib/evals/known.ts` — 만들 때 = 다시 셀 때) |
+| 매칭 화면 | `/evals/settings?tab=match`, 액션 `app/(app)/evals/match-actions.ts`(사람이 만든 행은 되돌리기에 지우고 회신·규칙 행은 auto로), 추천 `lib/evals/match.ts` `recommendCards`(결정론 글자 겹침), 재료 크기 어림 `match-model.ts` `materialMeter` |
+| 주체 이음매 | 경평 초안 서버 액션(`app/(app)/reports/cards/*`)은 맨 앞에서 `unitOf(uid)`로 가르고, 지표 갈래는 `app/(app)/evals/prepare-unit.ts` + 각 파일 끝 지표 함수(카드 갈래 본문 무변경 — `subject-seam.test.ts`). 확정·풀기 `app/(app)/evals/confirm-actions.ts` `confirmEvalUnit(key, on)`. 지표에 없는 기능: BP·바로 만들기·판면 맞추기·추진성과 상자·2025 예시 절·구성안 전체 여러 안·주요사업 초안 참고 |
+| 화면 | `/evals`(지표 목록·진행), `/evals/<지표 id>`(재료 열 + 초안 작업대), 한글 내려받기 `/evals/<지표 id>/hwpx`(GET 개조식·POST 화면 그대로)·`html?for=hwpx`. 자료 파일은 작업대 부품의 card(지표 파일)·report(공통 파일) 자리로 와서 서버가 `eval_materials` id로 읽음 |
+
+## 3. 권한
+
+| 행위 | 평가담당(그 평가구분) | 성과관리팀 | 관리자 | 그 밖 |
+|---|---|---|---|---|
+| 보기·지표 초안·자료 읽기 | ○ | ○ | ○ | × |
+| 초안 쓰기(구성안·집필·고치기·되돌리기) | 확정 전 ○ | × | 확정 전 ○ | × |
+| 확정·풀기, 쪽수·지침 수정, 과제 매칭, 자료 올리기·지우기 | ○ | × | ○ | × |
+| 과제원장 읽기 | 두 트랙 활성 과제 원장(rpc) | 지금처럼 | 전부 | 지정 과제만 |
+| 지표 추가·이름·순서 | 적재 스크립트만(화면 없음) | | | |
+| 평가담당 부여 | × | × | ○ | × |
+
+화면 게이트 `requireEvalReader`·`requireEvalManager`는 `lib/evals/access.ts`, 서버 액션 가드는 정적 시험이 `app/(app)/evals` 전체를 훑습니다. 평가담당 지정은 「사용자」 옆 창 `setEvalManager`(관리자만). 「그 밖」에는 다른 평가구분의 평가담당도 들어갑니다. 한 사람이 과제 담당과 평가담당을 겸할 수 있고 권한은 합집합입니다.
+
+## 4. 판형 JSON(`eval_kind_settings.page_format`, 모두 선택)
+
+| 칸 | 뜻 | 쓰는 곳 |
+|---|---|---|
+| `paper` `{ name, widthMm, heightMm }` | 용지 | 화면 그대로 HWPX 쪽 정의 |
+| `margins` `{ top, bottom, left, right, header, footer }` | 여백 mm | 개조식 원고 HWPX · 화면 그대로 |
+| `body` `{ pt, lineSpacingPct }` · `refPt` | 본문·참고 글자 | 개조식 원고 · 분량 환산 |
+| `volumeScale` | 분량 환산 보정값(없으면 판형에서 계산) | 쪽 → 엔진 높이 |
+| `source` · `asOf` | 값의 출처 문서·확인일 | 화면 표시 |
+
+판형 글자 규정은 **개조식 원고 내려받기에만** 적용합니다. 화면 초안은 지금 모양이고 분량만 환산합니다(결정 Q2·Q3).
+
+## 5. 적재(`pnpm evals:load`)
+
+```
+pnpm evals:load <회신.xlsx | 적재.json> [--kind 동반성장] [--overrides <덮어쓰기.json>] [--emit-actuals <폴더>] [--no-findings] [--dry-run | --diff | --write] [--force]
+```
+
+- 운영 관리 명령입니다(`DB_TARGET` 보호 대상 아님). **드라이런 → 사용자 승인 → `--write`**
+- 회신 엑셀은 시트 이름·머리글을 요청서 표 머리와 글자 대조하고 다르면 멈춥니다. 「(예)」 줄과 보고서 작성 대상이 아닌 지표는 적재하지 않습니다
+- 화면에서 고친 `pages`·`guide`·`item_notes`는 `--force` 없이는 덮지 않습니다. 자료에서 빠진 지표는 지우지 않고 `active = false`
+
+- 회신 엑셀은 시트 12개(붙임1-가~9, 작성 안내는 안 읽음)의 이름·머리글을 `lib/evals/reply-xlsx.ts` `REPLY_SHEETS`와 글자 대조합니다
+- 본문 쪽(`pages`) = 할당 쪽 − 붙임3-나에서 「할당 포함 ○ · 2026 사용 ○」이고 그 지표에 붙는(지표마다 / 해당 지표만(순번)) 장의 쪽수
+- 화면 수정 여부는 `updated_by`로 가립니다(`updated_at`은 매번 바뀜)
+- `--no-findings`: 평가의견(붙임8)을 싣지 않음 — 지표 `findings`·평가구분 `meta.findings`가 빈 배열
+- 덮어쓰기를 합친 뒤 사업 방식 지표의 ◇ 한 줄을 평가내용마다 착안사항으로 넣음(`spreadProjectPoints`)
+
+**적재 JSON**(`lib/evals/load.ts` zod, 모든 객체 strict — 모르는 열쇠 오류, 「원문 + 파생」 칸은 `{ raw, date }`·`{ raw, value }`)
+
+| 묶음 | 주요 키 | DB 자리 |
+|---|---|---|
+| 맨 위 | `version`(1) · `year`(= `EVAL_YEAR`) · `kinds[]` · `units[]` · `skippedUnits[]` · `findings[]` · `actuals[]` · `materials[]` · `managers[]` | — |
+| `kinds[]` | `kind` · `pageFormat` · `guide` · 원문 칸(`period`·`asOf`·`submitDue`·`draftDue`·`owner`·`basisDocs`·`held`·`reportUnit`·`unitPagesRule`·`template`·`typography`·`pageSize`·`totalPagesLimit`·`extraChapters[]`) | `eval_kind_settings`(`page_format`·`guide`, 나머지 `meta`) |
+| `units[]` | `id`·`kind`·`no`·`sort`·`name`·`name2025` · `pages`·`parts`·`evals[]`(`no`·`title`·`pages`·`themes[]`·`note`·`points[]`)·`guide` · `itemMode`·`planSubject`(덮어쓰기) · 원문 칸(`group`·`officialNo`·`prev`·`type`·`priority`·`pagesAssigned`·`pagesBasis`·`prior`·`method`·`score`·`definition`·`criteriaAt`·`owners`) · `cards[]` | `eval_units` · `eval_unit_settings`(원문 칸은 `meta`) · `eval_unit_cards`(auto, `eval_no` 0) |
+| `findings[]` | `kind`·`unit`(null = 공통)·`no`·`type`·`text`·`state`·`evidenceFile` | `eval_unit_settings.findings` · `eval_kind_settings.meta.findings` |
+| `skippedUnits[]`·`actuals[]`·`materials[]`·`managers[]` | 건너뜀 사유 · 실적표 · 자료 목록 · 명단 | DB에 넣지 않음(`--emit-actuals`·대조 출력) |
+
+**덮어쓰기 파일**(git 밖, 회신 양식에 칸이 없는 구조 값만): `kinds[kind].pageFormat`, `units[id].itemMode`(`"criteria"` 기본 · `"project"` = 평가내용 하나가 사업 한 건), `units[id].planSubject`(계획서 자체가 평가 대상). 모르는 열쇠는 오류.
+
+## 6. 자료 파일 종류와 표지
+
+| 종류 | 예 | 숫자 근거 | 표지 |
+|---|---|---|---|
+| ① 실적·통계·결과보고 | 실적 집계, 결과 보고, 실적표 | 예(원본일 때만) | — |
+| ② 편람·지침·작성요령 | 지침 발췌본, 작성지침 | 아니오 | 기준 문서 — 근거 아님 |
+| ③ 계획서·조치계획 | 추진계획 | 아니오(`planSubject` 지표에서만 **목표 근거**) | 계획(약속) — 실적 아님 / 평가 대상 계획 |
+| ④ 전년 보고서 | 2025 제출본(지표별 분할) | 예(전년 값) | 전년 값 — 올해 값으로 쓰지 않음 |
+| ⑤ 전년 평가 결과·지적 | 결과 통보문 | 아니오 | 평가 관점 |
+| ⑥ 실사 질의응답 | — | 예(답변 수치) | — |
+| ⑦ 기타 참고 | 타 기관 우수 보고서 | 아니오 | 사례 — 근거 아님 |
+
+스캔본은 종류와 관계없이 숫자 근거가 아닙니다(그림 설명 글). 표지 이름은 `lib/evals/files.ts` `fileNoteOf` → 프롬프트 `files.note.*`, 요청 때 숫자 근거는 `materialIsEvidence`(칸 + 종류 + 스캔 + 그림 설명 글이면 끔). 첨부 표는 셋(`MATERIAL_TABLES` — 카드·보고서·평가구분 자료). 올리는 화면은 「글 전체가 외부 AI로 보내짐」을 알립니다.
+
+## 7. 확정된 결정(2026-11-23)
+
+| # | 결정 |
+|---|---|
+| Q2 | 판형·글자 규정은 개조식 원고 내려받기만. 화면은 지금 모양 + 분량 환산 |
+| Q3 | 분량 환산 = 판형 계산 비율 + 7단계 실제 쪽수 보정(데이터) |
+| Q4 | 3번 창의·선도의 사업 4건은 평가담당이 설정 화면에서 슬롯마다 지정(AI가 사업을 고르지 않음) |
+| Q5 | 3번 초안은 지표 한 건(평가내용 4개 골격) |
+| Q9 | `planSubject` 지표에서만 계획 숫자를 목표 근거로, 완료형이면 참고 경고 |
+| Q10 | 새 track 지표 행은 가드 트리거로 로그인 사용자 쓰기 막음(적재 스크립트만) |
+| 보류 | Q1(외부 AI 입력 가부)·Q6(평가담당)·Q7(우수기관 보고서)·Q8(평가의견 저장)은 운영 반영 때 |
+
+## 8. 엔진 인자
+
+엔진 값은 `lib/evals/engine.ts`(`evPageMm`·`evLimits`·`evMinShape`·`evItemVolumeWarnings`) → 경영관리 함수 맨 뒤 인자·`MgReportInput.engine`. 안 주면 경영관리와 바이트까지 같습니다. 개조식 원고는 `draftToKcaHwpx(md, gongmunOverride(fmt))`(본문 pt는 □·ㅇ·- 단계 글자 전부, 참고 pt는 ※ 줄만).

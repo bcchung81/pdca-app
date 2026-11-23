@@ -2,9 +2,12 @@
 // (07-mutating-data.md) 폴링을 서버 액션으로 하면 카드 자동 저장 같은 다른 액션이 줄을 섬. 로그인 사용자 본인의 작업만(RLS + user_id 조건 — 성과관리팀이라도 남의 작업은 안 옴).
 //   GET /api/ai/requests            최근 30분 작업(머리띠 「AI 작업 N건」)
 //   GET /api/ai/requests?card=<uid>  그 카드의 최근 30분 작업
+//   GET /api/ai/requests?unit=<지표 id>  그 평가구분 지표의 최근 30분 작업(card_id null + mode 앞머리 「unit:<id>|」 — lib/evals/subject.ts)
 //   ?ids=1,2                         창 밖(오래된) 작업도 그 id는 함께
 import { getCurrentUser } from "../../../../lib/auth/dal.ts";
 import { type AiJob, JOB_WINDOW_MS, type JobRow, parseIds, toAiJob } from "../../../../lib/ai/jobs.ts";
+import { isEvalUnitId } from "../../../../lib/evals/kinds.ts";
+import { unitModePattern, unitOfMode } from "../../../../lib/evals/subject.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -16,6 +19,7 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const ids = parseIds(url.searchParams.get("ids"));
   const uid = url.searchParams.get("card");
+  const unit = uid ? null : url.searchParams.get("unit");
   const supabase = await createClient();
   const now = Date.now();
   let cardId: string | null = null;
@@ -24,8 +28,10 @@ export async function GET(request: Request) {
     if (!data) return Response.json({ now, jobs: [] }, { headers: NO_STORE });
     cardId = data.id;
   }
+  if (unit && !isEvalUnitId(unit)) return Response.json({ now, jobs: [] }, { headers: NO_STORE });
   const base = () => {
     const q = supabase.from("ai_requests").select(COLS).eq("user_id", me.id).not("job", "is", null);
+    if (unit) return q.is("card_id", null).like("mode", unitModePattern(unit));
     return cardId ? q.eq("card_id", cardId) : q;
   };
   const [recent, picked] = await Promise.all([
@@ -41,7 +47,15 @@ export async function GET(request: Request) {
   }
   const rows = new Map<number, JobRow>();
   for (const r of [...(recent.data ?? []), ...(picked.data ?? [])] as JobRow[]) rows.set(Number(r.id), r);
-  const jobs = [...rows.values()].map((r) => toAiJob(r, now)).filter((j): j is AiJob => j !== null);
+  // 지표 작업(카드 없음 + mode 앞머리)의 지표 이름 — 그런 행이 있을 때만 읽음, 못 읽으면 id로 보임
+  const unitIds = [...new Set([...rows.values()].flatMap((r) => (r.card ? [] : [unitOfMode(r.mode)].filter((x): x is string => x !== null))))];
+  const unitNames = new Map<string, string>();
+  if (unitIds.length) {
+    const { data, error } = await supabase.from("eval_units").select("id, name").in("id", unitIds);
+    if (error) console.error("[ai-job] 지표 이름 읽기 실패", error.message);
+    for (const u of (data ?? []) as Array<{ id: string; name: string }>) unitNames.set(u.id, u.name);
+  }
+  const jobs = [...rows.values()].map((r) => toAiJob(r, now, unitNames)).filter((j): j is AiJob => j !== null);
   jobs.sort((a, b) => b.at.localeCompare(a.at));
   return Response.json({ now, jobs }, { headers: NO_STORE });
 }

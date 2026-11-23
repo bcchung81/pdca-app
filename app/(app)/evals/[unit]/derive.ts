@@ -1,0 +1,104 @@
+// 지표 초안 화면·목록의 파생 값(순수 — 조회는 load.ts, 그리기는 page.tsx·components/evals/unit-*.tsx). 읽기 전용 판정·상태 표지·분량 한 줄·더보기 메뉴.
+// 입출력·server-only 없음(시험이 import) — 카드 초안 화면(app/(app)/reports/cards/[uid]/derive.ts)의 지표판.
+
+import type { EvalMaterialItem } from "../../../../components/evals/file-row";
+import type { SourceFile } from "../../../../components/reports/draft-workbench";
+import type { MenuItem } from "../../../../components/reports/draft-workspace";
+import { type PageFormat, volumeScale } from "../../../../lib/evals/page-format.ts";
+import { unitKey } from "../../../../lib/evals/subject.ts";
+import { evPageMm } from "../../../../lib/evals/engine.ts";
+import { mgSpecHeight } from "../../../../lib/reports/business-layout.ts";
+import { PAGE_MM } from "../../../../lib/reports/fit.ts";
+import type { ReportSectionSpec } from "../../../../lib/reports/section.ts";
+
+/** 확정 중 쓰기를 막는 문구(서버 액션과 같은 글 — 화면 띠) */
+export const CONFIRMED_NOTE = "확정한 지표입니다 — 고치려면 확정을 풀어 주세요.";
+/** 평가담당이 아닌 사람의 안내 */
+export const VIEWER_NOTE = "보기 전용입니다 — 이 평가구분의 초안은 평가담당·관리자만 씁니다(성과관리팀은 보기만).";
+
+/** 화면 단추 노출 판정 — 쓰기·확정·풀기 단추는 여기서 거짓이면 그리지 않음(서버가 다시 막음) */
+export interface UnitUi {
+  /** 구성안·집필·고치기·되돌리기·자료 올리기 등 쓰기 도구 */
+  canWrite: boolean;
+  /** 「확정」 단추(집필본이 있고 확정 전) */
+  canConfirm: boolean;
+  /** 「확정 풀기」 단추 */
+  canUnlock: boolean;
+  /** 읽기 전용 까닭(없으면 null) */
+  note: string | null;
+}
+
+/** 쓰기 권한(평가담당·관리자) · 확정 여부 · 집필본 유무 → 단추 노출. 성과관리팀(canManage 거짓)은 늘 보기만 */
+export function unitUiState(o: { canManage: boolean; confirmed: boolean; hasSpec: boolean }): UnitUi {
+  if (!o.canManage) return { canWrite: false, canConfirm: false, canUnlock: false, note: VIEWER_NOTE };
+  if (o.confirmed) return { canWrite: false, canConfirm: false, canUnlock: true, note: CONFIRMED_NOTE };
+  return { canWrite: true, canConfirm: o.hasSpec, canUnlock: false, note: null };
+}
+
+/** 초안 상태(목록·머리 표지) */
+export type DraftState = "none" | "outline" | "draft" | "confirmed";
+export const DRAFT_STATE_LABEL: Record<DraftState, string> = { none: "없음", outline: "구성안", draft: "집필", confirmed: "확정" };
+
+/** eval_unit_drafts 한 줄에서 상태 — confirmed_at → 확정, spec(집필본) → 집필, outline_status → 구성안. 행이 없으면 없음 */
+export function draftStateOf(row: { confirmed_at: string | null; has_spec: boolean; outline_status: string | null } | null): DraftState {
+  if (!row) return "none";
+  if (row.confirmed_at) return "confirmed";
+  if (row.has_spec) return "draft";
+  return row.outline_status ? "outline" : "none";
+}
+
+/** 분량 한 줄: 어림 쪽(그린 초안의 높이 ÷ 한 쪽 높이) / 배정 쪽. 판형이 있으면 「A4 기준 어림」(분량 환산 반영) + 출처·확인일 title */
+export interface VolumeLine {
+  text: string;
+  title: string;
+  /** 어림이 배정의 ±25% 밖 */
+  off: boolean;
+}
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+
+export function volumeLine(spec: ReportSectionSpec | null, assigned: number | null, fmt: PageFormat | null): VolumeLine | null {
+  if (!spec?.blocks?.length || !(typeof assigned === "number" && assigned > 0)) return null;
+  const page = spec.mg?.pageMm || evPageMm(fmt ?? {}) || PAGE_MM.height;
+  const pages = mgSpecHeight(spec) / page;
+  const hasFormat = Boolean(fmt) && volumeScale(fmt ?? {}) !== 1;
+  const src = fmt ? [fmt.source && `출처 ${fmt.source}`, fmt.asOf && `확인 ${fmt.asOf}`].filter(Boolean).join(" · ") : "";
+  return {
+    text: `${hasFormat ? "A4 기준 " : ""}어림 ${r1(pages)}쪽 / 배정 ${assigned}쪽`,
+    title: hasFormat ? `판형 환산(한 쪽 ${Math.round(page)}mm)${src ? ` — ${src}` : ""}` : `화면 판면 기준 어림(한 쪽 ${Math.round(page)}mm)`,
+    off: Math.abs(pages - assigned) / assigned > 0.25,
+  };
+}
+
+/**
+ * 머리 더보기 메뉴(지표에 없는 기능 — 카드 보기·보고서·사업 조판 — 은 없음). 기본은 개조식 원고, 둘째가 화면 그대로(dom — 초안 판 version이 있을 때).
+ * 화면 그대로가 실패하면 개조식으로 안내.
+ */
+export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: string | null; settingsHref: string }): MenuItem[] {
+  const hwpx = `/evals/${o.unitId}/hwpx`;
+  const gaejo = { href: hwpx, label: "HWPX(개조식)" };
+  return [
+    ...(o.hasSpec ? [{ ...gaejo, hint: "개조식 원고(HWPX) — 도식은 표·목록으로 펼침, 판형이 있으면 그 여백·글자", download: true }] : []),
+    ...(o.hasSpec && o.version
+      ? [{ href: hwpx, label: "HWPX(화면 그대로)", hint: "화면 그대로(HWPX) — 미리보기 배치대로 옮김, 여러 쪽은 한글이 나눔", dom: { uid: unitKey(o.unitId), version: o.version, limitMm: null, fallback: gaejo } }]
+      : []),
+    { href: o.settingsHref, label: "지표 설정", hint: "쪽수·지침·과제 매칭·자료 파일" },
+    { href: "/help#report-fonts", label: "글꼴 안내", hint: "화면·한글을 같은 글꼴로 — KoPub 2.0 설치" },
+  ];
+}
+
+/**
+ * 근거 고르기 재료: 이 지표 자료 파일 → 「카드 전용 자료」 자리(cardFiles), 평가구분 공통 파일 → 「보고서 추가자료」 자리(reportFiles).
+ * 요청에 보내는 근거 id는 두 갈래 모두 eval_materials.id(서버 prepare가 이 지표 + 공통만 받음 — 다른 지표 파일은 거절)
+ */
+export function sourceFilesOfUnit(items: readonly EvalMaterialItem[], unitId: string): { cardFiles: SourceFile[]; reportFiles: SourceFile[] } {
+  const of = (m: EvalMaterialItem): SourceFile => ({ id: m.id, fileName: m.fileName, bytes: m.bytes, url: m.url, createdAt: m.createdAt, attachable: m.parseStatus !== "failed", parseError: m.parseError, chars: m.chars });
+  return { cardFiles: items.filter((m) => m.unitId === unitId).map(of), reportFiles: items.filter((m) => m.unitId === null).map(of) };
+}
+
+/** 이 초안이 쓴 자료(spec.sources의 eval) 중 이 지표 파일·공통 파일 id — 근거 창의 「지난 초안에 넣은 자료」. 집필본이 없거나 근거 목록이 없으면 null(모두 넣음) */
+export function usedOfUnit(spec: ReportSectionSpec | null, updatedAt: string | null, files: { cardFiles: readonly SourceFile[]; reportFiles: readonly SourceFile[] }): { card: string[]; report: string[]; at: string } | null {
+  if (!spec?.sources || !updatedAt) return null;
+  const ids = new Set(spec.sources.filter((s) => (s.kind as string) === "eval").map((s) => s.id));
+  return { card: files.cardFiles.map((f) => f.id).filter((id) => ids.has(id)), report: files.reportFiles.map((f) => f.id).filter((id) => ids.has(id)), at: updatedAt };
+}

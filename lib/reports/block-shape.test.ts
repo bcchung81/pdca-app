@@ -344,3 +344,11 @@ test("프롬프트 규칙 문구: 예전 「종류는 바꾸지 않습니다」 
   // 모델이 받는 시스템 글(끼움을 푼 판)에도 같은 규칙
   assert.match(reportBlockPrompts().prompts.system.system, /요청이 모양 바꾸기를 말하면/);
 });
+
+test("높이 어림(평가구분 2026-11-23): 경영관리 예산 = 배정 쪽 × spec.mg.pageMm(없으면 255mm) — 반으로 주면 예산도 반", () => {
+  const mg = { indicator: "지표", parts: mgParts, at: ["1.1.가"], pages: 2 };
+  const s = makeSpec([block({ kind: "bullets", label: "추진내용", items: ["한 줄"] })], { mg });
+  assert.equal(draftHeight(s).budget, 510, "pageMm 없음 = 지금 값");
+  assert.equal(draftHeight({ ...s, mg: { ...mg, pageMm: 127.5 } }).budget, 255);
+  assert.equal(draftHeight({ ...s, mg: { ...mg, pageMm: 127.5 } }).total, draftHeight(s).total, "높이 어림은 그대로");
+});

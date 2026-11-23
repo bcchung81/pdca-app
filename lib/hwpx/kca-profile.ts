@@ -31,6 +31,41 @@ export const KCA_GONGMUN = {
   },
 } as const;
 
+/** 후처리(postprocess.ts)가 문단 종류마다 맞추는 글자 크기(pt) — FORM_SIZES_PT와 같은 모양 */
+export type FormSizes = { readonly [K in keyof typeof FORM_SIZES_PT]: number };
+
+/**
+ * 개조식 원고 판형 부분값(평가구분 지표 — lib/evals/page-format.ts gongmunOverride가 만듦). 키 이름은 KCA_GONGMUN과 같고 refPt만 새 칸(※ 참고 글자 크기).
+ * 여백은 kordoc에 그대로 넘기는 값(머리말·꼬리말 몫을 이미 더한 위·아래)
+ */
+export interface KcaProfile {
+  margins?: { top: number; bottom: number; left: number; right: number };
+  bodyPt?: number;
+  lineSpacing?: number;
+  refPt?: number;
+}
+
+/**
+ * KCA_GONGMUN·FORM_SIZES_PT에 판형 부분값을 덮음. profile이 없거나 값이 하나도 없으면 두 상수 그대로(같은 객체 — 출력 바이트가 지금과 같음).
+ * 본문 pt는 KCA 양식에서 본문 크기인 것(□·ㅇ·- 단계 글자·□ 크기·☞ 줄 — 모두 15pt)을 함께 바꾸고, 참고 pt는 ※ 줄(sizes.cham·후처리 cham)만 바꿈(＊ 각주·표·제목·발신 줄은 그대로)
+ */
+export function kcaGongmun(profile?: KcaProfile): { gongmun: object; sizes: FormSizes } {
+  if (!profile || Object.values(profile).every((v) => v === undefined)) return { gongmun: KCA_GONGMUN, sizes: FORM_SIZES_PT };
+  const ref = profile.refPt ?? KCA_GONGMUN.sizes.cham;
+  const g = KCA_GONGMUN;
+  const gongmun = {
+    ...g,
+    bodyPt: profile.bodyPt ?? g.bodyPt,
+    lineSpacing: profile.lineSpacing ?? g.lineSpacing,
+    margins: profile.margins ?? g.margins,
+    sizes: { ...g.sizes, dae: profile.bodyPt ?? g.sizes.dae, cham: ref },
+    levels: { 0: { ...g.levels[0], pt: profile.bodyPt ?? g.levels[0].pt }, 1: { ...g.levels[1], pt: profile.bodyPt ?? g.levels[1].pt }, 2: { ...g.levels[2], pt: profile.bodyPt ?? g.levels[2].pt } },
+  };
+  const b = profile.bodyPt;
+  const sizes: FormSizes = { ...FORM_SIZES_PT, ...(b !== undefined ? { dae: b, yo: b, dash: b, arrow: b } : {}), cham: ref };
+  return { gongmun, sizes };
+}
+
 /**
  * 부호 칸 폭(em) — kordoc이 손대지 않는 부호 문단(표 칸의 「∙ … / ∙ …」 등)에 후처리가 주는 내어쓰기(postprocess.ts hangParagraphs).
  * kordoc 본문 부호 문단과 같은 셈(부호 폭 + 0.5em — ㅇ 15pt intent −2250 = 1.5em): 전각 부호 1.5em,

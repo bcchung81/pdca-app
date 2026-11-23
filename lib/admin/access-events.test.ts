@@ -4,7 +4,9 @@ import { actionLabel, asUserId, eventLimit, isEventPeriod, periodRange, summariz
 
 const lookup = { team: (id: number) => (id === 1 ? "가팀" : id === 2 ? "나팀" : undefined), taskNo: (id: string) => (id === "c1" ? "1-가" : undefined) };
 
-test("action 이름: 알려진 8종은 한국어, 모르는 것은 원래 이름", () => {
+test("action 이름: 알려진 10종은 한국어, 모르는 것은 원래 이름", () => {
+  assert.equal(actionLabel("eval_manager_granted"), "평가담당 지정");
+  assert.equal(actionLabel("eval_manager_revoked"), "평가담당 해제");
   assert.equal(actionLabel("card_purged"), "카드 영구 삭제");
   assert.equal(actionLabel("ban_failed"), "사용 중지 반영 실패");
   assert.equal(actionLabel("something_new"), "something_new");
@@ -31,6 +33,12 @@ test("카드 영구 삭제·반영 실패·계정 만들기", () => {
   assert.equal(summarizeDetail("card_purged", { card_id: "c1", task_no: "2-나", title: "시험 과제" }), "2-나 시험 과제");
   assert.equal(summarizeDetail("ban_failed", { active: false, ban_error: "오류" }), "로그인 차단 실패 · 오류");
   assert.equal(summarizeDetail("user_added", { via: "paste", role: "dept_user", team_id: 1 }, lookup), "역할 부서 담당자 · 팀 가팀 · 일괄 등록");
+});
+
+test("평가담당 지정·해제: 평가구분 이름, 서비스 키로 한 것은 시스템 표시", () => {
+  assert.equal(summarizeDetail("eval_manager_granted", { kind: "동반성장" }), "평가구분 동반성장");
+  assert.equal(summarizeDetail("eval_manager_revoked", { kind: "기관장평가", via: "system" }), "평가구분 기관장평가 · 시스템");
+  assert.equal(summarizeDetail("eval_manager_granted", {}), "평가구분 —");
 });
 
 test("detail이 이상한 값이어도 던지지 않고 문자열만 돌려줌", () => {

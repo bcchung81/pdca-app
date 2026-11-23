@@ -42,13 +42,13 @@ import { canFixAgain, continueAfterFirst, draftScore, fixDeadlineMs, shouldFix }
 import { type AiFeature, type Effort, FEATURE_MAX_TOKENS, specForFeature } from "./models.ts";
 import { isMgmtCard } from "../cards/mgmt-card.ts";
 import { type LinkIndexRow, parseLinkIndex } from "../inspections/biz-links.ts";
-import { type MgDraftContext, type MgDraftOutput, mgMaterialsPrompt, mgPlanPrompt, mgVolumePrompt } from "../reports/mg-draft.ts";
+import { type MgDraftContext, type MgDraftOutput, type MgVolumeOpts, mgMaterialsPrompt, mgPlanPrompt, mgVolumePrompt } from "../reports/mg-draft.ts";
 import { withoutBizFiles } from "../reports/mg-biz.ts";
 import type { PlanRevise } from "../reports/draft-sources.ts";
 import type { UnitAiOutput } from "../reports/unit-parts-ai.ts";
 import { cardBundles, linkedBundles } from "../reports/mg-bundles.ts";
 import { ledgerOutcomeItems } from "../reports/mg-close.ts";
-import { MG_LIMITS, type MgOutlineOutput, type MgPartRedo, type MgSibling, mgBundlePrompt, mgClosePrompt, mgDiagramPrompt, mgItemsPrompt, mgOutcomePrompt, mgPartPrompt, mgSiblingsPrompt } from "../reports/mg-outline.ts";
+import { MG_LIMITS, type MgLimits, type MgOutlineOutput, type MgPartRedo, type MgSibling, mgBundlePrompt, mgClosePrompt, mgDiagramPrompt, mgItemsPrompt, mgOutcomePrompt, mgPartPrompt, mgSiblingsPrompt } from "../reports/mg-outline.ts";
 import type { DiagramHint } from "../reports/diagram-hints.ts";
 import { DEFAULT_TRACK, MGMT_TRACK, type TrackSpec, trackSpecOfUnit } from "../tracks/index.ts";
 import { type InspectContext, type InspectOutput, inspectSystemText, inspectionPrompt } from "./inspect.ts";
@@ -423,11 +423,11 @@ export interface ReportSectionInput {
 /**
  * 경평 초안 블록 고치기·질문(드래그 「AI 수정 요청」·「질문」 — lib/reports/block-edit.ts). 블록 하나라 초안보다 짧음(근거는 요청 글에 글로 넣음, 첨부 PDF 원본은 안 붙임)
  */
-export async function callReportBlock(input: { kind: "edit"; prompt: string; kb?: KnowledgeBundle; mg?: boolean }): Promise<{ output: BlockEditOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
-export async function callReportBlock(input: { kind: "ask"; prompt: string; kb?: KnowledgeBundle; mg?: boolean }): Promise<{ output: BlockAskOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
-export async function callReportBlock(input: { kind: "shapes"; prompt: string; kb?: KnowledgeBundle; mg?: boolean }): Promise<{ output: BlockShapesOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
+export async function callReportBlock(input: { kind: "edit"; prompt: string; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }): Promise<{ output: BlockEditOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
+export async function callReportBlock(input: { kind: "ask"; prompt: string; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }): Promise<{ output: BlockAskOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
+export async function callReportBlock(input: { kind: "shapes"; prompt: string; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }): Promise<{ output: BlockShapesOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
 export async function callReportBlock(input: { kind: "result"; prompt: string; kb?: KnowledgeBundle }): Promise<{ output: ResultEditOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
-export async function callReportBlock(input: { kind: "edit" | "ask" | "shapes" | "result"; prompt: string; kb?: KnowledgeBundle; mg?: boolean }) {
+export async function callReportBlock(input: { kind: "edit" | "ask" | "shapes" | "result"; prompt: string; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }) {
   // 추진성과 상자 고치기(result — 2026-10-13)는 주요사업만(경영관리 초안은 상자가 없음) — 같은 기능 키 report_block, 시스템 글도 블록 고치기와 같음
   if (input.kind === "result") {
     const { prompts, schema } = reportBlockPrompts();
@@ -435,9 +435,10 @@ export async function callReportBlock(input: { kind: "edit" | "ask" | "shapes" |
     return { ...r, promptVersion: prompts.version };
   }
   // 경영관리 초안은 report-block-mg(역할·입력이 경영관리용 — 공통 지식 절도 knowledge-mg). 「다른 모양으로」(shapes)도 같은 기능 키 report_block(호출 한도·effort·상한 그대로)
-  const { prompts, schema } = input.mg ? reportBlockPromptsMg() : reportBlockPrompts();
+  // 평가구분 지표 초안(경영관리 엔진)은 넘긴 묶음(sets.block·sets.draft — report-block-ev·report-draft-ev), 없으면 경영관리 묶음
+  const { prompts, schema } = input.mg ? (input.sets?.block ?? reportBlockPromptsMg()) : reportBlockPrompts();
   const system = fillFrom(prompts, "system", "system", {});
-  const kbp = input.mg ? reportDraftPromptsMg().prompts : undefined;
+  const kbp = input.mg ? (input.sets?.draft ?? reportDraftPromptsMg()).prompts : undefined;
   const r =
     input.kind === "edit"
       ? await reportStructured("report_block", system, schema.edit, [], () => input.prompt, input.kb, { kbp })
@@ -552,6 +553,36 @@ export async function callReportOutline(input: ReportOutlineInput): Promise<Outl
   return { ...r, output: withFixedStory(r.output, fixed), promptVersion: prompts.version };
 }
 
+/**
+ * 경영관리 엔진을 다른 프롬프트 묶음으로 부를 때(평가구분 지표 초안 — lib/prompts/sets.ts reportDraftPromptsEv·reportOutlinePromptsEv·reportBlockPromptsEv, 경영관리와 같은 절·답 스키마).
+ * 없는 칸은 경영관리 묶음. 판 문자열(promptVersion)은 쓴 묶음의 것
+ */
+export interface MgEngineSets {
+  /** 집필 묶음(자료 블록·집필 요청·공통 지식 절). 없으면 report-draft-mg */
+  draft?: ReturnType<typeof reportDraftPromptsMg>;
+  /** 구성안 묶음. 없으면 report-outline-mg */
+  outline?: ReturnType<typeof reportOutlinePromptsMg>;
+  /** 블록 고치기 묶음. 없으면 report-block-mg */
+  block?: ReturnType<typeof reportBlockPromptsMg>;
+}
+
+/** 평가구분 지표 초안이 경영관리 엔진에 더 주는 것(lib/evals — 계획 §4.7·§4.8). 없으면 경영관리 그대로(같은 요청 글) */
+export interface MgEngineInput {
+  sets?: MgEngineSets;
+  /**
+   * 자료 블록 글(지표 재료 — 평가구분 절 guide.*·files.*·ledgers.*·items.*·mode.*까지 채운 글). 첨부 목록(요청 순 — reportFiles)과 글을 넣을 평가내용을 받음.
+   * 없으면 mgMaterialsPrompt(집필 묶음)
+   */
+  materials?: (files: ReportFile[], evals: number[]) => string;
+  /** 구성안 절·블록 상한(lib/evals/engine.ts evLimits — task 절·분량 글). 없으면 MG_LIMITS */
+  limits?: MgLimits;
+  /**
+   * 분량 글 선택값: 구성안 mgVolumePrompt(평가내용별 쪽·최소 짜임 — 그 줄은 집필 묶음으로 채움), 집필 mgPlanPrompt(items만).
+   * 한 쪽 높이는 ctx.pageMm, 절 상한은 위 limits를 씀
+   */
+  volume?: Pick<MgVolumeOpts, "items" | "min">;
+}
+
 /** 경영관리 경평 초안 요청(구성안·집필 공용) — 근거는 주요사업과 같은 범위(카드·첨부·공통 지식 묶음·평가 근거·전년 보고서 절·올해 실적) */
 export interface MgReportInput {
   card: LooseJson;
@@ -566,6 +597,14 @@ export interface MgReportInput {
   lens?: LensRef[];
   actuals?: YearActuals;
   kb?: KnowledgeBundle;
+  /** 평가구분 지표 초안(경영관리 엔진에 다른 묶음·재료·상한·분량 값). 없으면 경영관리 그대로 */
+  engine?: MgEngineInput;
+}
+
+/** 구성안 분량 글 선택값(평가구분 지표만 — 경영관리는 빈 객체라 지금 글) */
+function volumeOpts(input: MgReportInput, draft: PromptSet): MgVolumeOpts {
+  const e = input.engine;
+  return { ...(input.ctx.pageMm ? { pageMm: input.ctx.pageMm } : {}), ...(e?.limits ? { limits: e.limits } : {}), ...(e?.volume ? { ...e.volume, extra: draft } : {}) };
 }
 
 /** 도식 후보 절(mgDiagramPrompt) — 후보 이유에는 카드·첨부 글 조각이 들어 봉투 이름 태그만 무력화(dataText, 2026-11-17) */
@@ -588,25 +627,28 @@ export function mgSiblingsAsk(p: PromptSet, siblings: MgSibling[]): string {
  * 시스템 프롬프트 = report-outline-mg/system.md
  */
 export async function callReportOutlineMg(input: MgReportInput & { memo?: string; part?: MgPartRedo }): Promise<{ output: MgOutlineOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }> {
-  const draft = reportDraftPromptsMg().prompts;
-  const { prompts, schema } = reportOutlinePromptsMg();
+  // 평가구분 지표 초안은 넘긴 묶음(input.engine.sets — -ev), 없으면 경영관리 묶음
+  const draft = (input.engine?.sets?.draft ?? reportDraftPromptsMg()).prompts;
+  const { prompts, schema } = input.engine?.sets?.outline ?? reportOutlinePromptsMg();
+  const limits = input.engine?.limits ?? MG_LIMITS;
+  const materials = input.engine?.materials;
   const ask = (files: ReportFile[]) =>
     [
-      mgMaterialsPrompt(draft, input.card, input.ctx, input.year, input.ctx.evals, files, input.lens ?? [], input.actuals),
+      materials ? materials(files, input.ctx.evals) : mgMaterialsPrompt(draft, input.card, input.ctx, input.year, input.ctx.evals, files, input.lens ?? [], input.actuals),
       // '26 편람 평가 항목(B1 — 항목 id·착안사항·담당, 답 coverage — 2026-11-19): 전체 구성안만(절 다시 짜기는 그 절만 바꿈). 편람 조각 글이라 봉투 이름 태그만 무력화(dataText)
       input.part ? "" : mgItemsAsk(prompts, input.ctx),
       mgDiagramAsk(prompts, input.hints ?? []),
       mgSiblingsAsk(prompts, input.siblings ?? []),
       outlineInspectionPrompt(prompts, input.inspection ?? null),
       // 절별 「이 틀로 다시 짜기」면 전체 구성안 요청(task) 대신 그 절만(part.* — 다른 절은 앱이 그대로 둠)
-      input.part ? mgPartPrompt(prompts, input.part) : fillFrom(prompts, "request", "task", { maxParts: MG_LIMITS.parts, maxBlocks: MG_LIMITS.blocks }),
+      input.part ? mgPartPrompt(prompts, input.part) : fillFrom(prompts, "request", "task", { maxParts: limits.parts, maxBlocks: limits.blocks }),
       // 갈래 축 사전(카드 하나에 축 하나 — 전체 구성안만, 절 다시 짜기는 part.split 줄로 카드 축을 알림, 2026-10-13)
       input.part ? "" : splitHeadPrompt(prompts, "mg"),
       // 이야기 틀 후보(카드 단위 3개 — lib/reports/story-hints-mg.ts, 2026-10-12 C5) — 전체 구성안만
       // 신호는 이 카드 글·이 카드 첨부만(고른 주요사업 자료는 뺌 — lib/reports/mg-biz.ts withoutBizFiles, 2026-11-12)
       input.part ? "" : mgStoryHintsFor(prompts, { card: input.card, ctx: input.ctx, files: withoutBizFiles(files), siblings: input.siblings }),
       // 분량 목표(배정 쪽 — 전체 구성안만)·이 지표의 닫기 관례(2026-10-12 사용자 결정 D1·D2)
-      input.part ? "" : mgVolumePrompt(prompts, input.ctx.pages),
+      input.part ? "" : mgVolumePrompt(prompts, input.ctx.pages, volumeOpts(input, draft)),
       mgClosePrompt(prompts, input.ctx.prior, input.ctx.indicator),
       // 절 성과 재료(원장 성과 줄 · 수치 유무 — 절별 다시 짜기는 지금 구성안의 재료 번호·그 재료로 닫는 다른 절까지, 2026-10-29)
       mgOutcomePrompt(prompts, input.part?.outcomes ?? ledgerOutcomeItems(input.card, cleanLine, Infinity)),
@@ -627,9 +669,12 @@ export async function callReportOutlineMg(input: MgReportInput & { memo?: string
  * 절이 여럿이라 답이 길어 CLI 제한 시간을 늘림. 시스템 프롬프트 = report-draft-mg/system.md(+ report-harness 문체·규칙 — 주요사업과 같은 고르기)
  */
 export async function callReportDraftMg(input: MgReportInput & { plan: Composition; revise?: PlanRevise | null }): Promise<{ output: MgDraftOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }> {
-  const { prompts, schema } = reportDraftPromptsMg();
+  // 평가구분 지표 초안은 넘긴 집필 묶음(input.engine.sets.draft — report-draft-ev)·자료 블록 글·평가내용별 쪽 목표, 없으면 경영관리 그대로
+  const { prompts, schema } = input.engine?.sets?.draft ?? reportDraftPromptsMg();
   const evals = [...new Set((input.plan.mg?.parts ?? []).map((p) => p.evalNo))];
-  const ask = (files: ReportFile[]) => `${mgMaterialsPrompt(prompts, input.card, input.ctx, input.year, evals.length ? evals : input.ctx.evals, files, input.lens ?? [], input.actuals)}\n\n${mgPlanPrompt(prompts, input.plan, input.ctx, input.revise)}`;
+  const materials = input.engine?.materials;
+  const use = evals.length ? evals : input.ctx.evals;
+  const ask = (files: ReportFile[]) => `${materials ? materials(files, use) : mgMaterialsPrompt(prompts, input.card, input.ctx, input.year, use, files, input.lens ?? [], input.actuals)}\n\n${mgPlanPrompt(prompts, input.plan, input.ctx, input.revise, input.engine?.volume?.items)}`;
   // CLI 제한 15분 — 2026-11-12 측정: 참고 없음 구성안 출력 약 6만 토큰으로 10분 근처, 주요사업 2건 참고 시 10분 초과 2회·900초 제한으로 총 633.8초 성공 — 로컬 CLI만, Vercel은 api(환경변수 CLAUDE_CLI_TIMEOUT_MS가 앞섬)
   const r = await reportStructured("report_section", reportSystem(prompts), schema, input.files ?? [], ask, input.kb, { kbp: prompts, timeoutMs: 900_000 });
   return { ...r, promptVersion: prompts.version };

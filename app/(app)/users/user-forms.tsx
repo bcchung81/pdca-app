@@ -3,7 +3,7 @@
 import { useActionState, useMemo, useState, useTransition } from "react";
 import { NAME_MAX } from "../../../lib/users/name.ts";
 import type { AssignCard } from "../../../lib/users/service.ts";
-import { type UserFormState, inviteUser, setUserActive, setUserAssignments, updateUser } from "./actions";
+import { type UserFormState, inviteUser, setEvalManager, setUserActive, setUserAssignments, updateUser } from "./actions";
 import { T } from "../../../components/ui/kit";
 
 type Team = { id: number; name: string; hq: string | null };
@@ -142,6 +142,43 @@ export function InviteForm({ teams, isAdmin }: { teams: Team[]; isAdmin: boolean
         <Result state={state} />
       </div>
     </form>
+  );
+}
+
+/**
+ * 옆 창: 평가담당(평가구분별 체크). 지정은 관리자만, 팀이 없거나 사용 중지인 계정에는 새로 지정할 수 없음(해제는 가능). 누르면 바로 저장
+ */
+export function EvalManagerEditor({ userId, options, isAdmin, canAdd, note }: { userId: string; options: Array<{ kind: string; on: boolean }>; isAdmin: boolean; canAdd: boolean; note: string }) {
+  const [state, setState] = useState(() => new Map(options.map((o) => [o.kind, o.on])));
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const toggle = (kind: string, on: boolean) =>
+    start(async () => {
+      const r = await setEvalManager(userId, kind, on);
+      setMsg({ ok: r.ok, text: r.message });
+      if (r.ok) setState((prev) => new Map(prev).set(kind, on));
+    });
+  return (
+    <div className="flex flex-col gap-2 border-t border-line pt-4">
+      <h3 className="text-xs font-semibold text-muted">평가담당</h3>
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+        {options.map((o) => {
+          const on = state.get(o.kind) ?? false;
+          return (
+            <label key={o.kind} className="flex items-center gap-1.5 text-sm text-ink">
+              <input type="checkbox" checked={on} disabled={pending || !isAdmin || (!on && !canAdd)} onChange={(e) => toggle(o.kind, e.target.checked)} />
+              {o.kind}
+            </label>
+          );
+        })}
+      </div>
+      <p className="text-xs leading-5 text-muted">{note}</p>
+      {msg && (
+        <p role={msg.ok ? "status" : "alert"} className={`text-sm ${msg.ok ? "text-muted-2" : "text-error"}`}>
+          {msg.text}
+        </p>
+      )}
+    </div>
   );
 }
 

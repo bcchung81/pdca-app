@@ -7,7 +7,8 @@ import { Empty, LinkTabs, PageHeader, Panel, Peek, Screen, T, Tag, Toolbar } fro
 import { isKnowledgeMember } from "../../../lib/auth/access.ts";
 import { requireUser } from "../../../lib/auth/dal.ts";
 import { BUSINESSES } from "../../../lib/knowledge/dictionaries.ts";
-import { getTrack } from "../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../lib/tracks/current.ts";
+import { CardTrackOnly } from "../../../components/shell/track-gate";
 import { MGMT_INDICATORS } from "../../../lib/tracks/mgmt-units.ts";
 import { cachedChunks, storeChunks } from "../../../lib/knowledge/chunk-cache.ts";
 import { knowledgeImagePath, metaImages } from "../../../lib/knowledge/images.ts";
@@ -115,6 +116,7 @@ export default async function KnowledgePage({ searchParams }: PageProps<"/knowle
       </Screen>
     );
   }
+  if (!(await getCardTrack())) return <CardTrackOnly title="공통 지식" />;
   const staff = me.role !== "dept_user";
   const sp = await searchParams;
   const q = one(sp.q).trim().slice(0, 100);

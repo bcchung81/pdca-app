@@ -5,8 +5,10 @@
 import { cookies } from "next/headers";
 import { cache } from "react";
 import { getCurrentUser } from "../auth/dal.ts";
+import { EVAL_YEAR, type EvalKind, isEvalKind } from "../evals/kinds.ts";
 import { createClient } from "../supabase/server.ts";
 import { TRACK_COOKIE, type TrackId, resolveTrack, trackOfUnit } from "./index.ts";
+import { type EvalView, cardTrackOf, resolveView, visibleViews } from "./views.ts";
 
 /** 부서 담당자가 볼 수 있는(지정된) 활성 카드의 트랙 — RLS로 셈, 요청마다 한 번. 성과관리팀·관리자는 모든 카드를 보므로(두 트랙) 조회하지 않음 */
 const deptTracks = cache(async (): Promise<Set<TrackId>> => {
@@ -19,4 +21,39 @@ const deptTracks = cache(async (): Promise<Set<TrackId>> => {
 
 export async function getTrack(): Promise<TrackId> {
   return resolveTrack((await cookies()).get(TRACK_COOKIE)?.value, await deptTracks());
+}
+
+/**
+ * 보이는 평가구분(기관장평가·동반성장): 그 해(EVAL_YEAR) 쓰는 지표(eval_unit_settings.active)가 하나 이상 있고 내가 읽을 수 있는 것 — 읽기 권한은 RLS가 거름, 요청마다 한 번.
+ * 표가 없거나(db:push 전) 오류면 빈 집합 — 그러면 머리띠·메뉴·화면이 평가구분 작업 전과 같음(lib/tracks/views.ts 불변)
+ */
+export const visibleEvalKinds = cache(async (): Promise<Set<EvalKind>> => {
+  const user = await getCurrentUser();
+  if (!user?.active) return new Set();
+  try {
+    const supabase = await createClient();
+    const { data, error } = await supabase.from("eval_unit_settings").select("unit:eval_units!inner(track)").eq("year", EVAL_YEAR).eq("active", true);
+    if (error) {
+      console.error("visibleEvalKinds", error.code ?? "", error.message);
+      return new Set();
+    }
+    const kinds = new Set<EvalKind>();
+    for (const row of data ?? []) for (const u of [row.unit].flat()) if (isEvalKind(u?.track)) kinds.add(u.track);
+    return kinds;
+  } catch (e) {
+    console.error("visibleEvalKinds", e instanceof Error ? e.message : String(e));
+    return new Set();
+  }
+});
+
+/** 머리띠에서 고른 보기(카드 트랙 2개 + 보이는 평가구분). 보이는 평가구분이 없으면 getTrack()과 같은 값 */
+export async function getView(): Promise<EvalView> {
+  const user = await getCurrentUser();
+  const [cardTracks, evalKinds] = await Promise.all([user?.role === "dept_user" || !user ? deptTracks() : ("all" as const), visibleEvalKinds()]);
+  return resolveView((await cookies()).get(TRACK_COOKIE)?.value, visibleViews({ cardTracks, evalKinds }));
+}
+
+/** 카드 트랙 화면이 쓸 트랙 — 평가구분 보기면 null(그 화면은 맨 앞에서 안내·404·거절, lib/tracks/guard-static.test.ts). null이 아니면 getTrack()과 같은 값 */
+export async function getCardTrack(): Promise<TrackId | null> {
+  return cardTrackOf(await getView());
 }

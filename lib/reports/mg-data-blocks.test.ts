@@ -93,3 +93,16 @@ test("자리: 절 끝에 이어진 「추진성과」 블록들 맨 앞(막대�
   assert.deepEqual(r.map((b) => `${b.kind} ${b.label}`), ["cards 추진배경", "table 추진내용", "cards ", "cards 추진성과"]);
   assert.deepEqual(r.slice(2).map((b) => b.span), ["half", "half"], "짝을 깨지 않음");
 });
+
+test("평가구분 인자(2026-11-23): 블록 상한 limits·한 쪽 높이 pageMm(인자 → 구성안 mg.pageMm → 판면 높이) — 안 주면 지금 결과", () => {
+  const filler = Array.from({ length: MG_LIMITS.blocks - 2 }, () => blk(P2.key, "bullets", "추진내용", ["m3"]));
+  const full = plan([blk(P1.key, "cards", "추진배경", ["m1"]), blk(P1.key, "stats", "추진성과", ["m4"]), ...filler], [ROW, PLAIN, OUT]);
+  assert.equal(addMgDataBlocks(full, null, undefined, undefined, { parts: 16, blocks: 48 }).notes.length, 1, "상한을 넓히면 넣음");
+  assert.deepEqual(addMgDataBlocks(full, null, undefined, undefined, MG_LIMITS), addMgDataBlocks(full, null));
+  const c = plan([blk(P1.key, "cards", "추진배경", ["m1"]), blk(P1.key, "stats", "추진성과", ["m4"])], [ROW, OUT]);
+  const h = mgSpecHeight({ ...headOnly(c.mg!.parts), blocks: planBlocks(c), mg: { indicator: "", parts: c.mg!.parts, at: c.blocks.map((b) => b.at!) } });
+  const roomy = (h / 1.25 / PAGE_MM.height) * 2;
+  assert.equal(addMgDataBlocks(c, roomy).notes.length, 1, "판면 높이로는 넉넉함");
+  assert.equal(addMgDataBlocks(c, roomy, undefined, PAGE_MM.height / 2).notes.length, 0, "한 쪽 높이가 반이면 예산도 반 → 넘음");
+  assert.equal(addMgDataBlocks({ ...c, mg: { ...c.mg!, pageMm: PAGE_MM.height / 2 } }, roomy).notes.length, 0, "구성안 mg.pageMm도 같음");
+});

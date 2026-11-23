@@ -104,6 +104,30 @@ test("월간 점검 작업(inspect, 2026-11-10): 기록 기능 키 inspection, �
   assert.equal(jobNotice({ ...j, state: "ok" }), "1-가 월간 점검 · AI 점검 초안 — 끝났어요");
 });
 
+test("평가구분 지표 작업(회차 3 — card_id null + mode 앞머리 unit:<id>|): 주소는 지표 화면, 이름은 「<지표 이름> 지표 초안 · 종류」, 중복 문구는 「이 지표의」, 카드 작업은 그대로", () => {
+  const names = new Map([["SG-3", "더미 지표"]]);
+  const u = toAiJob(row({ id: 9, card: null, mode: "unit:SG-3|mg+2f+1lens" }), NOW, names)!;
+  assert.deepEqual({ id: u.id, kind: u.kind, card: u.card, unit: u.unit }, { id: 9, kind: "outline", card: null, unit: { id: "SG-3", name: "더미 지표" } });
+  assert.equal(jobHref(u), "/evals/SG-3");
+  assert.equal(jobTitle(u), "더미 지표 지표 초안 · 구성안 만들기");
+  assert.equal(jobNotice({ ...u, state: "ok" }), "더미 지표 지표 초안 · 구성안 만들기 — 끝났어요");
+  const noName = toAiJob(row({ card: null, mode: "unit:CE-1|x" }), NOW)!;
+  assert.deepEqual(noName.unit, { id: "CE-1", name: "CE-1" }, "이름을 못 읽으면 id");
+  assert.equal(jobTitle(noName), "CE-1 지표 초안 · 구성안 만들기");
+  // 카드 작업: unit 열쇠가 없고(응답 모양 그대로) 주소·이름 그대로, 카드가 있으면 mode 앞머리는 보지 않음
+  const c = toAiJob(row(), NOW, names)!;
+  assert.equal("unit" in c, false);
+  assert.equal("unit" in toAiJob(row({ mode: "unit:SG-3|x" }), NOW, names)!, false, "카드가 있으면 카드 작업");
+  assert.equal("unit" in toAiJob(row({ card: null, mode: "1p" }), NOW, names)!, false, "카드 없음 + 앞머리 없음 = 예전처럼 주소 없음");
+  assert.equal(jobHref(toAiJob(row({ card: null, mode: "unit:XX-1|x" }), NOW)!), null, "평가구분이 아닌 앞머리는 지표가 아님");
+  assert.equal(jobTitle(c), "1-가 경평 초안 · 구성안 만들기");
+  // 중복 막기: 행은 부르는 쪽(lib/ai/background.ts)이 그 지표 앞머리로 거름 — 규칙·문구만
+  const running = row({ card: null, mode: "unit:SG-3|mg" });
+  assert.match(busyJobMessage([running], "plan", NOW, "지표") ?? "", /^이 지표의 「구성안 만들기」 AI 작업이 아직 돌고 있습니다/);
+  assert.match(busyJobMessage([running], "plan", NOW) ?? "", /^이 과제의 「구성안 만들기」/, "기본은 과제(카드 작업 문구 그대로)");
+  assert.equal(busyJobMessage([running], "assist", NOW, "지표"), null, "다른 묶음은 통과");
+});
+
 // DB ai_requests.job의 허용값(check — 마지막으로 바꾼 마이그레이션)이 작업 종류를 모두 받는가. 모자라면 그 종류의 작업 시작(startAiJob)이 check 위반으로 실패함.
 // 마이그레이션은 공용 파일이라 메인이 넣음 — 들어오기 전에는 TODO로 표시(실패로 세지 않음), 들어오면 보통 시험이 됨
 const migDir = join(dirname(fileURLToPath(import.meta.url)), "../../supabase/migrations");

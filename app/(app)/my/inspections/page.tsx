@@ -12,7 +12,8 @@ import { receivedInspections } from "../../../../lib/inspections/queries.ts";
 import { withReturn } from "../../../../lib/nav/return-to.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { trackOfUnit } from "../../../../lib/tracks/index.ts";
-import { getTrack } from "../../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../../lib/tracks/current.ts";
+import { CardTrackOnly } from "../../../../components/shell/track-gate";
 
 export const metadata: Metadata = { title: "점검 결과 · 경평AI비서" };
 
@@ -21,6 +22,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 /** 부서 담당자 · 점검 결과: 성과관리팀이 보낸 월간 점검표를 읽고 「확인」 → 카드에서 보완 */
 export default async function MyInspectionsPage({ searchParams }: PageProps<"/my/inspections">) {
   const user = await requireUser("/my/inspections");
+  if (!(await getCardTrack())) return <CardTrackOnly title="점검 결과" />;
   const track = await getTrack();
   const sp = await searchParams;
   const scope = await deptScope(user, sp);

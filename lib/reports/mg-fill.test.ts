@@ -1030,3 +1030,15 @@ test("되살린 뒤 라운드: 1~3 사유는 되살린 초안에서 다시 잼(�
   assert.ok(run.rounds[0].reasons.height > run.reasons.height, "되살린 블록만큼 1회차 어림이 큼(run.reasons는 보강 전)");
   for (const t of calls.filter((x) => x.why !== "missing")) assert.ok(t.index < run.spec.blocks!.length && run.spec.mg!.at[t.index], `라운드 블록 ${t.index}`);
 });
+
+test("평가구분 인자(2026-11-23): 한 쪽 높이 spec.mg.pageMm이 있으면 분량 목표 = 배정 쪽 × 그 값(반이면 목표도 반), 없으면 판면 높이 · 보강 라운드 상한 input.rounds(최소 짜임 1)", async () => {
+  const far = mgSpec(twoRows, 2);
+  assert.equal(mgFillReasons(far, card).target, Math.round(2 * PAGE_MM.height), "pageMm 없음 = 지금 값");
+  const half = { ...far, mg: { ...far.mg!, pageMm: PAGE_MM.height / 2 } };
+  assert.equal(mgFillReasons(half, card).target, Math.round(2 * PAGE_MM.height / 2));
+  assert.equal(blockRoom(half, 0)!.slack, Math.round(2 * (PAGE_MM.height / 2) - mgSpecHeight(half)), "블록 여유도 같은 한 쪽 높이");
+  const one = (await runMgFill(far, { ...input, rounds: 1 }, deps(growCall(far, () => true))))!;
+  assert.equal(one.rounds.filter((r) => !r.cleanup).length, 1, "라운드 상한 1이면 2회차 없음");
+  const all = (await runMgFill(far, input, deps(growCall(far, () => true))))!;
+  assert.equal(all.rounds.filter((r) => !r.cleanup).length, MG_FILL.rounds, "rounds를 안 주면 지금 상한");
+});

@@ -13,7 +13,7 @@
 
 import JSZip from "jszip";
 import { markerLead } from "./hang.ts";
-import { FORM_SIZES_PT, HIGHLIGHT_SHADE, MARK_CELL_EM, NARROW_MARKS, SENDER_SIZE_PT, TITLE_SIZE_PT } from "./kca-profile.ts";
+import { FORM_SIZES_PT, type FormSizes, HIGHLIGHT_SHADE, MARK_CELL_EM, NARROW_MARKS, SENDER_SIZE_PT, TITLE_SIZE_PT } from "./kca-profile.ts";
 
 // ---------------------------------------------------------------------------
 // 글자 모양(charPr) 복제
@@ -259,8 +259,10 @@ export interface PostSummary {
 
 /**
  * section XML 한 개와 header를 KCA 양식으로. starLines = 초안의 ※·＊ 줄이 순서대로 ＊였는지(※로 바뀐 줄 되돌리기용).
+ * sizes = 문단 종류별 글자 크기(없으면 FORM_SIZES_PT — 판형 값이 있는 개조식 원고는 kca-profile.ts kcaGongmun이 덮은 값). 13pt run을 그대로 두는 예외는 sizes와 상관없이 그대로
+ * (판형 본문 pt에서 kordoc이 대시를 본문 − 1pt로 내므로 참고 pt를 따르게 하면 대시가 참고 크기로 남음)
  */
-export function postprocessSection(section: string, cp: CharPrs, starLines: boolean[], sum: PostSummary): string {
+export function postprocessSection(section: string, cp: CharPrs, starLines: boolean[], sum: PostSummary, sizes: FormSizes = FORM_SIZES_PT): string {
   const ranges = topParagraphs(section);
   let out = "";
   let last = 0;
@@ -278,7 +280,7 @@ export function postprocessSection(section: string, cp: CharPrs, starLines: bool
         sum.starsRestored += 1;
       }
     }
-    const pt = kind === "sending" ? SENDER_SIZE_PT : (FORM_SIZES_PT as Record<string, number>)[kind];
+    const pt = kind === "sending" ? SENDER_SIZE_PT : (sizes as Record<string, number>)[kind];
     if (pt) {
       const r = mapRuns(p, (id) => (cp.height(id) === 1300 && kind !== "sending" ? id : cp.sized(id, pt)));
       p = r.xml;
@@ -468,8 +470,8 @@ export async function writeHwpxPackage(files: Map<string, Uint8Array>): Promise<
   return { bytes, added: pkg.added, dirsRemoved: pkg.dirsRemoved };
 }
 
-/** kordoc HWPX → KCA 양식 정합 HWPX */
-export async function postprocessKca(input: Uint8Array, starLines: boolean[]): Promise<{ bytes: Uint8Array; summary: PostSummary }> {
+/** kordoc HWPX → KCA 양식 정합 HWPX. sizes = 문단 종류별 글자 크기(없으면 FORM_SIZES_PT) */
+export async function postprocessKca(input: Uint8Array, starLines: boolean[], sizes: FormSizes = FORM_SIZES_PT): Promise<{ bytes: Uint8Array; summary: PostSummary }> {
   const files = await readHwpxFiles(input);
   const dec = new TextDecoder();
   const enc = new TextEncoder();
@@ -481,7 +483,7 @@ export async function postprocessKca(input: Uint8Array, starLines: boolean[]): P
     const pp = new ParaPrs(header);
     const autoTab = /<hh:tabPr id="(\d+)" autoTabLeft="1"/.exec(header)?.[1] ?? null;
     for (const name of [...files.keys()].filter((n) => SECTION_RE.test(n)).sort())
-      files.set(name, enc.encode(hangParagraphs(postprocessSection(dec.decode(files.get(name)!), cp, starLines, sum), pp, cp, autoTab, sum)));
+      files.set(name, enc.encode(hangParagraphs(postprocessSection(dec.decode(files.get(name)!), cp, starLines, sum, sizes), pp, cp, autoTab, sum)));
     files.set("Contents/header.xml", enc.encode(pp.finish(cp.finish())));
   }
   const pkg = await writeHwpxPackage(files);

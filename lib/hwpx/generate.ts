@@ -2,7 +2,7 @@
 // → KCA 후처리(postprocess.ts). 판단이 끼지 않는 결정론 변환입니다(같은 초안 → 같은 문서).
 
 import { type GongmunOptions, markdownToHwpx } from "kordoc";
-import { KCA_GONGMUN } from "./kca-profile.ts";
+import { type KcaProfile, kcaGongmun } from "./kca-profile.ts";
 import { breakLineEndRuns, toKordocInput } from "./kordoc-input.ts";
 import { type PostSummary, postprocessKca } from "./postprocess.ts";
 
@@ -25,11 +25,15 @@ export function starLinesOf(draft: string): boolean[] {
 /** XML 1.0에 쓸 수 없는 글자 — kordoc은 C0 조종 문자만 걷고 U+FFFE·U+FFFF는 남겨 한글이 파일을 못 열 수 있음(2026-11-17 웹 취약점 점검 W5) */
 const XML_BAD = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
 
-export async function draftToKcaHwpx(input: string): Promise<{ bytes: Uint8Array; warnings: string[]; summary: PostSummary }> {
+/**
+ * profile = 판형 부분값(평가구분 지표의 개조식 원고 — 여백·본문 pt·줄간격·참고 pt, kca-profile.ts kcaGongmun). 없으면 KCA_GONGMUN 그대로(지금과 같은 문서).
+ * 후처리의 문단 글자 크기도 같은 값을 따름(kordoc이 sizes를 따르지 않아 후처리가 되돌리므로)
+ */
+export async function draftToKcaHwpx(input: string, profile?: KcaProfile): Promise<{ bytes: Uint8Array; warnings: string[]; summary: PostSummary }> {
   const draft = input.replace(XML_BAD, "");
   const warnings: string[] = [];
-   
-  const raw = await markdownToHwpx(breakLineEndRuns(toKordocInput(draft)), { gongmun: KCA_GONGMUN as GongmunOptions, warnings });
-  const { bytes, summary } = await postprocessKca(new Uint8Array(raw), starLinesOf(draft));
+  const { gongmun, sizes } = kcaGongmun(profile);
+  const raw = await markdownToHwpx(breakLineEndRuns(toKordocInput(draft)), { gongmun: gongmun as GongmunOptions, warnings });
+  const { bytes, summary } = await postprocessKca(new Uint8Array(raw), starLinesOf(draft), sizes);
   return { bytes, warnings, summary };
 }

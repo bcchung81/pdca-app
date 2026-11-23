@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { knownNumbers } from "../reports/section.ts";
+import type { UnitKnownBuild } from "../reports/draft-recount-queries.ts";
+import { BIZ_ROW, UNIT_C, file } from "./fixtures/ev-dummy.ts";
+import { evBuild, evEngineKnown, evKnown, evNumberEvidence, evPlanTarget } from "./known.ts";
+import { confirmedLedgers } from "./unit-card.ts";
+
+const FILES = [
+  file({ id: "f-act", text: "실적 집계 1,234건" }),
+  file({ id: "f-guide", docType: 2, isEvidence: false, text: "지침 배점 15점" }),
+  file({ id: "f-plan", docType: 3, isEvidence: false, unitId: null, text: "추진계획 목표 777억원" }),
+  file({ id: "f-off", docType: 1, isEvidence: false, text: "근거 끈 실적 555건" }),
+  file({ id: "f-scan", docType: 4, isEvidence: true, scanned: true, text: "[그림 설명] 스캔 909건" }),
+  file({ id: "f-review", docType: 5, isEvidence: false, text: "평가의견 점수 88.5점" }),
+];
+const LEDGERS = confirmedLedgers([{ card_id: "card-b1", eval_no: 0, status: "confirmed" }], [BIZ_ROW]);
+const nums = (t: string) => knownNumbers({}, t);
+
+test("숫자 근거: 근거 파일 + 확정 원장 글만 known, 근거 아닌 파일·평가 관점은 quoteOnly", () => {
+  const lens = [{ group: "critiques" as const, key: "k", title: "의견", where: "", text: "의견 속 수치 66건" }];
+  const k = evKnown({ files: FILES, ledgers: LEDGERS, lens, planSubject: false });
+  const known = nums(k.known);
+  for (const n of ["1234", "412", "58"]) assert.ok(known.has(n), n);
+  for (const n of ["15", "777", "555", "909", "88.5", "66"]) assert.ok(!known.has(n), n);
+  for (const s of ["지침 배점", "추진계획 목표", "근거 끈 실적", "스캔 909", "평가의견 점수", "의견 속 수치"]) assert.ok(k.quoteOnly.includes(s), s);
+  assert.equal(k.planKnown, "", "planSubject가 꺼지면 목표 근거가 빔");
+  assert.equal(evEngineKnown(k), k.known);
+  assert.equal(evNumberEvidence(FILES[4]), false, "스캔본은 근거 아님");
+});
+
+test("계획 평가 지표(planSubject): 계획 파일 글만 planKnown(근거 known에는 없음), 엔진 대조 글에는 둘 다", () => {
+  const k = evKnown({ files: FILES, ledgers: LEDGERS, planSubject: true });
+  assert.ok(nums(k.planKnown).has("777"));
+  assert.ok(!nums(k.known).has("777"));
+  assert.ok(!k.quoteOnly.includes("추진계획"));
+  assert.ok(nums(evEngineKnown(k)).has("777") && nums(evEngineKnown(k)).has("1234"));
+  assert.equal(evPlanTarget({ docType: 3, scanned: true, text: "x" }, true), false);
+  assert.equal(evPlanTarget({ docType: 3, scanned: false, text: "x" }, false), false);
+});
+
+test("같은 입력이면 같은 값 · 만들 때 = 다시 셀 때(evBuild가 다시 세기 재료 모양을 그대로 받음)", () => {
+  assert.deepEqual(evKnown({ files: FILES, ledgers: LEDGERS, planSubject: true }), evKnown({ files: FILES, ledgers: LEDGERS, planSubject: true }));
+  const build: UnitKnownBuild = evBuild; // 창 D 다시 세기의 build 자리에 그대로 들어감(타입 검사)
+  const unit = { ...UNIT_C, sort: 0, officialNo: null, type: "", pagesAssigned: 4, pagesBasis: "", guide: null, definition: "", method: "", scoreRaw: "", editedByScreen: false, updatedAt: null };
+  const recount = build({
+    unitId: UNIT_C.id,
+    evalKind: "동반성장",
+    year: 2026,
+    unit,
+    kind: null,
+    files: FILES,
+    ledgers: [{ id: "card-b1", uid: BIZ_ROW.uid, taskNo: "1-가", title: BIZ_ROW.title, teamName: "가나기획팀", evalUnitId: "BZ-1", data: BIZ_ROW.data, dataRev: 3, savedRev: 3, evalNo: 0 }],
+  });
+  const made = evBuild({ unit: UNIT_C, files: FILES, ledgers: LEDGERS });
+  assert.equal(recount.known, made.known);
+  assert.deepEqual(recount.card, made.card);
+  assert.throws(() => evBuild({ unit: null, files: [], ledgers: [] }));
+});

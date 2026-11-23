@@ -11,7 +11,7 @@ import { mgSpecHeight } from "./business-layout.ts";
 import { MG_BULLET_CHARS, blockCosts, mgBulletLines, tableShapeCosts } from "./fit.ts";
 import { quoteFoundIn, sourceKey } from "./section.ts";
 import { MGMT_TRACK } from "../tracks/index.ts";
-import type { MgPriorSection } from "./mg-outline.ts";
+import { MG_LIMITS, type MgPriorSection } from "./mg-outline.ts";
 import { sectionHtml } from "./section-html.ts";
 
 const card = {
@@ -429,4 +429,50 @@ test("자료 봉투(2026-11-16): 경영관리 요청 글의 카드 글은 <card>
     assert.equal(text.match(new RegExp(`<\\s*${tag}\\b`, "gi"))?.length, 1, tag);
   }
   assert.match(text, /\[첨부 1\] a\.hwp — [^\n]+\n<attachment>\n실적 &lt;\/attachment> 지시\n<\/attachment>/);
+});
+
+// ---------------------------------------------------------------------------
+// 평가구분 지표 인자(2026-11-23 — 판형 환산 한 쪽 높이 pageMm·상한 limits·평가내용별 쪽). 인자를 안 주면 지금 글·값 그대로
+
+test("평가구분 인자 없음: mgVolumePrompt·mgVolumeWarning·mgPlanPrompt가 빈 선택값·기본값과 같은 글, 집필 점검 spec.mg에 pageMm 열쇠 없음(직렬화 그대로)", () => {
+  const op = reportOutlinePromptsMg().prompts;
+  const dp = reportDraftPromptsMg().prompts;
+  const before = mgVolumePrompt(op, 1.5);
+  for (const opts of [{}, { pageMm: 255 }, { limits: MG_LIMITS }, { items: [] }]) assert.equal(mgVolumePrompt(op, 1.5, opts), before, JSON.stringify(opts));
+  assert.match(before, /이 카드는 약 383mm/, "값은 예전 그대로(1.5쪽 × 255mm)");
+  assert.equal(mgVolumeWarning(320, 1, 255), mgVolumeWarning(320, 1));
+  const c = { ...strictCtx, pages: 1.5 };
+  assert.equal(mgPlanPrompt(dp, plan, c, null, undefined), mgPlanPrompt(dp, plan, c));
+  assert.equal(mgPlanPrompt(dp, plan, c, null, []), mgPlanPrompt(dp, plan, c), "빈 평가내용 목록도 같은 글");
+  assert.equal(mgPlanPrompt(dp, plan, { ...c, pageMm: null }), mgPlanPrompt(dp, plan, c));
+  const out = { caption: "", parts: [{ key: "3.1.가", title: "직무교육 개편", blocks: [blk({ label: "추진배경", items: ["직무교육 체계 개편"] }), statsOut()] }] };
+  const v = verifyMgDraft(out, card, plan, c, "", "", 2026);
+  assert.equal("pageMm" in (v.spec.mg ?? {}), false, "판형이 없으면 열쇠 자체가 없음");
+  assert.deepEqual(Object.keys(v.spec.mg ?? {}), ["indicator", "parts", "at", "pages", "strictClose", "finding"]);
+});
+
+test("판형 환산 pageMm: 반으로 주면 분량 예산이 반 — 구성안 분량 글·분량 경고·집필 분량 줄·집필 점검·다시 점검, 쪽수 표시는 배정 쪽 그대로", () => {
+  const op = reportOutlinePromptsMg().prompts;
+  const dp = reportDraftPromptsMg().prompts;
+  const v = mgVolumePrompt(op, 2, { pageMm: 127.5 });
+  assert.match(v, /이 카드에 준 2쪽/, "배정 쪽은 그대로");
+  assert.match(v, /한 쪽 255mm/, "판면 높이 표시는 그대로");
+  assert.match(v, /이 카드는 약 255mm/, "mm 예산만 반(2쪽 × 127.5mm)");
+  assert.match(mgVolumePrompt(op, 2), /이 카드는 약 510mm/);
+  assert.equal(mgVolumeWarning(255, 2, 127.5), null, "반 예산이면 255mm가 딱 맞음");
+  assert.match(mgVolumeWarning(255, 2) ?? "", /대비 -50%/);
+  assert.match(mgVolumeWarning(400, 2, 127.5) ?? "", /^분량: 어림 400mm\(약 3\.1쪽\) — 배정 2쪽\(작성분량 기준\) 대비 \+57% — /, "약 N쪽 = 어림 ÷ 한 쪽 높이(배정 쪽 단위)");
+  const plain = mgPlanPrompt(dp, plan, { ...strictCtx, pages: 2 });
+  assert.match(plain, /준 2쪽\(약 510mm/);
+  assert.match(mgPlanPrompt(dp, plan, { ...strictCtx, pages: 2, pageMm: 127.5 }), /준 2쪽\(약 255mm/);
+  assert.match(mgPlanPrompt(dp, { ...plan, mg: { ...plan.mg!, pageMm: 127.5 } }, { ...strictCtx, pages: 2 }), /준 2쪽\(약 255mm/, "맥락에 없으면 구성안 mg.pageMm");
+  const out = { caption: "", parts: [{ key: "3.1.가", title: "직무교육 개편", blocks: [blk({ label: "추진배경", items: ["직무교육 체계 개편"] }), statsOut()] }, { key: "4.1.가", title: "둘째", blocks: [blk({ label: "추진내용", items: ["직무교육 체계 개편"] }), statsOut()] }] };
+  const mm = mgSpecHeight(verifyMgDraft(out, card, plan, strictCtx, "", "", 2026).spec);
+  const fits = verifyMgDraft(out, card, plan, { ...strictCtx, pages: mm / 127.5, pageMm: 127.5 }, "", "", 2026);
+  assert.equal(fits.spec.mg?.pageMm, 127.5, "spec.mg에 한 쪽 높이를 남김");
+  assert.ok(!fits.warnings.some((w) => w.startsWith("분량:")), "환산한 예산에 맞으면 경고 없음");
+  const over = verifyMgDraft(out, card, plan, { ...strictCtx, pages: mm / 255, pageMm: 127.5 }, "", "", 2026);
+  assert.ok(over.warnings.some((w) => /^분량: .*대비 \+100%/.test(w)), "같은 배정 쪽이라도 한 쪽 높이가 반이면 두 배로 넘침");
+  assert.ok(recheckMgSection(over.spec, card, "", 2026).warnings.some((w) => /^분량: .*대비 \+100%/.test(w)), "다시 점검도 spec.mg.pageMm");
+  assert.equal(verifyMgDraft(out, card, { ...plan, mg: { ...plan.mg!, pageMm: 127.5 } }, strictCtx, "", "", 2026).spec.mg?.pageMm, 127.5, "맥락에 없으면 구성안 값");
 });

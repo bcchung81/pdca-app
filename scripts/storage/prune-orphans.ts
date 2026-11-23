@@ -6,9 +6,9 @@
 //
 //   pnpm storage:prune-orphans [--bucket <이름>] [--write]
 //
-// 버킷: card-materials · report-materials · card-imports · card-originals(없으면 넷 다). knowledge 버킷은 pnpm knowledge:prune-images.
+// 버킷: card-materials · report-materials · card-imports · card-originals · eval-materials(없으면 모두). knowledge 버킷은 pnpm knowledge:prune-images.
 // 필요한 환경변수(.env.local): NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SECRET_KEY(서비스 키 — 모든 행·객체를 봄). 운영 DB를 가리키면 운영 버킷에서 지웁니다(--write일 때).
-import { PRUNE_BUCKETS, type PruneBucket, type RefIndex, type StoredObject, addRefs, importFilePaths, isPruneBucket, originalReferenced, planOrphans } from "../../lib/storage/orphans.ts";
+import { MATERIAL_BUCKET_TABLE, PRUNE_BUCKETS, type PruneBucket, type RefIndex, type StoredObject, addRefs, importFilePaths, isMaterialBucket, isPruneBucket, originalReferenced, planOrphans } from "../../lib/storage/orphans.ts";
 import { createAdminClient } from "../../lib/supabase/admin.ts";
 
 const USAGE = `사용법: pnpm storage:prune-orphans [--bucket <${PRUNE_BUCKETS.join("|")}>] [--write]`;
@@ -66,8 +66,8 @@ async function eachRow<T>(table: string, columns: string, size: number, onRow: (
 
 /** 버킷별 「이 경로를 가리키는 행이 있나」 판정 — DB에서 참조 열을 모두 읽은 뒤에만 돌려줌 */
 async function referenceCheck(bucket: PruneBucket): Promise<{ isReferenced: (path: string) => boolean; note: string }> {
-  if (bucket === "card-materials" || bucket === "report-materials") {
-    const table = bucket === "card-materials" ? "card_materials" : "report_materials";
+  if (isMaterialBucket(bucket)) {
+    const table = MATERIAL_BUCKET_TABLE[bucket];
     const paths = new Set<string>();
     const n = await eachRow<{ storage_path: string | null }>(table, "id, storage_path", PAGE, (r) => {
       if (r.storage_path) paths.add(r.storage_path);

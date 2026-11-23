@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
@@ -19,7 +19,8 @@ import { OUTLINE_SKELETON, pickHeadings } from "../harness/rules.ts";
 import { blockAreaMm } from "../reports/fit.ts";
 import { SectionOutputSchema, moduleGuide, sectionContext, sectionPrompt } from "../reports/section.ts";
 import { PROMPT_FILES, PROMPT_ROOT } from "./load.ts";
-import { PROMPT_FEATURES, assistPrompts, assistPromptsMg, chatPrompts, chatPromptsMg, commentPrompts, commentPromptsMg, describePrompts, inspectPrompts, inspectPromptsMg, matchPrompts, reportBlockPrompts, reportBlockPromptsMg, reportDraftPrompts, reportDraftPromptsMg, reportOutlinePrompts, reportOutlinePromptsMg, reportUnitPromptsMg, rulesDigestPrompts } from "./sets.ts";
+import { PROMPT_FEATURES, assistPrompts, assistPromptsMg, chatPrompts, chatPromptsMg, commentPrompts, commentPromptsMg, describePrompts, inspectPrompts, inspectPromptsMg, matchPrompts, reportBlockPrompts, reportBlockPromptsEv, reportBlockPromptsMg, reportDraftPrompts, reportDraftPromptsEv, reportDraftPromptsMg, reportOutlinePrompts, reportOutlinePromptsEv, reportOutlinePromptsMg, reportUnitPromptsMg, rulesDigestPrompts } from "./sets.ts";
+import { EV_REQUEST_SECTIONS } from "../evals/prompt-spec.ts";
 import { type PromptSet, fill, fillFrom, parseSections, requireSections } from "./template.ts";
 import { NO_SEED_CARDS, seedCards } from "../testing/originals.ts";
 
@@ -28,9 +29,9 @@ const seed = { cards: seedCards<Record<string, any>>() };
 const group = (g: string) => seed.cards.filter((c) => c.group === g).map((c) => ({ id: c.id, taskNo: c.taskNo, targetBusiness: c.targetBusiness, executionTaskNo: c.executionTaskNo, executionTask: c.executionTask }));
 const card = seed.cards.find((c) => c.id === "주요사업1/1-가")!;
 const raw = (feature: string, f: string) => readFileSync(join(ROOT, PROMPT_ROOT, feature, `${f}.md`), "utf8");
-const SETS: Record<string, () => { prompts: PromptSet }> = { "card-assist": assistPrompts, "card-chat": chatPrompts, "card-comment": commentPrompts, "card-assist-mg": assistPromptsMg, "card-chat-mg": chatPromptsMg, "card-comment-mg": commentPromptsMg, inspection: inspectPrompts, "inspection-mg": inspectPromptsMg, "report-draft": reportDraftPrompts, "report-outline": reportOutlinePrompts, "report-draft-mg": reportDraftPromptsMg, "report-outline-mg": reportOutlinePromptsMg, "report-unit-mg": reportUnitPromptsMg, "match-knowledge": matchPrompts, "describe-image": describePrompts, "rules-digest": rulesDigestPrompts };
+const SETS: Record<string, () => { prompts: PromptSet }> = { "card-assist": assistPrompts, "card-chat": chatPrompts, "card-comment": commentPrompts, "card-assist-mg": assistPromptsMg, "card-chat-mg": chatPromptsMg, "card-comment-mg": commentPromptsMg, inspection: inspectPrompts, "inspection-mg": inspectPromptsMg, "report-draft": reportDraftPrompts, "report-outline": reportOutlinePrompts, "report-draft-mg": reportDraftPromptsMg, "report-outline-mg": reportOutlinePromptsMg, "report-unit-mg": reportUnitPromptsMg, "match-knowledge": matchPrompts, "describe-image": describePrompts, "rules-digest": rulesDigestPrompts, "report-draft-ev": reportDraftPromptsEv, "report-outline-ev": reportOutlinePromptsEv };
 // report-block은 답 스키마가 edit·ask·shapes 셋(단일 ZodType이 아님)이라 SETS(모델용 답 스키마 설명 대조 테스트)에는 안 넣고, 절 목록·판 해시 테스트에만 더함(PROMPTS_ONLY)
-const PROMPTS_ONLY: Record<string, () => { prompts: PromptSet }> = { ...SETS, "report-block": reportBlockPrompts, "report-block-mg": reportBlockPromptsMg };
+const PROMPTS_ONLY: Record<string, () => { prompts: PromptSet }> = { ...SETS, "report-block": reportBlockPrompts, "report-block-mg": reportBlockPromptsMg, "report-block-ev": reportBlockPromptsEv };
 const placeholders = (s: string) => [...new Set([...s.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]))];
 const refs: KnowledgeRef[] = [
   { key: "k1", title: "관리계획 '25 평가보고서", unitType: "evaluator_comment", text: "원문", where: "위치" },
@@ -513,4 +514,48 @@ test("편람 항목 대응(2026-11-19 B1): 경영관리 구성안 요청에 「'
   assert.match(cov, /"state":\{[^}]*"type":"string"/);
   assert.ok(!cov.includes('"enum"') && !cov.includes('"const"'), cov);
   for (const p of [reportOutlinePrompts().prompts, reportDraftPrompts().prompts]) assert.doesNotMatch(JSON.stringify(p), /'26 편람 평가 항목/);
+});
+
+test("평가구분 지표 초안(-ev, 2026-11-23): 경영관리 절 전부 + 평가구분 절, 자리표시는 경영관리 절의 것만(같은 코드가 채움), 지침 두 자리는 요청 글에만, 새 폴더 글에 기관·평가구분 이름 없음, 판 고정", () => {
+  const pairs = [
+    [reportDraftPromptsEv, reportDraftPromptsMg],
+    [reportOutlinePromptsEv, reportOutlinePromptsMg],
+    [reportBlockPromptsEv, reportBlockPromptsMg],
+  ] as const;
+  for (const [ev, mg] of pairs) {
+    const e = ev().prompts;
+    const g = mg().prompts;
+    for (const f of ["system", "request", "schema"] as const)
+      for (const k of Object.keys(g[f])) {
+        assert.ok(k in e[f], `${e.feature}/${f}.md에 경영관리 절 「${k}」가 없음`);
+        for (const x of placeholders(e[f][k])) assert.ok(placeholders(g[f][k]).includes(x), `${e.feature}/${f}.md @${k}: 경영관리 절에 없는 자리표시 {{${x}}}`);
+      }
+    assert.doesNotMatch(JSON.stringify(e.system), /kindGuide|indicatorGuide/, `${e.feature}: 기관 지침은 시스템 프롬프트에 넣지 않음`);
+  }
+  // 평가구분 절은 집필 묶음(구성안·집필 공용 자료 블록)에만
+  const dr = reportDraftPromptsEv().prompts;
+  assert.deepEqual(Object.keys(dr.request).filter((k) => !(k in reportDraftPromptsMg().prompts.request)).sort(), [...EV_REQUEST_SECTIONS].sort());
+  assert.deepEqual(Object.keys(reportOutlinePromptsEv().prompts.request).sort(), Object.keys(reportOutlinePromptsMg().prompts.request).sort());
+  assert.deepEqual(Object.keys(reportBlockPromptsEv().prompts.request).sort(), Object.keys(reportBlockPromptsMg().prompts.request).sort());
+  // 시스템 자리표시 = 경영관리와 같음(집필 style·rules, 구성안 골격 판정, 블록 고치기 없음)
+  assert.deepEqual(placeholders(dr.system.system), ["style", "rules"]);
+  assert.deepEqual(placeholders(reportOutlinePromptsEv().prompts.system.system), placeholders(reportOutlinePromptsMg().prompts.system.system));
+  assert.deepEqual(placeholders(reportBlockPromptsEv().prompts.system.system), []);
+  // 지침 두 자리와 평가구분 절 채우기
+  assert.deepEqual(placeholders(dr.request["guide.kind"]), ["kindGuide"]);
+  assert.deepEqual(placeholders(dr.request["guide.indicator"]), ["indicatorGuide"]);
+  const vars = { kindGuide: "공통 지침", indicatorGuide: "지표 지침", count: 2, no: 1, title: "더미 사업", pages: 2, height: 400, themes: 4 };
+  for (const k of EV_REQUEST_SECTIONS) assert.doesNotMatch(fillFrom(dr, "request", k, vars), /\{\{\w+\}\}/, k);
+  for (const phrase of ["근거 아님", "실적 아님", "평가 대상 계획", "올해 값으로 쓰지 않음", "사실·숫자 근거 아님"]) assert.ok(EV_REQUEST_SECTIONS.some((k) => k.startsWith("files.note.") && dr.request[k].includes(phrase)), `자료 표지 「${phrase}」`);
+  // 새 폴더 글(편집자 메모 아래 절 글, 끼움 줄 제외)에 기관 이름·평가구분 이름·과제번호 없음 — 이름은 요청 머리·지침 자리로만
+  for (const feature of ["report-draft-ev", "report-outline-ev", "report-block-ev"])
+    for (const name of readdirSync(join(ROOT, PROMPT_ROOT, feature)).filter((n) => n.endsWith(".md"))) {
+      const text = readFileSync(join(ROOT, PROMPT_ROOT, feature, name), "utf8");
+      const own = text.slice(Math.max(0, text.search(/^<!-- @/m))).split("\n").filter((l) => !/^\{\{>[^}]*\}\}$/.test(l.trim())).join("\n");
+      assert.doesNotMatch(own, /KCA|동반성장|기관장평가|과제번호/, `${feature}/${name}`);
+    }
+  // 새 판(평가구분 폴더 또는 끼운 경영관리·공용 조각을 고치면 바뀜 — 기존 판 고정 시험은 그대로)
+  assert.equal(dr.version, "report-draft-ev@0793313f");
+  assert.equal(reportOutlinePromptsEv().prompts.version, "report-outline-ev@8293172f");
+  assert.equal(reportBlockPromptsEv().prompts.version, "report-block-ev@4af2cec1");
 });

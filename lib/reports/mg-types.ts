@@ -45,6 +45,8 @@ export interface MgOutlineMeta {
   conflicts?: MgConflict[];
   /** 편람 항목 대응(B1 — AI 답 coverage를 mg-outline.ts cleanCoverage가 정리, 2026-11-19). 없으면(이 필드 전 구성안·항목표 없는 요청) 대응 점검 안 함 */
   coverage?: MgCoverage[];
+  /** 한 쪽 높이(mm — 평가구분 지표의 판형 환산: 화면 판면 255mm × 분량 환산, lib/evals/page-format.ts volumeScale). 분량 mm 예산에만 씀(쪽수 표시는 배정 쪽 그대로). 없으면(경영관리·환산 1) 판면 높이 */
+  pageMm?: number;
 }
 
 /** 편람 항목 대응 한 줄(B1): 항목 단위는 필수, 착안사항(point)은 「자료 필요」일 때만(사용자 결정 D9) */
@@ -102,6 +104,8 @@ export interface MgDraftMeta {
   finding?: string[];
   /** 값 충돌(구성안 MgOutlineMeta.conflicts를 집필이 옮김 — 다시 점검이 구성안 없이 같은 「값 충돌」 경고를 냄, 2026-10-30). 렌더러·높이 어림은 읽지 않음. 없으면 충돌 없음 */
   conflicts?: MgConflict[];
+  /** 한 쪽 높이(mm — MgOutlineMeta.pageMm과 같음). 분량 경고·보강 목표·블록 여유의 mm 예산에만 씀. 없으면 판면 높이(PAGE_MM.height) */
+  pageMm?: number;
 }
 
 export const mgPartKey = (evalNo: number, themeNo: number, mark: string) => `${evalNo}.${themeNo}.${mark || "0"}`;

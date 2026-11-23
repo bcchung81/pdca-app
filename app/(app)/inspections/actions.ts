@@ -21,7 +21,8 @@ import { createClient } from "../../../lib/supabase/server.ts";
 import { isMgmtCard } from "../../../lib/cards/mgmt-card.ts";
 import { MGMT_INDICATORS } from "../../../lib/tracks/mgmt-units.ts";
 import { trackSpecOfUnit } from "../../../lib/tracks/index.ts";
-import { getTrack } from "../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../lib/tracks/current.ts";
+import { CARD_TRACK_ONLY_MSG } from "../../../lib/tracks/views.ts";
 
 /** version = 저장 뒤 점검표의 판(updated_at — 편집기가 다음 저장 조건으로 씀), conflict = 판이 바뀌어 덮지 않음(STALE_SAVE_MSG) */
 export type InspectionSaveState = { status: "idle" } | { status: "ok"; message: string; result: InspectionResult; version: string | null } | { status: "error"; message: string; conflict?: boolean };
@@ -123,6 +124,7 @@ export async function sendAllDrafts(period: string): Promise<{ ok: boolean; mess
   if (!me) return { ok: false, message: "성과관리팀·관리자만 보냅니다." };
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   if (!isPeriod(period)) return { ok: false, message: "점검 기간이 올바르지 않습니다." };
+  if (!(await getCardTrack())) return { ok: false, message: CARD_TRACK_ONLY_MSG };
   const supabase = await createClient();
   const { data } = await supabase.from("inspections").select("id, result, card:cards!inner(unit:eval_units!inner(track))").eq("period", period).eq("status", "draft").eq("card.unit.track", await getTrack());
   const ready = (data ?? []).filter((r) => !readyToSend(readResult(r.result))).map((r) => r.id);

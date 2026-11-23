@@ -1,0 +1,61 @@
+// 「집필 뒤 재료가 바뀜」 알림(순수 — 핸드오프 D6): 평가구분 지표 초안이 쓸 때 남긴 근거(spec.sources의 자료 파일·읽은 판, spec.ev의 매칭 원장 data_rev·설정 쪽수·지침 해시)와
+// 지금 값을 견줘 바뀐 것을 갈래마다 한 줄씩 냄. 참고 등급(앞머리 「재료 바뀜」 — lib/reports/warning-levels.ts WARNING_HEADS). 초안 글은 바꾸지 않음.
+// 확정본이 근거로 쓴 파일은 DB가 지우기를 막고(20261123140000), 그 밖의 재료(매칭·쪽수·지침·원장)는 막지 않고 이 알림만 띄움.
+// 지금 값 읽기는 app/(app)/evals/prepare-unit.ts loadUnitChanges(사용자 권한).
+
+import type { ReportSectionSpec } from "../reports/section.ts";
+
+/** 알림 앞머리 */
+export const CHANGED_HEAD = "재료 바뀜";
+
+/** 지금 값(읽기는 부르는 쪽) */
+export interface UnitNow {
+  /** 근거 목록에 있는 자료 파일 중 지금 있는 것(없으면 지워짐) — stamp = 읽은 판(prepare-unit.ts fileStamp) */
+  files: ReadonlyArray<{ id: string; name: string; stamp: string }>;
+  /** 지금 확정 매칭 원장(rpc eval_card_ledgers — 보관 과제는 안 옴) */
+  ledgers: ReadonlyArray<{ id: string; taskNo: string; title: string; dataRev: number }>;
+  /** 지금 설정 쪽수 */
+  pages: number | null;
+  /** 지금 지침 해시(lib/evals/guide.ts guideHash — 비면 빈 글) */
+  guides: { kind: string; unit: string };
+}
+
+/** 이름 목록 한 줄(앞 5개, 나머지는 「외 N건」) */
+const names = (xs: readonly string[]) => `${xs.slice(0, 5).join(" · ")}${xs.length > 5 ? ` 외 ${xs.length - 5}건` : ""}`;
+const taskName = (l: { taskNo: string; title: string }) => `${l.taskNo} ${l.title.length > 24 ? `${l.title.slice(0, 24)}…` : l.title}`.trim();
+
+/**
+ * 바뀐 재료 줄(갈래 순서: 지운 파일 → 다시 읽은 파일 → 원장 고침 → 매칭 빠짐 → 새 매칭 → 쪽수 → 평가구분 공통 지침 → 지표 지침). 바뀐 것이 없으면 빈 목록.
+ * spec.ev가 없는 초안(근거 기록 전)은 대조하지 않음. 쓸 때 기록이 없는 칸(stamp·pages·guides)은 그 갈래를 건너뜀
+ */
+export function changedLines(spec: ReportSectionSpec, now: UnitNow): string[] {
+  const ev = spec.ev;
+  if (!ev) return [];
+  const out: string[] = [];
+  const line = (body: string) => out.push(`${CHANGED_HEAD}: ${body}`);
+  // 자료 파일
+  const saved = (spec.sources ?? []).filter((s) => s.kind === "eval");
+  const fileNow = new Map(now.files.map((f) => [f.id, f]));
+  const gone = saved.filter((s) => !fileNow.has(s.id));
+  const reread = saved.filter((s) => s.stamp !== undefined && fileNow.has(s.id) && fileNow.get(s.id)!.stamp !== s.stamp);
+  if (gone.length) line(`근거 파일 ${gone.length}건이 지워졌습니다 — ${names(gone.map((s) => `「${s.name}」`))}(다시 셀 때 그 파일의 숫자는 근거에서 빠짐).`);
+  if (reread.length) line(`근거 파일 ${reread.length}건을 집필 뒤 다시 읽었습니다 — ${names(reread.map((s) => `「${fileNow.get(s.id)!.name}」`))}(읽은 글이 달라졌을 수 있음).`);
+  // 매칭 원장
+  const ledgerNow = new Map(now.ledgers.map((l) => [l.id, l]));
+  const seen = new Set<string>();
+  const cards = ev.cards.filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
+  const revised = cards.flatMap((c) => {
+    const l = ledgerNow.get(c.id);
+    return l && l.dataRev !== c.rev ? [`${taskName(l)}(판 ${c.rev} → ${l.dataRev})`] : [];
+  });
+  const dropped = cards.filter((c) => !ledgerNow.has(c.id));
+  const added = now.ledgers.filter((l) => !seen.has(l.id));
+  if (revised.length) line(`집필 뒤 원장이 고쳐진 매칭 과제 ${revised.length}건 — ${names(revised)}.`);
+  if (dropped.length) line(`집필 때 쓴 매칭 과제 ${dropped.length}건이 지금 확정 매칭에 없습니다(매칭을 풀었거나 과제를 보관함).`);
+  if (added.length) line(`집필 뒤 새로 확정한 매칭 과제 ${added.length}건이 초안에 없습니다 — ${names(added.map(taskName))}.`);
+  // 설정
+  if (ev.pages !== undefined && (now.pages ?? null) !== ev.pages) line(`배정 쪽수가 ${ev.pages}쪽에서 ${now.pages === null ? "없음" : `${now.pages}쪽`}으로 바뀌었습니다.`);
+  if (ev.guides?.kind !== undefined && ev.guides.kind !== now.guides.kind) line("평가구분 공통 지침이 집필 뒤 바뀌었습니다.");
+  if (ev.guides?.unit !== undefined && ev.guides.unit !== now.guides.unit) line("지표 지침이 집필 뒤 바뀌었습니다.");
+  return out;
+}

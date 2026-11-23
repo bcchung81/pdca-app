@@ -11,10 +11,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadCardBundle } from "../ai/context.ts";
 import { runPool } from "../ai/pool.ts";
 import { isMgmtCard } from "../cards/mgmt-card.ts";
+import { type EvalKind, evalKindOfUnit } from "../evals/kinds.ts";
+import { type KindSettingsDbRow, type KindSettingsView, type UnitSettingsDbRow, type UnitSettingsView, toKindView, toUnitView } from "../evals/settings.ts";
 import { isoDay } from "../format.ts";
 import { relevantRefs } from "../knowledge/bundle.ts";
 import { yearActuals } from "./actuals.ts";
-import { type RecountView, recountDraft, recountFailed, specIssue } from "./draft-recount.ts";
+import { type RecountView, evSourceIds, recountDraft, recountFailed, specIssue } from "./draft-recount.ts";
 import { specSources } from "./draft-sources.ts";
 import { loadLens } from "./lens-queries.ts";
 import type { LensRef } from "./lens.ts";
@@ -232,4 +234,143 @@ export async function recountLayoutItems(supabase: SupabaseClient, unit: string,
   );
   drafted.forEach((it, i) => out.set(it.cardId, views[i] ?? recountFailed({ unknown: it.unknownNumbers, warnings: [] }, "다시 세다가 오류가 남")));
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// 평가구분 지표 초안(eval_unit_drafts — 동반성장 비계량, 회차 3). 카드 경로(loadDraftKnown·recountStored)는 그대로 두고 지표용을 따로 둠.
+// 만들 때 = 다시 셀 때: 여기서는 초안 근거 목록(spec.sources의 eval 파일·spec.ev.cards 매칭 원장)이 가리키는 재료만 사용자 권한으로 읽고,
+// 숫자 근거 글(known)·엔진 카드 JSON은 지표 준비 함수(app/(app)/evals/prepare-unit.ts)가 만들 때 쓴 순수 조립(lib/evals/known.ts evKnown 등)을 build로 받아 같게 만듦.
+// 공통 지식·카드 전용 자료·경평 초안은 읽지 않음(금기 4 — 원장은 rpc eval_card_ledgers의 JSON만)
+
+/** 지표 초안 근거 파일 한 개(eval_materials — 읽어 둔 글이 있는 것만, 이 지표 또는 평가구분 공통) */
+export interface UnitRecountFile {
+  id: string;
+  name: string;
+  text: string;
+  /** 자료 종류(1~7 — lib/evals/files.ts EVAL_DOC_TYPES) */
+  docType: number;
+  isEvidence: boolean;
+  scanned: boolean;
+  /** null = 평가구분 공통 */
+  unitId: string | null;
+}
+
+/** 확정 매칭 원장 한 장(rpc eval_card_ledgers 행 + 근거 목록의 평가내용 번호·쓸 때 data_rev) */
+export interface UnitRecountLedger {
+  id: string;
+  uid: string;
+  taskNo: string;
+  title: string;
+  teamName: string | null;
+  evalUnitId: string;
+  data: unknown;
+  /** 지금 data_rev */
+  dataRev: number;
+  /** 쓸 때 data_rev(spec.ev.cards) — 다르면 집필 뒤 원장이 바뀜 */
+  savedRev: number;
+  evalNo?: number;
+}
+
+/** 지표 초안 하나를 다시 셀 재료 */
+export interface UnitRecountInputs {
+  unitId: string;
+  evalKind: EvalKind;
+  year: number;
+  /** 지표 설정(없거나 못 읽으면 null) */
+  unit: UnitSettingsView | null;
+  /** 평가구분 설정(없으면 null) */
+  kind: KindSettingsView | null;
+  /** 근거 목록 순서(근거 목록에 있어도 다른 지표·다른 평가구분·다른 연도·읽은 글 없는 파일은 빠짐) */
+  files: UnitRecountFile[];
+  /** 근거 목록 순서(보관·권한 밖이라 rpc가 안 준 카드는 빠짐) */
+  ledgers: UnitRecountLedger[];
+}
+
+/** 만들 때와 같은 순수 조립: 재료 → 숫자 근거 글(known — 집필 점검에 넘긴 것과 같은 글)·엔진이 받은 카드 JSON */
+export type UnitKnownBuild = (x: UnitRecountInputs) => { known: string; card: unknown };
+
+const UNIT_SETTINGS_COLS = "eval_unit_id, pages, guide, evals, item_notes, meta, sort, updated_by, updated_at, unit:eval_units!inner(name, track)";
+
+interface EvalFileRow {
+  id: string;
+  file_name: string;
+  parsed_text: string | null;
+  parse_status: string | null;
+  doc_type: number;
+  is_evidence: boolean;
+  scanned: boolean;
+  eval_unit_id: string | null;
+}
+
+interface LedgerRow {
+  id: string;
+  uid: string;
+  task_no: string;
+  title: string;
+  team_name: string | null;
+  eval_unit_id: string;
+  data: unknown;
+  data_rev: number;
+}
+
+/** DB 오류는 던짐(부르는 쪽 recountUnitStored가 막힘으로 바꿈) */
+function must<T>(r: { data: T | null; error: { message: string } | null }, what: string): T | null {
+  if (r.error) throw new Error(`${what}: ${r.error.message}`);
+  return r.data;
+}
+
+/** 지표 초안 근거 목록이 가리키는 재료 읽기(사용자 권한 — RLS·DB 함수가 거름). 오류면 던짐 */
+export async function loadUnitRecountInputs(supabase: SupabaseClient, unitId: string, spec: ReportSectionSpec, year: number): Promise<UnitRecountInputs> {
+  const evalKind = evalKindOfUnit(unitId);
+  if (!evalKind) throw new Error("평가구분 지표가 아님");
+  const src = evSourceIds(spec);
+  const [unitRow, kindRow, fileRows, ledgerRows] = await Promise.all([
+    supabase.from("eval_unit_settings").select(UNIT_SETTINGS_COLS).eq("eval_unit_id", unitId).eq("year", year).maybeSingle().then((r) => must(r, "지표 설정")),
+    supabase.from("eval_kind_settings").select("guide, page_format, meta, updated_by, updated_at").eq("kind", evalKind).eq("year", year).maybeSingle().then((r) => must(r, "평가구분 설정")),
+    src.files.length
+      ? supabase.from("eval_materials").select("id, file_name, parsed_text, parse_status, doc_type, is_evidence, scanned, eval_unit_id").eq("kind", evalKind).eq("year", year).in("id", src.files).then((r) => must(r, "자료 파일"))
+      : Promise.resolve([]),
+    src.cards.length ? supabase.rpc("eval_card_ledgers", { p_ids: src.cards.map((c) => c.id) }).then((r) => must(r, "매칭 원장")) : Promise.resolve([]),
+  ]);
+  const fileOf = new Map(((fileRows ?? []) as EvalFileRow[]).map((r) => [String(r.id), r]));
+  const files = src.files.flatMap((id): UnitRecountFile[] => {
+    const r = fileOf.get(id);
+    // 다른 지표의 파일 id는 근거가 아님(이 지표 + 평가구분 공통만), 읽기 실패·읽은 글 없음은 prepareDraft처럼 뺌
+    if (!r || (r.eval_unit_id !== null && r.eval_unit_id !== unitId) || r.parse_status === "failed" || typeof r.parsed_text !== "string") return [];
+    return [{ id, name: r.file_name, text: r.parsed_text, docType: Number(r.doc_type), isEvidence: r.is_evidence === true, scanned: r.scanned === true, unitId: r.eval_unit_id }];
+  });
+  const ledgerOf = new Map(((ledgerRows ?? []) as LedgerRow[]).map((r) => [String(r.id), r]));
+  const ledgers = src.cards.flatMap((c): UnitRecountLedger[] => {
+    const r = ledgerOf.get(c.id);
+    if (!r) return [];
+    return [{ id: c.id, uid: String(r.uid), taskNo: r.task_no, title: r.title, teamName: r.team_name, evalUnitId: r.eval_unit_id, data: r.data, dataRev: Number(r.data_rev), savedRev: c.rev, ...(c.evalNo !== undefined ? { evalNo: c.evalNo } : {}) }];
+  });
+  return {
+    unitId,
+    evalKind,
+    year,
+    unit: unitRow ? toUnitView(unitRow as unknown as UnitSettingsDbRow) : null,
+    kind: kindRow ? toKindView(evalKind, kindRow as KindSettingsDbRow) : null,
+    files,
+    ledgers,
+  };
+}
+
+/**
+ * 저장된 지표 초안 하나를 다시 셈(지표 초안 화면·내려받기용 — recountStored의 지표판). 모양 검사에 걸리면 재료를 읽지 않고, 재료 읽기·조립·다시 세기가 던지면
+ * 저장값을 그대로 믿지 않고 「없는 숫자 확인 불가」(막힘). 던지지 않음 — 오류는 서버 로그 한 줄(지표 id만)
+ */
+export async function recountUnitStored(supabase: SupabaseClient, unitId: string, spec: ReportSectionSpec, year: number, stored: StoredCheck, build: UnitKnownBuild): Promise<RecountView> {
+  const issue = specIssue(spec);
+  if (issue) return recountFailed(stored, issue);
+  let made: { known: string; card: unknown };
+  try {
+    made = build(await loadUnitRecountInputs(supabase, unitId, spec, year));
+  } catch (e) {
+    console.error("recountUnitStored known", unitId, e);
+    return recountFailed(stored, "근거 자료를 읽지 못함", e);
+  }
+  const v = recountDraft(spec, made.card, made.known, stored);
+  if (v.error !== undefined) console.error("recountUnitStored", unitId, v.error);
+  return v;
 }

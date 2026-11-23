@@ -5,10 +5,12 @@ import { CopyEmails } from "../../../components/users/copy-emails";
 import { PeekEscape } from "../../../components/shell/peek-escape";
 import { LinkTabs, NoAccess, PageHeader, Screen, T, Toolbar } from "../../../components/ui/kit";
 import { type AppRole, ROLE_LABEL, requireAtLeast } from "../../../lib/auth/dal.ts";
+import { EVAL_KINDS } from "../../../lib/evals/kinds.ts";
+import { visibleEvalKinds } from "../../../lib/tracks/current.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import { listUsers } from "../../../lib/users/queries.ts";
 import { assignmentView } from "../../../lib/users/service.ts";
-import { ActiveToggle, AssignmentEditor, InviteForm, UserEditForm } from "./user-forms";
+import { ActiveToggle, AssignmentEditor, EvalManagerEditor, InviteForm, UserEditForm } from "./user-forms";
 
 export const metadata: Metadata = { title: "사용자·담당 과제 · 경평AI비서" };
 
@@ -69,6 +71,27 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
   const supabase = await createClient();
   const cards = canAssign ? await assignmentView(supabase, editing!.id, editing!.teamId) : [];
   const readOnlyTarget = Boolean(editing && !isAdmin && editing.role !== "dept_user");
+  // 평가담당 체크: 보이는 평가구분(지표가 있는 것) + 이미 지정된 것만 — 보이는 평가구분이 없으면 이 칸 자체가 없음
+  const visibleKinds = await visibleEvalKinds();
+  const evalOptions = editing ? EVAL_KINDS.filter((k) => visibleKinds.has(k) || editing.evalKinds.includes(k)).map((k) => ({ kind: k, on: editing.evalKinds.includes(k) })) : [];
+  const evalSection = editing && evalOptions.length ? (
+    <EvalManagerEditor
+      key={`${editing.id}:${editing.evalKinds.join(",")}`}
+      userId={editing.id}
+      options={evalOptions}
+      isAdmin={isAdmin}
+      canAdd={editing.active && editing.teamId !== null}
+      note={
+        !isAdmin
+          ? "평가담당 지정·해제는 관리자만 합니다. 평가담당은 그 평가구분의 모든 지표를 쓰고, 성과관리팀은 보기만 합니다."
+          : !editing.active
+            ? "사용 중지된 계정에는 새로 지정할 수 없습니다(해제는 할 수 있습니다)."
+            : editing.teamId === null
+              ? "팀이 지정된 계정만 평가담당이 될 수 있습니다(해제는 할 수 있습니다)."
+              : "평가담당은 그 평가구분의 모든 지표에 자료·지침·초안을 씁니다. 눌러서 바로 저장합니다."
+      }
+    />
+  ) : null;
 
   const peek = panelOpen ? (
     <aside
@@ -94,6 +117,7 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
             <p>
               {ROLE_LABEL[editing!.role]} 계정입니다. 성과관리팀·관리자 계정은 관리자만 바꿀 수 있습니다.
             </p>
+            {evalSection}
           </div>
         ) : (
           <>
@@ -104,6 +128,7 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
               isAdmin={isAdmin}
               user={{ id: editing!.id, email: editing!.email, displayName: editing!.displayName, role: editing!.role, teamId: editing!.teamId }}
             />
+            {evalSection}
             {editing!.role === "dept_user" && editing!.teamId ? (
               <Link href={`/my?team=${editing!.teamId}`} className="text-xs text-link no-underline hover:underline">
                 이 팀 담당자 화면 보기 →
@@ -186,6 +211,11 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
                       </td>
                       <td className={cell}>
                         <span className={`rounded-chip border px-[5px] text-xs leading-5 ${ROLE_CLASS[u.role]}`}>{ROLE_LABEL[u.role]}</span>
+                        {u.evalKinds.length > 0 && (
+                          <span className="ml-1 rounded-chip border border-field-line px-[5px] text-xs leading-5 text-muted-2" title={`평가담당: ${u.evalKinds.join("·")}`}>
+                            평가담당
+                          </span>
+                        )}
                       </td>
                       <td className={`${cell} font-mono text-ui text-muted-2`} title={u.cardCount === null ? undefined : `담당 지정 ${u.assignedCount}장 · 팀 과제 ${u.cardCount}장`}>
                         {u.cardCount === null ? "전체" : u.teamId ? `${u.assignedCount}/${u.cardCount}장` : "—"}

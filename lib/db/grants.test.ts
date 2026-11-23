@@ -120,6 +120,23 @@ const TABLE_WRITES = [
   "authenticated INSERT public.cards",
   "authenticated UPDATE public.cards",
   "authenticated DELETE public.cards",
+  // 평가담당 지정(관리자만 — 정책 is_admin + 표지, 지정 가드·감사 트리거 — 20261123100000)
+  "authenticated INSERT public.eval_managers",
+  "authenticated DELETE public.eval_managers",
+  // 평가구분 설정(20261123110000): 행·나머지 칸은 적재 스크립트(서비스 키)만, 평가담당은 지침·쪽수·평가내용 메모만 고침. 매칭은 평가담당이 행 전체
+  "authenticated UPDATE(guide,updated_at,updated_by) public.eval_kind_settings",
+  "authenticated UPDATE(guide,item_notes,pages,updated_at,updated_by) public.eval_unit_settings",
+  "authenticated INSERT public.eval_unit_cards",
+  "authenticated UPDATE public.eval_unit_cards",
+  "authenticated DELETE public.eval_unit_cards",
+  // 평가구분 지표 초안(20261123120000): 평가담당·관리자가 확정 전에만(정책 — 확정·풀기는 rpc eval_unit_confirm). 판 기록·고치기 이력 표는 쓰기 권한 없음(트리거·rpc eval_unit_draft_edit_add)
+  "authenticated INSERT public.eval_unit_drafts",
+  "authenticated UPDATE public.eval_unit_drafts",
+  "authenticated DELETE public.eval_unit_drafts",
+  // 평가구분 자료 파일(20261123140000): 등록 칸만 넣고, 읽은 글 칸 + 평가담당이 고치는 표지 칸만 고치고(잠긴 근거 아님 + 표지), 지우기(잠긴 근거는 트리거가 거절)
+  "authenticated INSERT(as_of,bytes,created_by,doc_type,edition,eval_no,eval_unit_id,file_name,id,is_evidence,kind,mime_type,scanned,sensitive,storage_path,year) public.eval_materials",
+  "authenticated UPDATE(as_of,doc_type,edition,eval_no,is_evidence,parse_error,parse_status,parsed_at,parsed_chars,parsed_text,parser_version,scanned,sensitive,sha256) public.eval_materials",
+  "authenticated DELETE public.eval_materials",
   // 지표 단위 카드 밖 부분
   "authenticated INSERT public.eval_unit_report_parts",
   "authenticated UPDATE public.eval_unit_report_parts",
@@ -193,6 +210,10 @@ const FUNCTIONS = [
   // 접속 기록 넣기·AI 일시 중지(20261118140000 — 둘 다 표지 확인 맨 앞, set_ai_paused는 관리자만)
   "authenticated EXECUTE public.log_access(p_action text, p_target text, p_ip text, p_ua text, p_detail jsonb)",
   "authenticated EXECUTE public.set_ai_paused(p_on boolean, p_reason text)",
+  // 평가구분(20261123120000·20261123130000 — 셋 다 표지 확인 맨 앞): 지표 초안 확정·풀기, 고치기 이력 넣기, 두 트랙 활성 과제 원장 읽기(평가담당·성과관리팀)
+  "authenticated EXECUTE public.eval_unit_confirm(p_unit text, p_year integer, p_on boolean)",
+  "authenticated EXECUTE public.eval_unit_draft_edit_add(p_unit text, p_year integer, p_rows jsonb)",
+  "authenticated EXECUTE public.eval_card_ledgers(p_ids text[])",
   "authenticated EXECUTE public.finish_ai_request(p_id bigint, p_key text, p_status text, p_model text, p_input_tokens integer, p_output_tokens integer, p_cache_read_tokens integer, p_cache_write_tokens integer, p_cache_write_1h_tokens integer, p_error text, p_duration_ms integer, p_timings jsonb)",
   "authenticated EXECUTE public.mg_biz_ref_texts(p_card_id text, p_year integer, p_biz_ids text[])",
   "authenticated EXECUTE public.mg_biz_refs(p_card_id text, p_year integer)",
@@ -253,6 +274,78 @@ test("접속 기록 표(access_logs)·운영 스위치 표(app_switches — 2026
   assert.deepEqual(fn, [{ auth: false, anon: false }], "위·변조 막기 트리거 함수: 로그인 사용자·비로그인 실행 권한 없음");
   const trg = await rows<{ t: string }>("select tgname as t from pg_trigger where tgrelid = 'public.access_logs'::regclass and not tgisinternal order by 1");
   assert.deepEqual(trg.map((x) => x.t), ["access_logs_no_delete", "access_logs_no_truncate", "access_logs_no_update"]);
+});
+
+test("평가구분 표(20261123100000·20261123110000): 정책은 명령별 이름 그대로(설정 두 표는 읽기·고치기뿐 — 넣기·지우기 정책 없음), 판정 함수는 로그인 사용자가 실행하고 트리거 함수는 실행 권한 없음, 비로그인은 아무것도 못 함", async () => {
+  const policies = (await clientPolicies()).filter((p) => /^eval_(managers|kind_settings|unit_settings|unit_cards)$/.test(p.tbl)).map((p) => `${p.tbl}.${p.name}:${p.cmd}`);
+  assert.deepEqual(policies, [
+    "eval_kind_settings.eval_kind_settings_read:r", "eval_kind_settings.eval_kind_settings_update:w",
+    "eval_managers.eval_managers_delete:d", "eval_managers.eval_managers_insert:a", "eval_managers.eval_managers_read:r",
+    "eval_unit_cards.eval_unit_cards_delete:d", "eval_unit_cards.eval_unit_cards_insert:a", "eval_unit_cards.eval_unit_cards_read:r", "eval_unit_cards.eval_unit_cards_update:w",
+    "eval_unit_settings.eval_unit_settings_read:r", "eval_unit_settings.eval_unit_settings_update:w",
+  ]);
+  const fns = await rows<{ f: string; definer: boolean; auth: boolean; anon: boolean }>(
+    `select p.proname as f, p.prosecdef as definer, has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth, has_function_privilege('anon', p.oid, 'EXECUTE') as anon
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'private' and p.proname in ('is_eval_manager', 'can_read_eval', 'can_read_eval_unit', 'can_write_eval_unit', 'guard_eval_manager', 'log_eval_manager_access_event', 'guard_eval_kind_unit')
+      order by 1`,
+  );
+  assert.deepEqual(fns.map((x) => [x.f, x.definer, x.auth, x.anon]), [
+    ["can_read_eval", true, true, false],
+    ["can_read_eval_unit", true, true, false],
+    ["can_write_eval_unit", true, true, false],
+    ["guard_eval_kind_unit", false, false, false], // invoker — current_user로 호출 역할을 봄
+    ["guard_eval_manager", true, false, false],
+    ["is_eval_manager", true, true, false],
+    ["log_eval_manager_access_event", true, false, false],
+  ]);
+  for (const t of ["eval_managers", "eval_kind_settings", "eval_unit_settings", "eval_unit_cards"]) {
+    const r = await rows<{ sel: boolean; w: boolean }>(
+      "select has_table_privilege('anon', $1, 'SELECT') as sel, has_table_privilege('anon', $1, 'INSERT') or has_table_privilege('anon', $1, 'UPDATE') or has_table_privilege('anon', $1, 'DELETE') as w",
+      [`public.${t}`],
+    );
+    assert.deepEqual(r[0], { sel: false, w: false }, `비로그인 ${t}`);
+  }
+});
+
+test("평가구분 지표 초안·자료 파일(20261123120000·20261123140000): 정책은 명령별 이름 그대로(판 기록·고치기 이력은 읽기만), 판·이력 표는 쓰기 권한·시퀀스 권한 없음, 트리거 함수는 실행 권한 없음·판정 도우미는 로그인 사용자 실행, 비로그인은 아무것도 못 함", async () => {
+  const policies = (await clientPolicies()).filter((p) => /^eval_(unit_drafts|unit_draft_versions|unit_draft_edits|materials)$/.test(p.tbl)).map((p) => `${p.tbl}.${p.name}:${p.cmd}`);
+  assert.deepEqual(policies, [
+    "eval_materials.eval_materials_delete:d", "eval_materials.eval_materials_insert:a", "eval_materials.eval_materials_read:r", "eval_materials.eval_materials_update:w",
+    "eval_unit_draft_edits.eval_unit_draft_edits_read:r",
+    "eval_unit_draft_versions.eval_unit_draft_versions_read:r",
+    "eval_unit_drafts.eval_unit_drafts_delete:d", "eval_unit_drafts.eval_unit_drafts_insert:a", "eval_unit_drafts.eval_unit_drafts_read:r", "eval_unit_drafts.eval_unit_drafts_update:w",
+  ]);
+  for (const t of ["eval_unit_draft_versions", "eval_unit_draft_edits"]) {
+    const r = await rows<{ role: string; sel: boolean; ins: boolean; upd: boolean; del: boolean }>(
+      `select r.role, has_table_privilege(r.role, $1, 'SELECT') as sel, has_table_privilege(r.role, $1, 'INSERT') as ins,
+              has_table_privilege(r.role, $1, 'UPDATE') as upd, has_table_privilege(r.role, $1, 'DELETE') as del
+         from (values ('anon'), ('authenticated')) r(role) order by 1`,
+      [`public.${t}`],
+    );
+    assert.deepEqual(r.map((x) => [x.role, x.sel, x.ins, x.upd, x.del]), [["anon", false, false, false, false], ["authenticated", true, false, false, false]], t);
+    const seq = await rows<{ p: boolean }>("select has_sequence_privilege('authenticated', $1, 'USAGE') or has_sequence_privilege('anon', $1, 'USAGE') as p", [`public.${t}_id_seq`]);
+    assert.equal(seq[0].p, false, `${t} 시퀀스 권한 없음`);
+  }
+  for (const t of ["eval_unit_drafts", "eval_materials"]) {
+    const r = await rows<{ sel: boolean; w: boolean }>(
+      "select has_table_privilege('anon', $1, 'SELECT') as sel, has_table_privilege('anon', $1, 'INSERT') or has_table_privilege('anon', $1, 'UPDATE') or has_table_privilege('anon', $1, 'DELETE') as w",
+      [`public.${t}`],
+    );
+    assert.deepEqual(r[0], { sel: false, w: false }, `비로그인 ${t}`);
+  }
+  const fns = await rows<{ f: string; definer: boolean; auth: boolean; anon: boolean }>(
+    `select p.proname as f, p.prosecdef as definer, has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth, has_function_privilege('anon', p.oid, 'EXECUTE') as anon
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'private' and p.proname in ('keep_eval_unit_draft_version', 'eval_material_locked', 'guard_eval_material_delete', 'eval_kind_of_path')
+      order by 1`,
+  );
+  assert.deepEqual(fns.map((x) => [x.f, x.definer, x.auth, x.anon]), [
+    ["eval_kind_of_path", false, true, false], // 경로 꼴만 보는 순수 함수(객체 정책이 씀)
+    ["eval_material_locked", true, true, false], // 행·객체 정책이 로그인 사용자로 부름
+    ["guard_eval_material_delete", true, false, false],
+    ["keep_eval_unit_draft_version", true, false, false],
+  ]);
 });
 
 test("비로그인은 공개 표를 읽지도 못하고 private 스키마도 못 씀", async () => {
@@ -435,6 +528,7 @@ test("저장소 객체의 쓰기 정책(넣기·지우기·FOR ALL)은 모두 �
       "card_imports_objects_delete:d", "card_imports_objects_insert:a", "card_imports_objects_read:r",
       "card_materials_objects_delete:d", "card_materials_objects_insert:a", "card_materials_objects_read:r",
       "card_originals_objects_import:a", "card_originals_objects_read:r", "card_originals_objects_write:*",
+      "eval_materials_objects_delete:d", "eval_materials_objects_insert:a", "eval_materials_objects_read:r",
       "knowledge_objects_read:r", "knowledge_objects_write:*",
       "report_materials_objects_delete:d", "report_materials_objects_insert:a", "report_materials_objects_read:r",
     ],

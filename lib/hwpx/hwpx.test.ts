@@ -8,7 +8,7 @@ import { reportDraftMarkdown, senderDate } from "../reports/draft-md.ts";
 import { readHwpx } from "../hwp/hwpx.ts";
 import { draftToKcaHwpx, starLinesOf } from "./generate.ts";
 import { hangCheck, paraText } from "./hang.ts";
-import { MARK_CELL_EM } from "./kca-profile.ts";
+import { FORM_SIZES_PT, KCA_GONGMUN, MARK_CELL_EM, kcaGongmun } from "./kca-profile.ts";
 import { toKordocInput } from "./kordoc-input.ts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -148,4 +148,28 @@ test("경평 한글: XML에 쓸 수 없는 글자(U+FFFE·U+FFFF)는 본문 XML�
   const sec = await (await JSZip.loadAsync(bytes)).file("Contents/section0.xml")!.async("string");
   assert.ok(sec.includes("가나다"));
   assert.ok(!/[￾￿]/.test(sec));
+});
+
+test("판형 부분값(개조식 원고, 평가구분 2026-11-23): 없으면(undefined·빈 값) 지금과 같은 바이트, 있으면 다시 읽은 쪽 여백·줄간격·본문·참고 글자 크기가 그 값", async () => {
+  const base = await draftToKcaHwpx(DRAFT);
+  assert.deepEqual(Buffer.from((await draftToKcaHwpx(DRAFT, undefined)).bytes), Buffer.from(base.bytes), "undefined는 인자 없음과 같음");
+  assert.deepEqual(Buffer.from((await draftToKcaHwpx(DRAFT, {})).bytes), Buffer.from(base.bytes), "값이 하나도 없는 부분값도 같음");
+  assert.equal(kcaGongmun().gongmun, KCA_GONGMUN, "부분값이 없으면 상수 그대로");
+  assert.equal(kcaGongmun({}).sizes, FORM_SIZES_PT);
+  const fmt = { margins: { top: 30, bottom: 20, left: 15, right: 15 }, bodyPt: 12, lineSpacing: 150, refPt: 11 };
+  const { bytes } = await draftToKcaHwpx(DRAFT, fmt);
+  const { runs, section, header } = await inspect(bytes);
+  const at = (t: string) => runs.find((r) => r.text.includes(t));
+  const margin = /<hp:pagePr[^>]*>\s*<hp:margin ([^>]*)\/>/.exec(section)?.[1] ?? "";
+  const mm = (k: string) => Math.round((Number(new RegExp(`\\b${k}="(\\d+)"`).exec(margin)?.[1]) * 25.4) / 7200);
+  assert.deepEqual([mm("top"), mm("bottom"), mm("left"), mm("right")], [30, 20, 15, 15], "쪽 여백(mm)");
+  assert.equal(at("추진 배경")?.pt, 12, "□ = 본문 pt");
+  assert.equal(at("무선국 검사관")?.pt, 12, "ㅇ = 본문 pt");
+  assert.equal(at("옥탑·철탑")?.pt, 12, "대시 = 본문 pt");
+  assert.equal(at("9월 말 기준")?.pt, 11, "※ = 참고 pt");
+  assert.equal(at("AI 안테나 자동판독")?.pt, 24, "제목 상자는 그대로");
+  assert.ok(/<hh:lineSpacing type="PERCENT" value="150"/.test(header), "본문 줄간격");
+  assert.ok(!/<hh:lineSpacing type="PERCENT" value="160"/.test(header), "기본 줄간격(160%)이 남지 않음");
+  const v: any = await (validateHwpx as any)(Buffer.from(bytes));
+  assert.equal(v.ok, true, JSON.stringify(v.issues));
 });

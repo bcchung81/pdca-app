@@ -2,6 +2,7 @@
 // 열마다 상한 바로 아래(= 상한 바이트)는 들어가고 바로 위(+1바이트)는 check_violation(23514), 기대 모양이 아니면 위반, 운영 최대 크기 값은 통과.
 // 모두 postgres(RLS를 건너뛰는 역할 — 서비스 키·스크립트와 같은 자리)로 써서, CHECK가 역할과 무관하게 걸리는지 봅니다.
 // 큰 값은 SQL repeat()로 DB 안에서 만듭니다. 카드 원본(seed) 없이 마이그레이션만 올리므로 늘 돕니다. PGroonga 검색 마이그레이션은 건너뜁니다.
+// 평가구분 설정 표(20261123110000)는 새 표라 표 정의 안에 같은 이름 규칙의 check를 둠 — EVAL_COLS(「작은 것」 1 MiB)로 따로 봄.
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -50,6 +51,19 @@ const COLS: Col[] = [
   { table: "prep_jobs", col: "payload", max: 1 * MiB, shape: "object", where: "target = 'c1'" },
 ];
 
+/** 평가구분 설정 표(20261123110000) — 지표 하나·평가구분 하나의 설정은 수 KB라 모두 1 MiB. 지침(guide)은 평가담당이 고치는 글이라 글 상한도 */
+const EVAL_COLS: Col[] = [
+  { table: "eval_kind_settings", col: "page_format", max: 1 * MiB, shape: "object", where: "kind = '동반성장'" },
+  { table: "eval_kind_settings", col: "meta", max: 1 * MiB, shape: "object", where: "kind = '동반성장'" },
+  { table: "eval_kind_settings", col: "guide", max: 1 * MiB, shape: "text", where: "kind = '동반성장'" },
+  { table: "eval_unit_settings", col: "parts", max: 1 * MiB, shape: "array", where: "eval_unit_id = 'SG-1'" },
+  { table: "eval_unit_settings", col: "evals", max: 1 * MiB, shape: "array", where: "eval_unit_id = 'SG-1'" },
+  { table: "eval_unit_settings", col: "item_notes", max: 1 * MiB, shape: "object", where: "eval_unit_id = 'SG-1'" },
+  { table: "eval_unit_settings", col: "findings", max: 1 * MiB, shape: "array", where: "eval_unit_id = 'SG-1'" },
+  { table: "eval_unit_settings", col: "meta", max: 1 * MiB, shape: "object", where: "eval_unit_id = 'SG-1'" },
+  { table: "eval_unit_settings", col: "guide", max: 1 * MiB, shape: "text", where: "eval_unit_id = 'SG-1'" },
+];
+
 let db: PGlite;
 
 before(async () => {
@@ -75,6 +89,9 @@ before(async () => {
     insert into public.ai_results (request_id, user_id, feature, result) values ((select max(id) from public.ai_requests), '${USER}', 'card_assist', '{}');
     insert into public.reports (eval_unit_id, year, team_id) values ('BZ-1', 2026, (select id from public.teams where name = '크기시험팀'));
     insert into public.prep_jobs (kind, target) values ('match_knowledge', 'c1');
+    insert into public.eval_units (id, track, name) values ('SG-1', '동반성장', '더미 지표');
+    insert into public.eval_kind_settings (kind, year) values ('동반성장', 2026);
+    insert into public.eval_unit_settings (eval_unit_id, year) values ('SG-1', 2026);
   `);
 });
 
@@ -192,4 +209,61 @@ test("접속 기록(access_logs — 20261118140000): 고칠 수 없는 표라 �
   await assert.rejects(() => insert("target", "repeat('가', 201)"), violated("access_logs_target_length"));
   await assert.rejects(() => insert("ip", "repeat('1', 101)"), violated("access_logs_ip_length"));
   await assert.rejects(() => insert("ua", "repeat('u', 201)"), violated("access_logs_ua_length"));
+});
+
+test("평가구분 설정 표(20261123110000): 열마다 상한 바이트까지는 들어가고 1바이트 넘으면 <표>_<열>_size, 기대 모양이 아니면 <표>_<열>_shape 위반, 빈 기본값·null 허용 열의 null은 통과(postgres로 써도)", async () => {
+  for (const c of EVAL_COLS) {
+    assert.equal(await write(c, sized(c.shape, c.max)), null, `${c.table}.${c.col} 상한 ${c.max} 바이트는 통과`);
+    assert.deepEqual(await write(c, sized(c.shape, c.max + 1)), { code: "23514", constraint: `${c.table}_${c.col}_size` }, `${c.table}.${c.col} 상한 + 1`);
+    if (c.shape !== "text") {
+      const wrong = c.shape === "object" ? ["'[]'::jsonb", "'\"글\"'::jsonb", "'null'::jsonb"] : ["'{}'::jsonb", "'\"글\"'::jsonb", "'null'::jsonb"];
+      for (const w of wrong) assert.deepEqual(await write(c, w), { code: "23514", constraint: `${c.table}_${c.col}_shape` }, `${c.table}.${c.col} = ${w}`);
+    }
+    assert.equal(await write(c, c.shape === "object" ? "'{}'::jsonb" : c.shape === "array" ? "'[]'::jsonb" : "''"), null, `${c.table}.${c.col} 빈 값`);
+  }
+  for (const [t, col] of [["eval_unit_settings", "parts"], ["eval_unit_settings", "guide"], ["eval_kind_settings", "guide"]]) {
+    assert.equal(await write(EVAL_COLS.find((c) => c.table === t && c.col === col)!, "null"), null, `${t}.${col} null`);
+  }
+  // not null 열은 null이면 거절(기본값이 있어 넣을 때 빼면 빈 값)
+  for (const c of EVAL_COLS.filter((c) => c.col !== "parts" && c.col !== "guide")) {
+    assert.equal((await write(c, "null"))?.code, "23502", `${c.table}.${c.col} not null`);
+  }
+});
+
+test("평가구분 지표 초안·자료 파일(20261123120000·20261123140000): 초안·판·이력 jsonb는 4 MiB·object(카드 초안과 같은 상한), 자료 파일은 크기 1 ~ 50 MiB·파일 이름 500자·판 200자 — 넘거나 모양이 틀리면 제약 위반(postgres로 써도)", async () => {
+  await db.exec(`
+    insert into public.eval_unit_drafts (eval_unit_id, year, spec, outline, outline_status) values ('SG-1', 2026, '{}', '{}', 'draft');
+    insert into public.eval_unit_draft_versions (eval_unit_id, year, spec, outline, state_at, changed) values ('SG-1', 2026, '{}', '{}', now(), 'draft');
+    insert into public.eval_unit_draft_edits (eval_unit_id, year, block_index, kind, before, after, edited_by) values ('SG-1', 2026, 0, 'edit', '{}', '{}', '${USER}');
+    insert into public.eval_materials (kind, year, eval_unit_id, storage_path, file_name, bytes, doc_type)
+      values ('동반성장', 2026, 'SG-1', 'sg/SG-1/00000000-0000-0000-0000-0000000000f1.pdf', 'a.pdf', 10, 1);
+  `);
+  const cols: Col[] = [
+    { table: "eval_unit_drafts", col: "spec", max: 4 * MiB, shape: "object", where: "eval_unit_id = 'SG-1'" },
+    { table: "eval_unit_drafts", col: "outline", max: 4 * MiB, shape: "object", where: "eval_unit_id = 'SG-1'" },
+    { table: "eval_unit_draft_versions", col: "spec", max: 4 * MiB, shape: "object", where: "id = (select min(id) from public.eval_unit_draft_versions)" },
+    { table: "eval_unit_draft_versions", col: "outline", max: 4 * MiB, shape: "object", where: "id = (select min(id) from public.eval_unit_draft_versions)" },
+    { table: "eval_unit_draft_edits", col: "before", max: 4 * MiB, shape: "object", where: "eval_unit_id = 'SG-1'" },
+    { table: "eval_unit_draft_edits", col: "after", max: 4 * MiB, shape: "object", where: "eval_unit_id = 'SG-1'" },
+  ];
+  for (const c of cols) {
+    assert.equal(await write(c, sized(c.shape, c.max)), null, `${c.table}.${c.col} 상한 ${c.max} 바이트는 통과`);
+    assert.deepEqual(await write(c, sized(c.shape, c.max + 1)), { code: "23514", constraint: `${c.table}_${c.col}_size` }, `${c.table}.${c.col} 상한 + 1`);
+    for (const w of ["'[]'::jsonb", "'\"글\"'::jsonb", "'1'::jsonb", "'null'::jsonb"]) assert.deepEqual(await write(c, w), { code: "23514", constraint: `${c.table}_${c.col}_shape` }, `${c.table}.${c.col} = ${w}`);
+    assert.equal(await write(c, "'{}'::jsonb"), null, `${c.table}.${c.col} 빈 값`);
+  }
+  assert.equal(await write(cols[0], "null"), null, "초안 spec은 구성안이 있으면 null 허용");
+  // 자료 파일(카드 첨부 업로드 상한 50 MiB = 버킷 상한)
+  const mat = (col: string): Col => ({ table: "eval_materials", col, max: 0, shape: "text", where: "eval_unit_id = 'SG-1'" });
+  const violated = (name: string) => ({ code: "23514", constraint: name });
+  assert.equal(await write(mat("bytes"), String(50 * MiB)), null, "50 MiB는 통과");
+  assert.deepEqual(await write(mat("bytes"), String(50 * MiB + 1)), violated("eval_materials_bytes"));
+  assert.deepEqual(await write(mat("bytes"), "0"), violated("eval_materials_bytes"));
+  assert.equal(await write(mat("bytes"), "null"), null, "크기는 비어 있어도 됨(카드 첨부와 같음)");
+  assert.equal(await write(mat("file_name"), "repeat('가', 500)"), null, "파일 이름은 글자 수로 500자");
+  assert.deepEqual(await write(mat("file_name"), "repeat('가', 501)"), violated("eval_materials_file_name_length"));
+  assert.deepEqual(await write(mat("file_name"), "''"), violated("eval_materials_file_name_length"));
+  assert.equal(await write(mat("edition"), "repeat('가', 200)"), null);
+  assert.deepEqual(await write(mat("edition"), "repeat('가', 201)"), violated("eval_materials_edition_length"));
+  assert.equal(await write(mat("edition"), "null"), null);
 });

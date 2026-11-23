@@ -24,6 +24,8 @@ import { type DraftSources, type Prepared, beginAi, logAiError, prepareDraft, re
 import { type DraftPick, mergeSources, readPick, specSources, withFileSources } from "../../../../lib/reports/draft-sources.ts";
 import { withBizSources } from "../../../../lib/reports/mg-biz.ts";
 import { DRAFT_SAVE_HEADER, type DraftSaveKind } from "../../../../lib/reports/draft-versions.ts";
+import { EVAL_YEAR } from "../../../../lib/evals/kinds.ts";
+import { type UnitEditLog, type UnitPrepared, beginUnitAi, loadUnitDraftForEdit, prepareUnitDraft, recordedUnitModel, refreshUnit, saveUnitEdited, unitGate, unitOf, unitRecheck } from "../../evals/prepare-unit.ts";
 
 // ---------------------------------------------------------------------------
 // 블록 고치기(드래그 「AI 수정 요청」·「질문」 — lib/reports/block-edit.ts, 2026-09-27 사용자 결정 「블록 단위 · 이력은 DB · 도구줄은 수정 요청·질문」)
@@ -105,6 +107,8 @@ async function saveEditedDraft(p: Prepared, edited: ReportSectionSpec, version: 
  * 초안을 다시 점검(recheckSection)해 저장 — version(불러온 초안 updated_at)이 지금과 다르면 거절. 이력 report_draft_edits, 호출 기록 feature = report_block.
  */
 export async function runDraftBlockEdit(uid: string, raw: { blockIndex: number; kind: "edit" | "ask"; request: string; quote: string; version: string; pick?: DraftPick }): Promise<DraftBlockResult> {
+  const unitId = unitOf(uid);
+  if (unitId) return runUnitBlockEdit(unitId, raw);
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const d = await loadDraftForEdit(uid, readPick(raw?.pick));
   if (!d) return { ok: false, message: "고칠 초안이 없습니다(블록 목록 초안만 고칠 수 있음). 먼저 초안을 만들어 주세요." };
@@ -227,6 +231,8 @@ export type BlockShapesResult =
  * 호출 기록 feature = report_block(블록 고치기와 같은 1분 5회·동시 2건 제한)
  */
 export async function previewBlockShapes(uid: string, raw: { blockIndex: number; request?: string; want?: string | null; version: string; pick?: DraftPick }): Promise<BlockShapesResult> {
+  const unitId = unitOf(uid);
+  if (unitId) return previewUnitBlockShapes(unitId, raw);
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const d = await loadDraftForEdit(uid, readPick(raw?.pick));
   if (!d) return { ok: false, message: "고칠 초안이 없습니다(블록 목록 초안만 고칠 수 있음). 먼저 초안을 만들어 주세요." };
@@ -281,6 +287,8 @@ export async function previewBlockShapes(uid: string, raw: { blockIndex: number;
  * (report_block)의 모델일 때만 남기고 아니면 비움(화면 값으로 출처를 지어내지 못하게 — 2026-11-18 웹 점검 T3-N3, lib/ai/recorded-model.ts)
  */
 export async function applyBlockShape(uid: string, raw: { blockIndex: number; out: BlockOutput; why?: string; request?: string; model?: string; version: string; pick?: DraftPick }): Promise<DraftBlockResult> {
+  const unitId = unitOf(uid);
+  if (unitId) return applyUnitBlockShape(unitId, raw);
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const d = await loadDraftForEdit(uid, readPick(raw?.pick));
   if (!d) return { ok: false, message: "고칠 초안이 없습니다." };
@@ -321,6 +329,8 @@ export async function applyBlockShape(uid: string, raw: { blockIndex: number; ou
  * 소항목 제목·추진성과는 이력 없이. 숫자 대조는 초안과 같은 근거로 다시(사람 글도 근거에 없는 숫자면 붉은 점선). version이 지금과 다르면 거절
  */
 export async function saveDraftTexts(uid: string, raw: { edits: Array<{ path: string; text: string; join?: string }>; version: string }): Promise<DraftTextsResult> {
+  const unitId = unitOf(uid);
+  if (unitId) return saveUnitDraftTexts(unitId, raw);
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const d = await loadDraftForEdit(uid);
   if (!d) return { ok: false, message: "고칠 초안이 없습니다(블록 목록 초안만 고칠 수 있음)." };
@@ -362,6 +372,8 @@ export type DraftTextsResult = { ok: true; version: string; changed: number; unk
 
 /** 블록 고치기 되돌리기: 그 뒤 이 블록이 또 바뀌지 않았을 때만(지금 블록 = 그 고치기의 after) 고치기 전 블록으로. AI 없음, 이력에 undo 한 행 */
 export async function undoDraftBlockEdit(uid: string, editId: number, version: string): Promise<DraftBlockResult> {
+  const unitId = unitOf(uid);
+  if (unitId) return undoUnitBlockEdit(unitId, editId, version);
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const d = await loadDraftForEdit(uid);
   if (!d) return { ok: false, message: "고칠 초안이 없습니다." };
@@ -410,6 +422,8 @@ export interface DraftEditItem {
 
 /** 이 과제 초안의 블록 고치기 이력(최근 50건, 읽기는 카드를 볼 수 있는 사람 — RLS) */
 export async function listDraftEdits(uid: string): Promise<DraftEditItem[]> {
+  const unitId = unitOf(uid);
+  if (unitId) return listUnitDraftEdits(unitId);
   const me = await requireUser("/reports/cards");
   const supabase = await createClient();
   const { data: card } = await supabase.from("cards").select("id").eq("uid", uid).maybeSingle();
@@ -421,4 +435,214 @@ export async function listDraftEdits(uid: string): Promise<DraftEditItem[]> {
   const { data: people } = ids.length ? await supabase.from("profiles").select("id, display_name, email").in("id", ids) : { data: [] as Array<{ id: string; display_name: string | null; email: string | null }> };
   const nameOf = new Map((people ?? []).map((x: { id: string; display_name: string | null; email: string | null }) => [x.id, x.display_name || x.email || "—"]));
   return (data ?? []).map((x) => ({ id: x.id, blockIndex: x.block_index, kind: x.kind, request: x.request, quote: x.quote, reply: x.reply, before: x.before as Block | ResultBox, after: x.after as Block | ResultBox, who: nameOf.get(x.edited_by) ?? (x.edited_by === me.id ? "나" : "다른 사용자"), at: x.created_at, refId: x.ref_id }));
+}
+
+// ---------------------------------------------------------------------------
+// 평가구분 지표 초안(주체 열쇠 unit:<지표 id> — app/(app)/evals/prepare-unit.ts): 블록 고치기·질문·「다른 모양으로」·직접 고침·되돌리기·이력.
+// 경영관리 초안과 같은 정리·검증(블록 하나 · 원문 대조 · 다시 점검)에 -ev 블록 묶음, 저장은 eval_unit_drafts(updated_at 조건 — 확정 중이면 0행), 이력은 rpc eval_unit_draft_edit_add.
+// 추진성과 상자(주요사업)는 경영관리 엔진 초안에 없어 readBlockEditRequest가 거절. 공통 지식은 넘기지 않음(D8)
+
+/** 블록 요청의 카드 글 자리(지표 재료 카드 — 확정 매칭 원장 줄) */
+const unitCardText = (p: UnitPrepared) => `${cardOutline(p.card.data)}\n${inspectionCardText(p.card.data)}`;
+
+async function runUnitBlockEdit(unitId: string, raw: { blockIndex: number; kind: "edit" | "ask"; request: string; quote: string; version: string; pick?: DraftPick }): Promise<DraftBlockResult> {
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  const d = await loadUnitDraftForEdit(unitId, readPick(raw?.pick));
+  if (!d) return { ok: false, message: "고칠 초안이 없습니다(블록 목록 초안만 고칠 수 있음). 먼저 초안을 만들어 주세요." };
+  if (String(raw?.version ?? "") !== d.version) return { ok: false, conflict: true, message: "그사이 초안이 바뀌었습니다. 화면을 새로 고친 뒤 다시 골라 주세요." };
+  const req = readBlockEditRequest(raw, d.spec);
+  if (typeof req === "string") return { ok: false, message: req };
+  // 질문은 읽기 판정(성과관리팀·확정 중에도 물을 수 있음), 고치기는 평가담당·관리자 + 확정 아님
+  const p = await prepareUnitDraft(unitId, d.sources, { loose: d.saved, readOnly: req.kind === "ask" });
+  if (!p.ok) return { ok: false, message: p.message };
+  const before = d.spec.blocks![req.blockIndex];
+  const rules = req.kind === "edit" ? rulesOf(d, p) : undefined;
+  const sets = p.unit.engine.sets;
+  const prompt = blockEditPrompt(sets.block.prompts, d.spec, req, { card: unitCardText(p), extra: p.known }, rules);
+  const ai = await beginUnitAi(p, "report_block", `${req.kind}+b${req.blockIndex + 1}${p.files.length ? `+${p.files.length}f` : ""}`);
+  if (!ai.ok) return { ok: false, message: ai.message };
+  const t0 = Date.now();
+  try {
+    if (req.kind === "ask") {
+      const call = await callReportBlock({ kind: "ask", prompt, mg: true, sets });
+      await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
+      return { ok: true, kind: "ask", blockIndex: req.blockIndex, answer: cleanLine(call.output.answer, 4000) || "(답이 비었습니다)" };
+    }
+    const call = await callReportBlock({ kind: "edit", prompt, mg: true, sets });
+    await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
+    const hay = quoteHay(p);
+    const v = verifyBlockEdit(before, call.output.block, cleanLine, (q) => quoteFoundIn(hay, q), rules);
+    if (!v.ok) return { ok: false, message: v.message };
+    if (canonicalJson(v.block) === canonicalJson(before)) return { ok: true, kind: "edit", blockIndex: req.blockIndex, reply: cleanLine(call.output.reply, 600) || "바꿀 곳이 없었습니다.", changed: 0, editId: null, version: d.version, unknown: 0, message: "AI가 블록을 바꾸지 않았습니다." };
+    const next = applyBlockEdit(d.spec, req.blockIndex, v.block);
+    const reply = [cleanLine(call.output.reply, 600), ...v.dropped].filter(Boolean).join(" ");
+    const saved = await saveUnitEdited(p, next, d.version, { blockIndex: req.blockIndex, kind: "edit", request: req.request, quote: req.quote, reply, before, after: v.block, model: modelLabel(call), wasHuman: (d.spec.humanEdits ?? []).includes(req.blockIndex) });
+    if (!saved.ok) return saved;
+    refreshUnit(unitId);
+    return {
+      ok: true,
+      kind: "edit",
+      blockIndex: req.blockIndex,
+      reply,
+      changed: v.changed,
+      editId: saved.editId,
+      version: saved.version,
+      unknown: saved.unknown,
+      message: `${req.blockIndex + 1}번 블록을 고쳤습니다(${v.shape ? `모양 「${blockShapeName(before)}」 → 「${blockShapeName(v.block)}」, ` : ""}바뀐 글 ${v.changed}곳${fitNote(fitReport(d.spec), saved.fit)})${saved.unknown ? ` — 근거에 없는 숫자 ${saved.unknown}개(붉은 점선)를 확인해 주세요` : ""}.`,
+    };
+  } catch (e) {
+    return { ok: false, message: await logAiError(ai, "report_block", e) };
+  }
+}
+
+async function previewUnitBlockShapes(unitId: string, raw: { blockIndex: number; request?: string; want?: string | null; version: string; pick?: DraftPick }): Promise<BlockShapesResult> {
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  const d = await loadUnitDraftForEdit(unitId, readPick(raw?.pick));
+  if (!d) return { ok: false, message: "고칠 초안이 없습니다(블록 목록 초안만 고칠 수 있음). 먼저 초안을 만들어 주세요." };
+  if (String(raw?.version ?? "") !== d.version) return { ok: false, conflict: true, message: "그사이 초안이 바뀌었습니다. 화면을 새로 고친 뒤 다시 골라 주세요." };
+  const p = await prepareUnitDraft(unitId, d.sources, { loose: d.saved });
+  if (!p.ok) return { ok: false, message: p.message };
+  const rules = rulesOf(d, p);
+  const req = readBlockShapesRequest(raw, d.spec, rules);
+  if (typeof req === "string") return { ok: false, message: req };
+  const before = d.spec.blocks![req.blockIndex];
+  const sets = p.unit.engine.sets;
+  const prompt = blockShapesPrompt(sets.block.prompts, d.spec, req, { card: unitCardText(p), extra: p.known }, rules);
+  const ai = await beginUnitAi(p, "report_block", `shape+b${req.blockIndex + 1}${p.files.length ? `+${p.files.length}f` : ""}`);
+  if (!ai.ok) return { ok: false, message: ai.message };
+  const t0 = Date.now();
+  try {
+    const call = await callReportBlock({ kind: "shapes", prompt, mg: true, sets });
+    await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
+    const hay = quoteHay(p);
+    const { options, dropped } = cleanShapeOptions(before, call.output, cleanLine, (q) => quoteFoundIn(hay, q), rules, req.want);
+    const base = new Set(unitRecheck(p, d.spec).unknownNumbers);
+    return {
+      ok: true,
+      blockIndex: req.blockIndex,
+      version: d.version,
+      current: { code: blockShapeCode(before), name: blockShapeName(before), html: blocksSampleHtml([before]) },
+      options: options.map((o) => ({
+        code: o.code,
+        name: o.name,
+        why: o.why,
+        html: blocksSampleHtml([o.block]),
+        out: o.out,
+        height: shapeDelta(d.spec, req.blockIndex, o.block),
+        unknown: unitRecheck(p, applyBlockEdit(d.spec, req.blockIndex, o.block)).unknownNumbers.filter((x) => !base.has(x)),
+        dropped: o.dropped,
+      })),
+      dropped,
+      reply: cleanLine(call.output.reply, 600),
+      model: modelLabel(call),
+      mg: true,
+    };
+  } catch (e) {
+    return { ok: false, message: await logAiError(ai, "report_block", e) };
+  }
+}
+
+async function applyUnitBlockShape(unitId: string, raw: { blockIndex: number; out: BlockOutput; why?: string; request?: string; model?: string; version: string; pick?: DraftPick }): Promise<DraftBlockResult> {
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  const d = await loadUnitDraftForEdit(unitId, readPick(raw?.pick));
+  if (!d) return { ok: false, message: "고칠 초안이 없습니다." };
+  if (String(raw?.version ?? "") !== d.version) return { ok: false, conflict: true, message: "그사이 초안이 바뀌었습니다(다시 만들기·다른 수정). 화면을 새로 고친 뒤 다시 만들어 주세요." };
+  const blockIndex = Number(raw?.blockIndex);
+  const before = Number.isInteger(blockIndex) ? d.spec.blocks?.[blockIndex] : undefined;
+  if (!before) return { ok: false, message: "바꿀 블록을 찾지 못했습니다. 화면을 새로 고친 뒤 다시 골라 주세요." };
+  if (!raw?.out || typeof raw.out !== "object") return { ok: false, message: "고른 안이 올바르지 않습니다." };
+  const p = await prepareUnitDraft(unitId, d.sources, { loose: d.saved });
+  if (!p.ok) return { ok: false, message: p.message };
+  const hay = quoteHay(p);
+  const v = checkBlock(before, raw.out, cleanLine, (q) => quoteFoundIn(hay, q), rulesOf(d, p));
+  if (!v.ok) return { ok: false, message: `고른 안을 쓸 수 없습니다 — ${v.reason || "칸이 모자라거나 형식이 틀림"}.` };
+  if (!v.shape) return { ok: false, message: "고른 안이 지금 모양과 같습니다." };
+  const next = applyBlockEdit(d.spec, blockIndex, v.block);
+  const asked = cleanLine(raw.request, 600);
+  const request = `모양 바꾸기 — 「${blockShapeName(before)}」 → 「${blockShapeName(v.block)}」${asked ? ` · ${asked}` : ""}`;
+  const reply = [cleanLine(raw.why, 160), ...v.dropped].filter(Boolean).join(" ");
+  // 모델 표기는 이 사용자가 이 지표로 끝낸 미리보기 호출 기록의 모델일 때만(화면 값으로 출처를 지어내지 못하게 — lib/ai/recorded-model.ts)
+  const model = cleanLine(await recordedUnitModel(p.supabase, { userId: p.me.id, unitId, feature: "report_block" }, raw.model), 80) || null;
+  const saved = await saveUnitEdited(p, next, d.version, { blockIndex, kind: "edit", request, quote: "", reply, before, after: v.block, model, wasHuman: (d.spec.humanEdits ?? []).includes(blockIndex) });
+  if (!saved.ok) return saved;
+  refreshUnit(unitId);
+  return {
+    ok: true,
+    kind: "edit",
+    blockIndex,
+    reply,
+    changed: v.changed,
+    editId: saved.editId,
+    version: saved.version,
+    unknown: saved.unknown,
+    message: `${blockIndex + 1}번 블록을 「${blockShapeName(v.block)}」 모양으로 바꿨습니다(${heightNote(shapeDelta(d.spec, blockIndex, v.block), true)})${saved.unknown ? ` — 근거에 없는 숫자 ${saved.unknown}개(붉은 점선)를 확인해 주세요` : ""}.`,
+  };
+}
+
+async function saveUnitDraftTexts(unitId: string, raw: { edits: Array<{ path: string; text: string; join?: string }>; version: string }): Promise<DraftTextsResult> {
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  const d = await loadUnitDraftForEdit(unitId);
+  if (!d) return { ok: false, message: "고칠 초안이 없습니다(블록 목록 초안만 고칠 수 있음)." };
+  if (String(raw?.version ?? "") !== d.version) return { ok: false, conflict: true, message: "그사이 초안이 바뀌었습니다(다시 만들기·다른 수정). 화면을 새로 고친 뒤 다시 고쳐 주세요." };
+  const edits = (Array.isArray(raw?.edits) ? raw.edits : []).slice(0, DRAFT_TEXT_EDITS_MAX);
+  if (!edits.length) return { ok: true, version: d.version, changed: 0, unknown: 0, message: "저장할 변경이 없습니다." };
+  let spec = d.spec;
+  const touched = new Set<number>();
+  let changed = 0;
+  for (const e of edits) {
+    const r = applyDraftText(spec, { path: String(e?.path ?? ""), text: cleanLine(e?.text, DRAFT_TEXT_MAX), join: e?.join || undefined });
+    if (!r.ok) return { ok: false, message: r.message };
+    if (!r.changed) continue;
+    spec = r.spec;
+    changed += 1;
+    if (r.blockIndex !== null) touched.add(r.blockIndex);
+  }
+  if (!changed) return { ok: true, version: d.version, changed: 0, unknown: 0, message: "바뀐 글이 없습니다." };
+  // 숫자 대조 근거(AI 호출 없음). 평가담당·관리자 + 확정 아님은 prepareUnitDraft가 막음
+  const p = await prepareUnitDraft(unitId, d.sources, { lenient: true });
+  if (!p.ok) return { ok: false, message: p.message };
+  const blocks = [...touched].sort((a, b) => a - b);
+  let next = spec;
+  for (const i of blocks) next = applyBlockEdit(next, i, next.blocks![i]);
+  const logs: UnitEditLog[] = blocks.flatMap((i) => {
+    const before = blockAt(d.spec, i);
+    const after = blockAt(next, i);
+    return before && after ? [{ blockIndex: i, kind: "edit" as const, request: "직접 고침", quote: "", reply: "", before, after, model: null, wasHuman: (d.spec.humanEdits ?? []).includes(i) }] : [];
+  });
+  const saved = await saveUnitEdited(p, next, d.version, logs, "text");
+  if (!saved.ok) return saved;
+  refreshUnit(unitId);
+  return { ok: true, version: saved.version, changed, unknown: saved.unknown, message: `저장했습니다(${changed}곳)${saved.unknown ? ` — 근거에 없는 숫자 ${saved.unknown}개(붉은 점선)를 확인해 주세요` : ""}.` };
+}
+
+async function undoUnitBlockEdit(unitId: string, editId: number, version: string): Promise<DraftBlockResult> {
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  const d = await loadUnitDraftForEdit(unitId);
+  if (!d) return { ok: false, message: "고칠 초안이 없습니다." };
+  if (String(version ?? "") !== d.version) return { ok: false, conflict: true, message: "그사이 초안이 바뀌었습니다. 화면을 새로 고친 뒤 이력에서 되돌려 주세요." };
+  const p = await prepareUnitDraft(unitId, d.sources, { lenient: true });
+  if (!p.ok) return { ok: false, message: p.message };
+  const { data: e } = await p.supabase.from("eval_unit_draft_edits").select("id, block_index, kind, before, after, was_human").eq("id", editId).eq("eval_unit_id", unitId).eq("year", p.year).maybeSingle();
+  if (!e || e.kind !== "edit" || e.block_index === RESULT_INDEX) return { ok: false, message: "되돌릴 고치기를 찾지 못했습니다." };
+  const cur = d.spec.blocks?.[e.block_index];
+  if (!cur || canonicalJson(cur) !== canonicalJson(e.after)) return { ok: false, message: "그 뒤에 이 블록이 또 바뀌어 되돌릴 수 없습니다(수정 이력에서 전후를 보고 다시 요청해 주세요)." };
+  const blocks = [...d.spec.blocks!];
+  blocks[e.block_index] = e.before as Block;
+  const humanEdits = e.was_human ? d.spec.humanEdits : (d.spec.humanEdits ?? []).filter((i) => i !== e.block_index);
+  const next: ReportSectionSpec = { ...d.spec, blocks, humanEdits: humanEdits?.length ? humanEdits : undefined };
+  const saved = await saveUnitEdited(p, next, d.version, { blockIndex: e.block_index, kind: "undo", request: "", quote: "", reply: "", before: cur, after: e.before as Block, model: null, wasHuman: true, refId: e.id });
+  if (!saved.ok) return saved;
+  refreshUnit(unitId);
+  return { ok: true, kind: "edit", blockIndex: e.block_index, reply: "고치기 전 블록으로 되돌렸습니다.", changed: 0, editId: saved.editId, version: saved.version, unknown: saved.unknown, message: `${e.block_index + 1}번 블록을 되돌렸습니다.` };
+}
+
+async function listUnitDraftEdits(unitId: string): Promise<DraftEditItem[]> {
+  const gate = await unitGate(unitId, false);
+  if (!gate.ok) return [];
+  const supabase = await createClient();
+  const { data } = await supabase.from("eval_unit_draft_edits").select("id, block_index, kind, request, quote, reply, before, after, edited_by, created_at, ref_id").eq("eval_unit_id", unitId).eq("year", EVAL_YEAR).order("created_at", { ascending: false }).limit(50);
+  const ids = [...new Set((data ?? []).map((x) => x.edited_by as string))];
+  const { data: people } = ids.length ? await supabase.from("profiles").select("id, display_name, email").in("id", ids) : { data: [] as Array<{ id: string; display_name: string | null; email: string | null }> };
+  const nameOf = new Map((people ?? []).map((x: { id: string; display_name: string | null; email: string | null }) => [x.id, x.display_name || x.email || "—"]));
+  return (data ?? []).map((x) => ({ id: x.id, blockIndex: x.block_index, kind: x.kind, request: x.request, quote: x.quote, reply: x.reply, before: x.before as Block | ResultBox, after: x.after as Block | ResultBox, who: nameOf.get(x.edited_by) ?? (x.edited_by === gate.me.id ? "나" : "다른 사용자"), at: x.created_at, refId: x.ref_id }));
 }

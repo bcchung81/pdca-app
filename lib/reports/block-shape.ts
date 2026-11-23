@@ -78,9 +78,9 @@ export function withContent(before: Block, next: Block): Block {
   return out as unknown as Block;
 }
 
-/** 초안 높이 어림: 주요사업 = 판면 어림(fitReport)과 예산, 경영관리 = 높이 어림(mgSpecHeight — 사업 조판과 같은 셈)과 배정 쪽 × 255mm(없으면 null) */
+/** 초안 높이 어림: 주요사업 = 판면 어림(fitReport)과 예산, 경영관리 = 높이 어림(mgSpecHeight — 사업 조판과 같은 셈)과 배정 쪽 × 한 쪽 높이(spec.mg.pageMm — 평가구분 판형 환산, 없으면 255mm. 배정이 없으면 null) */
 export function draftHeight(spec: ReportSectionSpec): { total: number; budget: number | null } {
-  if (spec.mg) return { total: Math.round(mgSpecHeight(spec)), budget: spec.mg.pages && spec.mg.pages > 0 ? Math.round(spec.mg.pages * PAGE_MM.height) : null };
+  if (spec.mg) return { total: Math.round(mgSpecHeight(spec)), budget: spec.mg.pages && spec.mg.pages > 0 ? Math.round(spec.mg.pages * (spec.mg.pageMm ?? PAGE_MM.height)) : null };
   const f = fitReport(spec);
   return { total: Math.round(f.total), budget: Math.round(f.budget) };
 }

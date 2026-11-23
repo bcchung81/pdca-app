@@ -37,7 +37,7 @@ LLM이 코딩할 때 흔히 하는 실수를 줄이기 위한 지침입니다. �
 
 KCA 경영평가 PDCA 운영(claude.ai Project 4종 + Notion DB 4개)을 대체하는 **독립 웹앱(운영)** **「경평AI비서」**(옛 이름 「경영평가 Sherpa」·「진짜최종」)입니다. 과제관리카드 원장, 작성지원 AI, 종합점검 AI, 12월 경영실적보고서(HWPX) 작성. Vercel(Next.js 16)·Supabase(Postgres·Auth·Storage)·Claude API.
 
-- 역할은 셋뿐입니다: 부서 담당자(`dept_user`) · 성과관리팀(`pmo`) · 관리자(`admin`). **윗 역할은 아랫 역할의 화면을 모두 봅니다**(`lib/auth/access.ts`의 `atLeast`)
+- 역할은 셋뿐입니다: 부서 담당자(`dept_user`) · 성과관리팀(`pmo`) · 관리자(`admin`). **윗 역할은 아랫 역할의 화면을 모두 봅니다**(`lib/auth/access.ts`의 `atLeast`). 예외: 기관장평가·동반성장 지표 초안은 사람에게 붙는 「평가담당」 권한(`eval_managers`)이 쓰고 성과관리팀은 보기만 — `requireAtLeast`로 대신하지 않음(`docs/design/evals.md`)
 - 범위: **주요사업**(카드 59장)과 **경영관리**(카드 43장 — 카드 원장·한글 현행화·공통 지식·AI 작성지원(지침 08)·월간 점검(지침 13)·경평 초안). 확장 설계 `docs/plan/경영관리-트랙확장-설계.md`
 - 「경평AI비서」는 탭 제목·README 제목·머리띠·로그인 카드 로고(`BrandLogo`, 부제 없음)의 이름입니다. 저장소 이름 `pdca-app`, 산출물 제목, AI 프롬프트의 「KCA 경영평가 성과관리 웹앱」 설명 문구는 이름이 아니라 기능 설명이라 그대로 둡니다(프롬프트를 바꾸면 판 해시가 바뀜)
 
@@ -251,7 +251,7 @@ Node 24가 TypeScript를 빌드 없이 바로 실행합니다(`"type": "module"`
 「사용자」 메뉴에서 부서 담당자 계정을 만듭니다(개별·일괄 등록 `/users/import`). 코어 `lib/users/`, 서버 액션 `app/(app)/users/actions.ts`, DB `20260930120000_users_assignees.sql`.
 - 성과관리팀은 **부서 담당자만**(기관 메일만) 만들고 관리자는 「권한」 열로 성과관리팀도 등록(`role-denied`)
 - 팀 표기는 **틀리게 자동 확정하지 않음**(접근 범위가 곧 팀): 자동 확정은 전체 일치·조각 일치·본부명+팀명 셋뿐, 나머지는 추천만. 글자 유사도로 팀을 고르지 않음. 서버는 반영 때 처음부터 다시 판정(`planRows`), 한 번에 300줄
-- **접근 범위는 담당자 지정 기준**(`20261001100000_assignee_access.sql`): 부서 담당자는 `card_assignees`에 지정된 과제만(같은 팀이어도 예외 없음), 성과관리팀·관리자는 전체. **보고서·추가자료·검토 코멘트는 팀 단위**(`private.can_read_report`, 일부러 둠). 지정은 같은 팀 안에서만(`guard_card_assignee`)
+- **접근 범위는 담당자 지정 기준**(`20261001100000_assignee_access.sql`): 부서 담당자는 `card_assignees`에 지정된 과제만(같은 팀이어도 예외 없음), 성과관리팀·관리자는 전체. **보고서·추가자료·검토 코멘트는 팀 단위**(`private.can_read_report`, 일부러 둠). 지정은 같은 팀 안에서만(`guard_card_assignee`). 예외: 평가담당은 과제 매칭을 위해 두 트랙 활성 과제의 원장 JSON을 rpc `eval_card_ledgers`로만 읽음(카드 전용 자료·경평 초안은 안 줌)
 - **삭제 = 사용 중지**. 성과관리팀은 부서 담당자만, 본인·마지막 활성 관리자는 못 함(마지막 활성 관리자는 DB 트리거도), DB 갱신이 성공한 뒤에만 auth ban. 권한 변경 기록은 DB 트리거(`access_events`)
 
 상세: `docs/design/users.md`
@@ -259,7 +259,7 @@ Node 24가 TypeScript를 빌드 없이 바로 실행합니다(`"type": "module"`
 ### 화면
 
 - `requireAtLeast(최소 역할)`로 막고(`NoAccess`) 데이터 범위는 RLS가 정함. 새 화면은 `components/ui/kit.tsx` 부품(`Screen`·`PageHeader`·`Toolbar`·`StatPanel`·`Peek`·`Panel`·`Tag`·`LinkTabs`·`Empty`·`T`)으로 짬
-- **트랙 전환**: 머리띠 스위치(`components/shell/track-switch.tsx`)가 쿠키 `pdca_track`에 보기 선택을 기억(권한 아님), 서버는 `getTrack()`(`lib/tracks/current.ts`). 지원 안 하는 화면은 `TrackNotReady`
+- **트랙 전환**: 머리띠 스위치(`components/shell/track-switch.tsx`)가 쿠키 `pdca_track`에 보기 선택을 기억(권한 아님), 서버는 `getTrack()`(`lib/tracks/current.ts`). 지원 안 하는 화면은 `TrackNotReady`. 보기는 카드 트랙 2개 + 평가구분 2개(기관장평가·동반성장 — **지표가 있는 평가구분만** 보임)이고 `getTrack()`은 카드 트랙만 돌려줌 — 새 보기는 `getView()`, 카드 화면은 맨 앞 가드(`guard-static.test.ts`)
 - **트랙 간 화면 통일**: 같은 화면은 같은 틀·부품·모양이고 달라지는 것은 데이터와 문구뿐 — 개수·트랙으로 부품 모양을 갈아끼우거나 트랙마다 화면 구현을 따로 두지 않음(`트랙 === …` 분기는 데이터·문구에만). 칩 이름은 `lib/tracks/board-units.ts`에서만, 평가단위 id 정렬은 `compareUnitId`(`localeCompare` 금지). 선택지 많은 필터는 칩 줄로 펼치지 않음. 화면을 바꾸면 `pdca_track` 쿠키를 바꿔 두 트랙을 캡처로 확인
 - **화면 틀**: 한 줄 머리 56px(`<Screen header={<PageHeader title="…">…</PageHeader>}>`), **머리 아래 부제는 두지 않음**. 통계는 `StatPanel`(범례 라벨은 e2e가 글자로 찾음), 현황 `/dashboard`는 스크롤 없는 한 화면
 - **부서 화면 보기**: 성과관리팀·관리자가 `/my…`를 `?team=<id>`로 열면 읽기 전용(`lib/auth/scope.ts deptScope`) — 카드 전체 페이지·`/reports/cards/<uid>`·`/reports/<id>`도 이어받고 **`?team=`이 있으면 팀을 못 찾아도 읽기 전용**, AI 입력줄·드래그 도구줄을 안 그림. 서버 쓰기 액션은 Referer가 부서 화면 보기(`isPreviewUrl`)면 거절(`previewWriteBlocked`) — 새 쓰기 액션도 맨 앞에서 부름

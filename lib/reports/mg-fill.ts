@@ -103,7 +103,7 @@ export interface FillSentence {
 export interface MgFillReasons {
   /** 어림 높이(mm — mgSpecHeight, 사업 조판과 같은 셈) */
   height: number;
-  /** 분량 목표(mm) = 배정 쪽(spec.mg.pages) × 판면 높이. 배정이 없으면 null(① 사유 없음·여유를 셈하지 않음) */
+  /** 분량 목표(mm) = 배정 쪽(spec.mg.pages) × 한 쪽 높이(spec.mg.pageMm — 평가구분 판형 환산, 없으면 판면 높이). 배정이 없으면 null(① 사유 없음·여유를 셈하지 않음) */
   target: number | null;
   /** ① 분량 부족: 어림 < 목표 × MG_FILL.low */
   short: boolean;
@@ -123,7 +123,7 @@ export interface MgFillReasons {
 
 export const hasFillReason = (r: MgFillReasons) => r.short || r.hollow.length > 0 || r.facts.length > 0 || r.repeats.length > 0 || r.sentences.length > 0 || r.conflicts.length > 0;
 
-const targetOf = (spec: ReportSectionSpec) => (spec.mg?.pages && spec.mg.pages > 0 ? Math.round(spec.mg.pages * PAGE_MM.height) : null);
+const targetOf = (spec: ReportSectionSpec) => (spec.mg?.pages && spec.mg.pages > 0 ? Math.round(spec.mg.pages * (spec.mg.pageMm ?? PAGE_MM.height)) : null);
 
 /**
  * 블록마다 빈 칸(fit.ts hollowBoxes를 블록별로 가름 — hollowBoxes는 어느 블록인지 번호를 주지 않음). 칸 폭은 배치(라벨·그릇·가로 반씩)로만 정해져(fit.ts blockRooms)
@@ -687,6 +687,8 @@ export interface MgFillInput {
   dropped?: Array<{ kind: string; variant: string }>;
   /** 이 카드에 연결된 공통 지식 조각(relevantRefs(kb) — 숫자 근거 known과 같은 묶음) — 보탤 재료(linkedFacts). 없으면 원장 사실만 */
   refs?: readonly FillRef[];
+  /** 보강 라운드 상한(평가구분 1쪽 이하 지표의 최소 짜임은 1 — lib/evals/engine.ts evMinShape). 없으면 MG_FILL.rounds */
+  rounds?: number;
 }
 
 export interface FillResult {
@@ -997,7 +999,7 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
     }
     return { round, ...(cleanup ? { cleanup } : {}), reasons, targets, results, skipped, before, after: Math.round(mgSpecHeight(cur)), ms: now() - start };
   };
-  for (let round = 1; !timeUp && round <= MG_FILL.rounds; round++) {
+  for (let round = 1; !timeUp && round <= (input.rounds ?? MG_FILL.rounds); round++) {
     const reasons = round === 1 && cur === spec ? first : mgFillReasons(cur, input.card, input.plan, input.refs);
     if (round > 1 && !reasons.short) break;
     const targets = pickFillTargets(cur, reasons, input.closed, { all: round > 1 });

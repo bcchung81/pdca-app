@@ -8,7 +8,8 @@ import { withReturn } from "../../../../lib/nav/return-to.ts";
 import { readDraftSpec } from "../../../../lib/reports/draft-recount.ts";
 import { readSection } from "../../../../lib/reports/section.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
-import { getTrack } from "../../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../../lib/tracks/current.ts";
+import { CardTrackOnly } from "../../../../components/shell/track-gate";
 import type { LooseJson } from "../../../../lib/loose-json.ts";
 
 export const metadata: Metadata = { title: "과제별 초안 · 경평 초안 · 경평AI비서" };
@@ -43,6 +44,7 @@ const FILTER_KEYS: Filter[] = ["all", "none", "done", "stale"];
 export default async function ReportCardsPage({ searchParams }: PageProps<"/reports/cards">) {
   const me = await requireAtLeast("pmo", "/reports/cards");
   if (!me) return <NoAccess title="경평 초안 · 과제별 초안" need="성과관리팀" />;
+  if (!(await getCardTrack())) return <CardTrackOnly title="경평 초안 · 과제별 초안" />;
   // 트랙(2026-10-09 R3): 머리띠에서 고른 트랙의 과제(주요사업 사업별 · 경영관리 지표별) — 같은 틀
   const track = await getTrack();
   const sp = await searchParams;

@@ -9,7 +9,8 @@ import { TABLE_KEYS, formTablesOf, readResult } from "../../../../lib/inspection
 import { inspectionsForPeriod } from "../../../../lib/inspections/queries.ts";
 import { type GroupRow, MGMT_LINK_NOTE, type SummaryInput, bizLinkLine, summarize } from "../../../../lib/inspections/summary.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
-import { getTrack } from "../../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../../lib/tracks/current.ts";
+import { CardTrackOnly } from "../../../../components/shell/track-gate";
 import { TRACK_SPECS } from "../../../../lib/tracks/index.ts";
 
 export const metadata: Metadata = { title: "월간 점검 취합 보고 · 경평AI비서" };
@@ -65,6 +66,7 @@ function GroupTable({ label, rows, form }: { label: string; rows: GroupRow[]; fo
 export default async function InspectionSummaryPage({ searchParams }: PageProps<"/inspections/summary">) {
   const me = await requireAtLeast("pmo", "/inspections/summary");
   if (!me) return <NoAccess title="월간 점검 취합 보고" need="성과관리팀" />;
+  if (!(await getCardTrack())) return <CardTrackOnly title="월간 점검 취합 보고" />;
   const track = await getTrack();
   const sp = await searchParams;
   const period = isPeriod(one(sp.period)) ? one(sp.period) : currentPeriod();

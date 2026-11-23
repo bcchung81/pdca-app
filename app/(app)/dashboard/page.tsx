@@ -12,7 +12,8 @@ import { oldestDaysAgo, spreadText } from "../../../lib/dashboard/spread.ts";
 import { monthLabel, shiftPeriod } from "../../../lib/format.ts";
 import { inspectionsForPeriod } from "../../../lib/inspections/queries.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
-import { getTrack } from "../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../lib/tracks/current.ts";
+import { CardTrackOnly } from "../../../components/shell/track-gate";
 import { DEFAULT_TRACK } from "../../../lib/tracks/index.ts";
 
 export const metadata: Metadata = { title: "현황 · 경평AI비서" };
@@ -25,6 +26,7 @@ export const metadata: Metadata = { title: "현황 · 경평AI비서" };
 export default async function DashboardPage() {
   const me = await requireAtLeast("pmo", "/dashboard");
   if (!me) return <NoAccess title="현황" need="성과관리팀" />;
+  if (!(await getCardTrack())) return <CardTrackOnly title="현황" />;
   const track = await getTrack();
   // 연간 준비: 고정 영역 확정·보고서 목차는 두 트랙 모두(경영관리 목차는 2025 쪽 수 기준 배정안 — 2026-10-10), 목차 행은 고른 트랙 것만 셈
   const period = currentPeriod();

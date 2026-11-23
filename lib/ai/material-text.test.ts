@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { type MaterialRow, PARSER_VERSION, type ParseOutcome, fileRefs, materialState, parseColumns, saveParsed } from "./material-text.ts";
+import { MATERIAL_TABLES, type MaterialRow, PARSER_VERSION, type ParseOutcome, fileRefs, materialState, parseColumns, saveParsed } from "./material-text.ts";
 
 const row = (over: Partial<MaterialRow> = {}): MaterialRow => ({
   id: "m1",
@@ -62,6 +62,19 @@ test("첨부 봉투 열쇠: file:N(1부터), 제목은 파일 이름, 글은 자
   );
 });
 
+test("첨부 표 대응표: 카드·보고서는 예전 버킷·종류 그대로, 세 번째 표(평가구분 자료 파일)는 eval-materials·eval", () => {
+  assert.deepEqual(MATERIAL_TABLES, {
+    card_materials: { bucket: "card-materials", kind: "card", unitType: "card_material" },
+    report_materials: { bucket: "report-materials", kind: "report", unitType: "report_material" },
+    eval_materials: { bucket: "eval-materials", kind: "eval", unitType: "eval_material" },
+  });
+  const refs = fileRefs([
+    { id: "a", kind: "card", name: "a.hwp", text: "가" },
+    { id: "e", kind: "eval", name: "e.pdf", text: "다" },
+  ]);
+  assert.deepEqual(refs.map((r) => [r.key, r.unitType]), [["file:1", "card_material"], ["file:2", "eval_material"]]);
+});
+
 /** 가짜 클라이언트(사용자 권한): 읽기는 rows(사용자에게 보이는 행), 쓰기는 calls에 남기고 writable(RLS가 허락한 행)이면 1행 */
 function fakeDb(rows: Array<{ id: string; storage_path: string }>, calls: Array<{ table: string; patch: unknown; eq: Array<[string, unknown]> }>, writable = true) {
   return {
@@ -101,4 +114,13 @@ test("읽은 글 저장(saveParsed — 20261117170000): 사용자 권한 클라�
   const locked: typeof calls = [];
   assert.equal(await saveParsed(fakeDb(visible, locked, false), "card_materials", "m1", "u/a.hwpx", o, now), false, "RLS가 0행(잠긴 근거·쓰기 권한 없음)이면 저장 안 됨");
   assert.equal(locked.length, 1);
+});
+
+test("읽은 글 저장: 세 번째 표(eval_materials)도 같은 칸·같은 조건으로 씀", async () => {
+  const o: ParseOutcome = { status: "parsed", text: "지표 자료 글", error: null, sha256: "h" };
+  const now = new Date("2026-11-23T00:00:00Z");
+  const path = "sg/SG-1/00000000-0000-4000-8000-000000000001.pdf";
+  const calls: Array<{ table: string; patch: unknown; eq: Array<[string, unknown]> }> = [];
+  assert.equal(await saveParsed(fakeDb([{ id: "e1", storage_path: path }], calls), "eval_materials", "e1", path, o, now), true);
+  assert.deepEqual(calls, [{ table: "eval_materials", patch: parseColumns(o, now), eq: [["id", "e1"], ["storage_path", path]] }]);
 });

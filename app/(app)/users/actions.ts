@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { type AppRole, type CurrentUser, requireAtLeast } from "../../../lib/auth/dal.ts";
+import { PREVIEW_WRITE_MSG, previewWriteBlocked } from "../../../lib/auth/preview.ts";
+import { isEvalKind } from "../../../lib/evals/kinds.ts";
 import { allowedEmailDomains } from "../../../lib/auth/redirect.ts";
 import { createAdminClient } from "../../../lib/supabase/admin.ts";
 import { logAccess } from "../../../lib/ops/access-log.ts";
@@ -223,6 +225,39 @@ export async function setUserAssignments(userId: string, cardIds: string[]): Pro
   if (add.length || drop.length) await logAccess(supabase, { action: "user_manage", target: userId, detail: { op: "setUserAssignments", added: add.length, removed: drop.length } });
   revalidatePath("/users");
   return { ok: true, message: add.length || drop.length ? `담당 과제 ${want.size}장으로 맞췄습니다(추가 ${add.length} · 제외 ${drop.length}).` : "바뀐 것이 없습니다." };
+}
+
+// ── 평가담당 지정·해제(관리자만) ────────────────────────────────────────────────────────────────
+
+/**
+ * 평가담당(평가구분 × 사용자) 지정·해제. 관리자만. 지정은 활성 + 팀이 있는 계정만(DB 가드 guard_eval_manager도 같이 막음), 해제는 언제나.
+ * 기록(eval_manager_granted·revoked)은 DB 트리거가 access_events에 남김
+ */
+export async function setEvalManager(userId: string, kind: string, on: boolean): Promise<{ ok: boolean; message: string }> {
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  const me = await requireAtLeast("admin", "/users");
+  if (!me) return { ok: false, message: "평가담당은 관리자만 지정할 수 있습니다." };
+  if (typeof userId !== "string" || !userId || !isEvalKind(kind) || typeof on !== "boolean") return { ok: false, message: "입력값을 확인해 주세요." };
+  const supabase = await createClient();
+  if (on) {
+    const { data: target } = await supabase.from("profiles").select("id, active, team_id").eq("id", userId).maybeSingle();
+    if (!target) return { ok: false, message: "계정을 찾을 수 없습니다." };
+    if (!target.active) return { ok: false, message: "사용 중지된 계정은 평가담당으로 지정할 수 없습니다." };
+    if (target.team_id === null) return { ok: false, message: "팀이 지정된 계정만 평가담당으로 지정할 수 있습니다." };
+    const { error: insErr } = await supabase.from("eval_managers").insert({ kind, user_id: userId, assigned_by: me.id });
+    if (insErr && insErr.code !== "23505") {
+      console.error("setEvalManager add", insErr.code ?? "", insErr.message);
+      return { ok: false, message: "평가담당으로 지정하지 못했습니다." };
+    }
+  } else {
+    const { error: delErr } = await supabase.from("eval_managers").delete().eq("kind", kind).eq("user_id", userId);
+    if (delErr) {
+      console.error("setEvalManager drop", delErr.code ?? "", delErr.message);
+      return { ok: false, message: "평가담당을 해제하지 못했습니다." };
+    }
+  }
+  revalidatePath("/users");
+  return { ok: true, message: on ? `${kind} 평가담당으로 지정했습니다.` : `${kind} 평가담당을 해제했습니다.` };
 }
 
 // ── 엑셀 붙여넣기 등록 ─────────────────────────────────────────────────────────────────────────

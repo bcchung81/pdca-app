@@ -7,6 +7,7 @@ import { inspectionSourceLabel } from "../../../../../lib/reports/inspection-inp
 import { loadLens } from "../../../../../lib/reports/lens-queries.ts";
 import { loadPriorSections } from "../../../../../lib/reports/prior-queries.ts";
 import { listComments, listMaterials, reportLockedFor } from "../../../../../lib/reports/queries.ts";
+import { subjectOf } from "../../../../../lib/evals/subject.ts";
 
 /** 과제별 초안 화면이 읽는 카드 한 줄(cards + 평가단위·팀 이름) */
 export interface CardRow {
@@ -77,6 +78,8 @@ export interface SiblingRow {
 }
 
 export async function loadCard(supabase: SupabaseClient, uid: string): Promise<CardRow | null> {
+  // 지표 열쇠(unit:<지표 id>)는 카드가 아님 — 지표 초안 화면은 app/(app)/evals/[unit]
+  if (subjectOf(uid)?.kind === "unit") return null;
   const { data } = await supabase
     .from("cards")
     .select("id, uid, task_no, title, data, data_rev, team_id, status, eval_unit_id, updated_at, unit:eval_units(name, card_group), team:teams(name)")

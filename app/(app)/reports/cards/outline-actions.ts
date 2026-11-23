@@ -31,8 +31,10 @@ import { addMgDataBlocks } from "../../../../lib/reports/mg-data-blocks.ts";
 import { mgPdcaSkeleton } from "../../../../lib/reports/mg-pdca.ts";
 import { type MgOutlineOutput, type MgPartRedo, applyMgCompositionEdit, cleanMgComposition, isMgMainStory, mgCompositionIssues, mgItemIssues, mgHintOptions, mgOutlineOutSchema, mgOverlapIssues, mgPartLabel, mgPartRedo, replaceMgPart } from "../../../../lib/reports/mg-outline.ts";
 import { type AiReq, DRAFT_LOCKED_MSG, type DraftSources, type Prepared, type ReportDraftState, beginJob, launchReportJob, loadInspectionBasis, loadMgSiblings, loadSplitSiblings, logAiError, mgAiFiles, prepareDraft, refresh } from "./draft-prepare.ts";
-import { writeDraft } from "./draft-write.ts";
+import { writeDraft, writeUnitDraft } from "./draft-write.ts";
 import { type DraftPick, type PlanRevise, mergeSources, readPick } from "../../../../lib/reports/draft-sources.ts";
+import { UNIT_DRAFT_CONFLICT_MSG } from "../../../../lib/reports/draft-store.ts";
+import { type UnitPrepared, beginUnitJob, launchUnitJob, loadUnitOutline, mergeUnitPick, prepareUnitDraft, recordedUnitModel, refreshUnit, saveUnitDraft, unitCompositionSources, unitFileIds, unitGate, unitOf, unitOutlineSources } from "../../evals/prepare-unit.ts";
 
 /** 구성안 경고 = 재료 대조 경고 + 같은 실행과제 형제와 다른 갈래 축·같은 칩(경고만) + 구성안 점검(판면·자료 필요) */
 const outlineWarnings = (c: Composition, module: number, materialWarnings: string[], head: HeadMode = "all", splitSiblings: SplitSibling[] = []) => [...materialWarnings, ...splitSiblingIssues(c.split, splitSiblings), ...compositionIssues(c, module, head)];
@@ -96,6 +98,8 @@ const saveOutlineRow = (supabase: Prepared["supabase"], cardId: string, year: nu
  * 호출 기록 feature = report_outline(mode 끝에 +틀·+패턴·+예시 — 고른 짜임). 2026-11-06부터 백그라운드 작업(작업 종류 outline — 시작만 하고 requestId, lib/ai/background.ts)
  */
 export async function runReportOutline(uid: string, sources?: DraftSources, memo?: string, pick?: string | FrameChoice): Promise<ReportDraftState> {
+  const unitId = unitOf(uid);
+  if (unitId) return runUnitReportOutline(unitId, sources, memo, pick);
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const c = cleanFrameChoice(typeof pick === "string" ? { story: pick } : pick, false);
   if (!c.ok) return c;
@@ -207,6 +211,8 @@ function mgPartMerge(p: MgPrepared, o: LoadedOutline, out: MgOutlineOutput, key:
  * 고른 짜임은 그 절에 남김(MgPart.frame). 호출 기록 feature = report_outline(mode 끝에 +절 + 고른 짜임)
  */
 export async function regenerateMgPart(uid: string, key: string, pick: string | FrameChoice, request?: string): Promise<ReportDraftState> {
+  const unitId = unitOf(uid);
+  if (unitId) return regenerateUnitPart(unitId, key, pick, request);
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const c = cleanFrameChoice(typeof pick === "string" ? { story: pick } : pick, true);
   if (!c.ok) return c;
@@ -307,6 +313,8 @@ const blockRows = (bs: Composition["blocks"]) => bs.map((b) => ({ label: b.label
  * 2026-11-06부터 시작만 하고 requestId를 돌려줌(안 만들기는 after — 결과는 작업 결과 표)
  */
 export async function runOutlineAlternatives(uid: string, raw: { alts: FrameChoice[]; request?: string; sources?: DraftSources; part?: string }): Promise<OutlineAltsStart> {
+  const unitId = unitOf(uid);
+  if (unitId) return unitAlternatives(unitId, raw);
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const mg = Boolean(raw?.part);
   const ca = cleanAltChoices(raw?.alts, mg);
@@ -441,6 +449,8 @@ async function mgAlternatives(uid: string, key: string, alts: FrameChoice[], req
  * 주요사업은 구성안 전체를 바꾸고, 경영관리(part)는 그 절만 합침(replaceMgPart). 승인했던 구성안이면 다시 확인 전(draft)으로
  */
 export async function adoptOutlineAlternative(uid: string, raw: { out: unknown; frame: FrameChoice; request?: string; sources?: DraftSources; part?: string; model?: string; version: string | null }): Promise<ReportDraftState> {
+  const unitId = unitOf(uid);
+  if (unitId) return adoptUnitAlternative(unitId, raw);
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const mg = Boolean(raw?.part);
   const c = cleanFrameChoice(raw?.frame, mg);
@@ -488,6 +498,9 @@ export async function adoptOutlineAlternative(uid: string, raw: { out: unknown; 
 
 /** 짜임 고르기 「2025 예시 절」 목록(이 카드 트랙의 2025 보고서 절 — 같은 사업·지표 먼저, 제목만) */
 export async function listOutlineExamples(uid: string): Promise<{ ok: true; mg: boolean; items: ExampleItem[] } | { ok: false; message: string }> {
+  // 지표 초안은 2025 예시 절(공통 지식 조각)을 쓰지 않음(D8) — 보기 판정만 하고 빈 목록
+  const unitId = unitOf(uid);
+  if (unitId) return unitGate(unitId, false).then((g) => (g.ok ? { ok: true as const, mg: true, items: [] } : g));
   await requireUser("/reports/cards");
   const supabase = await createClient();
   const { data: card } = await supabase.from("cards").select("eval_unit_id").eq("uid", uid).maybeSingle();
@@ -528,6 +541,8 @@ async function loadOutline(uid: string) {
  * 승인했던 구성안을 고치면 다시 확인 전(draft)으로.
  */
 export async function saveReportOutline(uid: string, change: { edit: CompositionEdit } | { fit: true }): Promise<ReportDraftState> {
+  const unitId = unitOf(uid);
+  if (unitId) return saveUnitOutline(unitId, change);
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const o = await loadOutline(uid);
   if (!o.ok) return o;
@@ -558,6 +573,8 @@ async function saveMgOutline(uid: string, o: Extract<Awaited<ReturnType<typeof l
 
 /** 미리보기(저장 안 함): 편집을 적용한 구성안의 판면·예산·판면 HTML·경고 — 고치는 동안 왼쪽 구성안 판면과 블록 높이를 바로 다시 그림 */
 export async function previewReportOutline(uid: string, edit: CompositionEdit): Promise<{ ok: true; view: OutlineView; notes: string[] } | { ok: false; message: string }> {
+  const unitId = unitOf(uid);
+  if (unitId) return previewUnitOutline(unitId, edit);
   const o = await loadOutline(uid);
   if (!o.ok) return o;
   const r = o.outline.mg ? applyMgCompositionEdit(o.outline, edit, o.hayKey) : applyCompositionEdit(o.outline, edit, undefined, o.hayKey);
@@ -566,6 +583,8 @@ export async function previewReportOutline(uid: string, edit: CompositionEdit): 
 
 /** 도식 목록(블록 pos의 도식 바꾸기 또는 pos 뒤에 더하기): 모양마다 고를 수 있는지·판면 차이 */
 export async function outlineShapeChoices(uid: string, edit: CompositionEdit, target: { pos: number; mode: "change" | "add" }): Promise<{ ok: true; choices: ShapeChoice[] } | { ok: false; message: string }> {
+  const unitId = unitOf(uid);
+  if (unitId) return unitShapeChoices(unitId, edit, target);
   const o = await loadOutline(uid);
   if (!o.ok) return o;
   const pos = Math.max(0, Math.min((edit.blocks?.length ?? 1) - 1, Math.round(Number(target.pos) || 0)));
@@ -588,6 +607,8 @@ export async function getOutlineCatalog(mg = false): Promise<OutlineCatalog & { 
  * revise = 「자료 반영 고치기」로 보냄(작업 종류 이름만 — 쓰는 방법은 같음). 2026-11-06부터 시작만 하고 requestId(lib/ai/background.ts)
  */
 export async function approveReportOutline(uid: string, opts?: { pick?: DraftPick; request?: string; revise?: boolean }): Promise<ReportDraftState> {
+  const unitId = unitOf(uid);
+  if (unitId) return approveUnitOutline(unitId, opts);
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const o = await loadOutline(uid);
   if (!o.ok) return o;
@@ -603,4 +624,251 @@ export async function approveReportOutline(uid: string, opts?: { pick?: DraftPic
   const plan: Composition = pick ? { ...o.outline, sources: sourcesOf(p) } : o.outline;
   // 시작만 하고 돌려줌(집필·저장은 after — 작업 종류 plan·revise는 진행 표시 이름만 다름)
   return writeDraft(p, plan, revise, opts?.revise ? "revise" : "plan");
+}
+
+// ---------------------------------------------------------------------------
+// 평가구분 지표 초안의 구성안(주체 열쇠 unit:<지표 id> — app/(app)/evals/prepare-unit.ts). 카드 함수 맨 앞의 분기가 여기로 넘김.
+// 경영관리 경로와 같은 정리·점검(cleanMgComposition·addMgDataBlocks·replaceMgPart·applyMgCompositionEdit)에 -ev 묶음·지표 재료 글·상한(evLimits)·한 쪽 높이(판형 환산)를 넘김.
+// 형제 짜임·최종 점검표·공통 지식·2025 예시 절(공통 지식 조각)은 쓰지 않음(D8). 저장은 eval_unit_drafts(updated_at 조건 — 확정 중이면 0행)
+
+type UnitOutline = Extract<Awaited<ReturnType<typeof loadUnitOutline>>, { ok: true }>;
+
+/** 지표 구성안에서 고르는 짜임 — 이야기 틀·구성 패턴만(2025 예시 절은 공통 지식 조각이라 지표에는 없음) */
+function unitFrameInput(f: FrameChoice): { ok: true; input: FrameInput; frame: FrameChoice } | { ok: false; message: string } {
+  if (f.example) return { ok: false, message: "지표 초안에는 2025 예시 절 고르기가 없습니다 — 이야기 틀·구성 패턴으로 골라 주세요." };
+  return { ok: true, input: { pattern: f.pattern ? patternOf(f.pattern) : null }, frame: f };
+}
+
+/** 지표 구성안 한 번(전체 또는 절 하나 — AI, 저장 안 함). 도식 후보는 지표 재료 카드·자료 파일 글에서 */
+function callUnitOutline(p: UnitPrepared, o: { memo?: string; part?: MgPartRedo }) {
+  const hints = sectionHints(p.card.data, [], p.files, p.lens, p.actuals, p.year, mgHintOptions(p.mg));
+  return callReportOutlineMg({ card: p.card.data, ctx: p.mg, year: p.year, files: p.files, lens: p.lens, actuals: p.actuals, hints, engine: p.unit.engine, ...(o.memo !== undefined ? { memo: o.memo } : {}), ...(o.part ? { part: o.part } : {}) });
+}
+
+/** 구성안 행 쓰기(saveOutlineRow의 지표판 — 승인했던 구성안은 다시 확인 전) */
+const saveUnitOutlineRow = (supabase: Prepared["supabase"], unitId: string, year: number, composition: Composition, warnings: string[], model: string | null, base: string | null) =>
+  saveUnitDraft(supabase, unitId, year, { outline: composition, outline_status: "draft", outline_warnings: warnings, outline_model: model, outline_at: new Date().toISOString(), outline_approved_by: null, outline_approved_at: null }, base);
+
+/** 다시 짠 절 답 → 지금 지표 구성안에 합침(mgPartMerge의 지표판 — 상한 evLimits·한 쪽 높이, 형제 겹침 점검 없음) */
+function unitPartMerge(p: UnitPrepared, o: UnitOutline, out: MgOutlineOutput, key: string, story: MgMainStory | undefined, frame: OutlineFrame | undefined) {
+  const limits = p.unit.engine.limits;
+  const { hayKey, known } = evidenceOf(p.card.data, p.known, p.quoteOnly);
+  const cleaned = cleanMgComposition(out, hayKey, known, { indicator: p.mg.indicator, prior: p.mg.prior, axis: o.outline.mg?.axis ?? "", files: p.files, ...(p.mg.pageMm ? { pageMm: p.mg.pageMm } : {}) }, limits);
+  const merged = replaceMgPart(o.outline, cleaned.composition, key, { story, frame }, limits);
+  const data = merged.changed ? addMgDataBlocks(merged.composition, p.mg.pages, key, p.mg.pageMm ?? undefined, limits) : { composition: merged.composition, notes: [] };
+  const r = { ...merged, composition: data.composition };
+  const newMaterialWarnings = cleaned.warnings.filter((w) => w.startsWith("재료:"));
+  const chipWarnings = cleaned.warnings.filter((w) => w.startsWith("갈래:"));
+  return { r, newMaterialWarnings, dataNotes: data.notes, warnings: [...o.materialWarnings, ...newMaterialWarnings, ...chipWarnings, ...data.notes, ...mgCompositionIssues(r.composition, mgPdcaSkeleton(p.card.data))] };
+}
+
+async function runUnitReportOutline(unitId: string, sources: DraftSources | undefined, memo: string | undefined, pick: string | FrameChoice | undefined): Promise<ReportDraftState> {
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  const c = cleanFrameChoice(typeof pick === "string" ? { story: pick } : pick, false);
+  if (!c.ok) return c;
+  const p = await prepareUnitDraft(unitId, sources);
+  if (!p.ok) return p;
+  const b = await beginUnitJob(p, "outline");
+  if (!b.ok) return b;
+  return launchUnitJob(b, STARTED_OUTLINE, async ({ ai, p: jp }) => {
+    const t0 = Date.now();
+    try {
+      const oc = await callUnitOutline(jp, { memo: memo?.slice(0, 500) });
+      await ai.finish({ status: "ok", model: modelOf(oc), usage: oc.usage, timings: { call: Date.now() - t0 } });
+      const limits = jp.unit.engine.limits;
+      const { hayKey, known: numbers } = evidenceOf(jp.card.data, jp.known, jp.quoteOnly);
+      // 평가 항목(평가내용·착안사항 — 지표 설정), 절 성과 재료(확정 매칭 원장의 성과 줄)
+      const cleaned = cleanMgComposition(oc.output, hayKey, numbers, { indicator: jp.mg.indicator, prior: jp.mg.prior, outcomes: ledgerOutcomeItems(jp.card.data, cleanLine, Infinity), files: jp.files, items: jp.mg.items, ...(jp.mg.pageMm ? { pageMm: jp.mg.pageMm } : {}) }, limits);
+      const data = addMgDataBlocks(cleaned.composition, jp.mg.pages, undefined, jp.mg.pageMm ?? undefined, limits);
+      const composition: Composition = { ...data.composition, memo: (memo ?? "").slice(0, 500), module: 1, head: "all", sources: unitCompositionSources(jp) };
+      const warnings = [...cleaned.warnings, ...data.notes, ...mgItemIssues(composition, jp.mg.items ?? [], { evals: jp.mg.evals, taskNo: jp.mg.taskNo }), ...mgCompositionIssues(composition, mgPdcaSkeleton(jp.card.data))];
+      const saved = await saveUnitOutlineRow(jp.supabase, unitId, jp.year, composition, warnings, modelLabel(oc), jp.base);
+      if (!saved.ok) {
+        if (!saved.conflict) console.error("runUnitReportOutline save", saved.message);
+        return { ok: false, message: saved.conflict ? saved.message : "구성안을 저장하지 못했습니다(권한을 확인해 주세요)." };
+      }
+      const parts = composition.mg?.parts ?? [];
+      return { ok: true, message: `구성안을 만들었습니다(평가내용 ${[...new Set(parts.map((x) => x.evalNo))].join("·") || "—"} · 절 ${parts.length}개 · 블록 ${composition.blocks.length}개 · 재료 ${composition.materials.length}개) — 절과 블록을 확인하고 고친 뒤 「승인하고 집필」을 눌러 주세요.` };
+    } catch (e) {
+      return { ok: false, message: await logAiError(ai, "report_outline", e) };
+    }
+  });
+}
+
+async function regenerateUnitPart(unitId: string, key: string, pick: string | FrameChoice, request?: string): Promise<ReportDraftState> {
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  const c = cleanFrameChoice(typeof pick === "string" ? { story: pick } : pick, true);
+  if (!c.ok) return c;
+  const req = requestText(request);
+  if (isEmptyFrame(c.frame) && !req) return { ok: false, message: "다시 짤 짜임(이야기 틀·구성 패턴)이나 요청 글을 골라 주세요." };
+  const o = await loadUnitOutline(unitId);
+  if (!o.ok) return o;
+  const loaded = unitFrameInput(c.frame);
+  if (!loaded.ok) return loaded;
+  const f = loaded.frame;
+  const story = isMgMainStory(f.story) ? f.story : undefined;
+  const redo = o.outline.mg ? mgPartRedo(o.outline, key, story, loaded.input) : null;
+  if (!redo) return { ok: false, message: "구성안에 없는 절입니다. 화면을 새로 고친 뒤 다시 골라 주세요." };
+  const p = await prepareUnitDraft(unitId, unitOutlineSources(o.outline));
+  if (!p.ok) return p;
+  const b = await beginUnitJob(p, "part", `${p.mode}+절${frameTag(f)}`);
+  if (!b.ok) return b;
+  return launchUnitJob(b, `「${mgPartLabel(redo.part)}」 절을 다시 짜기 시작했습니다 — 다른 화면으로 가도 서버에서 끝까지 짭니다.`, async ({ ai, p: jp }) => {
+    const t0 = Date.now();
+    try {
+      const oc = await callUnitOutline(jp, { part: redo, memo: req });
+      await ai.finish({ status: "ok", model: modelOf(oc), usage: oc.usage, timings: { call: Date.now() - t0 } });
+      const { r, warnings } = unitPartMerge(jp, o, oc.output, key, story, outlineFrameOf(f, req));
+      if (!r.changed) return { ok: false, message: r.notes.join(" ") };
+      const saved = await saveUnitOutlineRow(jp.supabase, unitId, jp.year, r.composition, warnings, modelLabel(oc), o.version);
+      if (!saved.ok) {
+        if (!saved.conflict) console.error("regenerateUnitPart save", saved.message);
+        return { ok: false, message: saved.conflict ? saved.message : "구성안을 저장하지 못했습니다(권한을 확인해 주세요)." };
+      }
+      const n = r.composition.blocks.filter((x) => x.at === key).length;
+      const how = story && !f.pattern ? `「${story}」 틀로` : `고른 짜임(${frameLabel(f) || "요청 글"})으로`;
+      return { ok: true, message: `「${mgPartLabel(redo.part)}」 절을 ${how} 다시 짰습니다(블록 ${n}개 — 다른 절은 그대로).${r.notes.length ? ` ${r.notes.join(" ")}` : ""} 확인하고 「승인하고 집필」을 눌러 주세요.` };
+    } catch (e) {
+      return { ok: false, message: await logAiError(ai, "report_outline", e) };
+    }
+  });
+}
+
+async function unitAlternatives(unitId: string, raw: { alts: FrameChoice[]; request?: string; sources?: DraftSources; part?: string }): Promise<OutlineAltsStart> {
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  if (!raw?.part) return { ok: false, message: "지표 초안은 절마다 여러 안을 만듭니다 — 구성안의 절 목록에서 「짜임 고르기」를 눌러 주세요." };
+  const ca = cleanAltChoices(raw?.alts, true);
+  if (!ca.ok) return ca;
+  const request = requestText(raw?.request);
+  const key = String(raw.part);
+  const o = await loadUnitOutline(unitId);
+  if (!o.ok) return o;
+  const part = o.outline.mg?.parts.find((x) => x.key === key);
+  if (!part) return { ok: false, message: "구성안에 없는 절입니다. 화면을 새로 고친 뒤 다시 골라 주세요." };
+  const redos: Array<{ redo: MgPartRedo; frame: FrameChoice; story?: MgMainStory }> = [];
+  for (const [k, f0] of ca.alts.entries()) {
+    const l = unitFrameInput(f0);
+    if (!l.ok) return l;
+    const story = isMgMainStory(l.frame.story) ? l.frame.story : undefined;
+    const redo = mgPartRedo(o.outline, key, story, { ...l.input, alt: altContext(ca.alts, k) });
+    if (!redo) return { ok: false, message: "구성안에 없는 절입니다." };
+    redos.push({ redo, frame: l.frame, story });
+  }
+  const p = await prepareUnitDraft(unitId, unitOutlineSources(o.outline));
+  if (!p.ok) return p;
+  const b = await beginUnitJob(p, "alts", `${p.mode}+절+${ca.alts.length}안`, ca.alts.length);
+  if (!b.ok) return b;
+  const started = launchUnitJob(b, STARTED_ALTS, async ({ job, p: jp }) => {
+    const views = await Promise.all(
+      redos.map(async ({ redo, frame, story }, k): Promise<OutlineAltView & { sig: string | null }> => {
+        const req = job.reqs[k];
+        const label = frameLabel(frame);
+        const t0 = Date.now();
+        try {
+          const oc = await callUnitOutline(jp, { part: redo, memo: request });
+          await req.finish({ status: "ok", model: modelOf(oc), usage: oc.usage, timings: { call: Date.now() - t0 } });
+          const { r, newMaterialWarnings, dataNotes } = unitPartMerge(jp, o, oc.output, key, story, frameRecord(frame, request) ?? (request ? { request } : undefined));
+          if (!r.changed) return { no: k + 1, label, frame, ok: false, error: r.notes.join(" "), sig: null };
+          const meta = r.composition.mg!;
+          const sub: Composition = { ...r.composition, blocks: r.composition.blocks.filter((x) => x.at === key), mg: { ...meta, parts: meta.parts.filter((x) => x.key === key) } };
+          const np = sub.mg!.parts[0];
+          return {
+            no: k + 1,
+            label,
+            frame,
+            ok: true,
+            out: oc.output,
+            model: modelLabel(oc),
+            sec: Math.round((Date.now() - t0) / 1000),
+            story: storyLabel(np?.story ?? "", np?.subStory) || "—",
+            message: np?.why ?? "",
+            blocks: blockRows(sub.blocks),
+            fit: { total: 0, budget: 0 },
+            warnings: [...newMaterialWarnings, ...dataNotes, ...mgCompositionIssues(sub)],
+            materials: new Set(sub.blocks.flatMap((x) => x.materials)).size,
+            need: sub.materials.filter((m) => m.kind === "need" && sub.blocks.some((x) => x.materials.includes(m.id))).length,
+            sheetHtml: mgSheetHtml(sub),
+            sig: altSignature(sub.blocks, np?.story ?? "", np?.subStory ?? ""),
+          };
+        } catch (e) {
+          return { no: k + 1, label, frame, ok: false, error: await logAiError(req, "report_outline", e), sig: null };
+        }
+      }),
+    );
+    const data: OutlineAltsResult = { ok: true, version: o.version, css: REPORT_CSS + SHEET_CSS, mg: true, partLabel: mgPartLabel(part), dropped: ca.dropped, alts: withDuplicates(views), req: { request, part: key } };
+    return { ok: true, message: DONE_ALTS, data };
+  });
+  return { ok: true, message: started.message, requestId: b.job.requestId };
+}
+
+async function adoptUnitAlternative(unitId: string, raw: { out: unknown; frame: FrameChoice; request?: string; sources?: DraftSources; part?: string; model?: string; version: string | null }): Promise<ReportDraftState> {
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  if (!raw?.part) return { ok: false, message: "지표 초안은 절마다 여러 안을 고릅니다." };
+  const c = cleanFrameChoice(raw?.frame, true);
+  if (!c.ok) return c;
+  const request = requestText(raw?.request);
+  const key = String(raw.part);
+  const o = await loadUnitOutline(unitId);
+  if (!o.ok) return o;
+  if (o.version !== raw.version) return { ok: false, message: UNIT_DRAFT_CONFLICT_MSG };
+  const parsed = mgOutlineOutSchema().safeParse(raw?.out);
+  if (!parsed.success) return { ok: false, message: "고른 안을 읽지 못했습니다. 여러 안을 다시 만들어 주세요." };
+  const loaded = unitFrameInput(c.frame);
+  if (!loaded.ok) return loaded;
+  const p = await prepareUnitDraft(unitId, unitOutlineSources(o.outline));
+  if (!p.ok) return p;
+  const f = loaded.frame;
+  const story = isMgMainStory(f.story) ? f.story : undefined;
+  const { r, warnings } = unitPartMerge(p, o, parsed.data, key, story, frameRecord(f, request) ?? (request ? { request } : undefined));
+  if (!r.changed) return { ok: false, message: r.notes.join(" ") };
+  const model = await recordedUnitModel(p.supabase, { userId: p.me.id, unitId, feature: "report_outline" }, raw?.model);
+  const saved = await saveUnitOutlineRow(p.supabase, unitId, p.year, r.composition, warnings, model, o.version);
+  if (!saved.ok) return { ok: false, message: saved.conflict ? saved.message : "구성안을 저장하지 못했습니다(권한을 확인해 주세요)." };
+  refreshUnit(unitId);
+  const np = r.composition.mg?.parts.find((x) => x.key === key);
+  return { ok: true, message: `「${np ? mgPartLabel(np) : key}」 절을 고른 안(${frameLabel(f) || "AI가 다르게"})으로 바꿨습니다(블록 ${r.composition.blocks.filter((x) => x.at === key).length}개 — 다른 절은 그대로). 확인하고 「승인하고 집필」을 눌러 주세요.` };
+}
+
+async function saveUnitOutline(unitId: string, change: { edit: CompositionEdit } | { fit: true }): Promise<ReportDraftState> {
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  const o = await loadUnitOutline(unitId);
+  if (!o.ok) return o;
+  if ("fit" in change) return { ok: false, message: "지표 구성안은 판면을 어림하지 않습니다(분량은 배정 쪽수와 견줘 경고만 합니다)." };
+  const r = applyMgCompositionEdit(o.outline, change.edit, o.hayKey, o.limits);
+  if (!r.composition.blocks.length) return { ok: false, message: "블록을 모두 뺄 수는 없습니다." };
+  const saved = await saveUnitDraft(o.supabase, unitId, o.year, { outline: r.composition, outline_status: "draft", outline_warnings: [...o.materialWarnings, ...mgCompositionIssues(r.composition, mgPdcaSkeleton(o.card))], outline_approved_by: null, outline_approved_at: null }, o.version);
+  if (!saved.ok) return { ok: false, message: saved.conflict ? saved.message : "구성안을 저장하지 못했습니다(권한을 확인해 주세요)." };
+  refreshUnit(unitId);
+  return { ok: true, message: `구성안을 고쳤습니다(절 ${r.composition.mg?.parts.length ?? 0}개 · 블록 ${r.composition.blocks.length}개).${r.notes.length ? ` 바꾸지 않은 것: ${r.notes.join(" · ")}` : ""}` };
+}
+
+async function previewUnitOutline(unitId: string, edit: CompositionEdit): Promise<{ ok: true; view: OutlineView; notes: string[] } | { ok: false; message: string }> {
+  const o = await loadUnitOutline(unitId, false);
+  if (!o.ok) return o;
+  const r = applyMgCompositionEdit(o.outline, edit, o.hayKey, o.limits);
+  return { ok: true, view: outlineView(r.composition, o.ctx.module, o.ctx.head, [...o.materialWarnings], mgPdcaSkeleton(o.card)), notes: r.notes };
+}
+
+async function unitShapeChoices(unitId: string, edit: CompositionEdit, target: { pos: number; mode: "change" | "add" }): Promise<{ ok: true; choices: ShapeChoice[] } | { ok: false; message: string }> {
+  const o = await loadUnitOutline(unitId, false);
+  if (!o.ok) return o;
+  const pos = Math.max(0, Math.min((edit.blocks?.length ?? 1) - 1, Math.round(Number(target.pos) || 0)));
+  // 판면 어림이 없어 판면 차이를 보이지 않음(0 — 경영관리와 같음)
+  return { ok: true, choices: shapeChoices(o.outline, edit, { pos, mode: target.mode === "add" ? "add" : "change" }, o.ctx.module, o.ctx.head).map((x) => ({ ...x, deltaMm: 0 })) };
+}
+
+async function approveUnitOutline(unitId: string, opts?: { pick?: DraftPick; request?: string; revise?: boolean }): Promise<ReportDraftState> {
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  const o = await loadUnitOutline(unitId);
+  if (!o.ok) return o;
+  const pick = readPick(opts?.pick);
+  // 구성안을 만들 때 쓴 자료 파일 ∪ 지금 고른 자료 − 뺀 자료(저장된 근거 중 그 뒤 지운 것은 빼고 씀)
+  const saved = unitFileIds(o.outline.sources);
+  const merged = mergeUnitPick(saved, pick);
+  const p = await prepareUnitDraft(unitId, { card: merged.ids, report: [] }, pick ? { loose: { card: saved, report: [] } } : {});
+  if (!p.ok) return p;
+  const added = new Set(merged.added);
+  const revise: PlanRevise = { added: p.unit.files.filter((f) => added.has(f.id)).map((f) => f.name), request: requestText(opts?.request) };
+  const plan: Composition = pick ? { ...o.outline, sources: unitCompositionSources(p) } : o.outline;
+  return writeUnitDraft(p, plan, revise, opts?.revise ? "revise" : "plan");
 }

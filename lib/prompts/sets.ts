@@ -16,6 +16,7 @@ import { MG_OUTLINE_PROMPT_SPEC, mgOutlineOutSchema } from "../reports/mg-outlin
 import { UNIT_AI_PROMPT_SPEC, unitAiOutSchema } from "../reports/unit-parts-ai.ts";
 import { RULES_DIGEST_PROMPT_SPEC, rulesDigestSchema } from "../knowledge/rules-digest.ts";
 import { KB_MG_SECTIONS } from "../knowledge/kb-sections.ts";
+import { EV_BLOCK_PROMPT_SPEC, EV_DRAFT_PROMPT_SPEC, EV_OUTLINE_PROMPT_SPEC } from "../evals/prompt-spec.ts";
 import { cachedPrompt, readPromptSet } from "./load.ts";
 import type { PromptSet, PromptSpec } from "./template.ts";
 
@@ -40,6 +41,10 @@ export const PROMPT_FEATURES: Record<string, PromptSpec> = {
   "report-draft-mg": MG_DRAFT_PROMPT_SPEC,
   "report-outline-mg": MG_OUTLINE_PROMPT_SPEC,
   "report-block-mg": BLOCK_EDIT_MG_PROMPT_SPEC,
+  // 평가구분 지표 초안(기관장평가·동반성장 — 경영관리 엔진, 평가구분 공용 일반 문구, 기관 지침은 요청 글 guide.*) — 경영관리 절 + 평가구분 절(lib/evals/prompt-spec.ts)
+  "report-draft-ev": EV_DRAFT_PROMPT_SPEC,
+  "report-outline-ev": EV_OUTLINE_PROMPT_SPEC,
+  "report-block-ev": EV_BLOCK_PROMPT_SPEC,
   // 경영관리 지표 단위 부분(카드 밖 표)의 문장 칸 채우기(R5c, 2026-10-16 — 지표당 1회)
   "report-unit-mg": UNIT_AI_PROMPT_SPEC,
   "match-knowledge": MATCH_PROMPT_SPEC,
@@ -82,6 +87,13 @@ export const reportDraftPromptsMg = set("report-draft-mg", (p) => mgDraftOutSche
 export const reportOutlinePromptsMg = set("report-outline-mg", (p) => mgOutlineOutSchema(p.schema));
 /** 경영관리 경평 초안 블록 고치기 — 주요사업과 같은 답 스키마, 블록 필드 설명은 경영관리 집필(report-draft-mg schema.md의 block.* — 표 모양이 든 variant 설명, 2026-10-12) */
 export const reportBlockPromptsMg = set("report-block-mg", (p) => ({ edit: blockEditSchema(p.schema, reportDraftPromptsMg().prompts.schema), ask: blockAskSchema(p.schema), shapes: blockShapesSchema(p.schema, reportDraftPromptsMg().prompts.schema) }));
+
+/** 평가구분 지표 초안 집필(경영관리 엔진 — 답 스키마도 경영관리 집필과 같음, 필드 설명만 report-draft-ev) */
+export const reportDraftPromptsEv = set("report-draft-ev", (p) => mgDraftOutSchema(p.schema));
+/** 평가구분 지표 초안 구성안(평가내용·대주제·절 + 절마다 블록·재료) */
+export const reportOutlinePromptsEv = set("report-outline-ev", (p) => mgOutlineOutSchema(p.schema));
+/** 평가구분 지표 초안 블록 고치기 — 블록 필드 설명은 report-draft-ev schema.md의 block.* */
+export const reportBlockPromptsEv = set("report-block-ev", (p) => ({ edit: blockEditSchema(p.schema, reportDraftPromptsEv().prompts.schema), ask: blockAskSchema(p.schema), shapes: blockShapesSchema(p.schema, reportDraftPromptsEv().prompts.schema) }));
 
 /** 경영관리 지표 단위 부분(지적사항 조치실적·전년 대비·성과분석 및 환류)의 AI 문장 칸 채우기(R5c — 행 열쇠·칸별 글) */
 export const reportUnitPromptsMg = set("report-unit-mg", (p) => unitAiOutSchema(p.schema));

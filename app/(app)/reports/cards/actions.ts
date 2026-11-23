@@ -10,11 +10,14 @@ import { readSection } from "../../../../lib/reports/section.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { DRAFT_LOCKED_MSG, type DraftSources, type ReportDraftState, prepareDraft, refresh } from "./draft-prepare.ts";
 import { writeDraft } from "./draft-write.ts";
+import { unitOf } from "../../evals/prepare-unit.ts";
 
 export type { DraftSources, ReportDraftState } from "./draft-prepare.ts";
 
 /** BP(우수사례) 표시 켜고 끄기 — 분석 문서 C-5: BP는 사람이 고름. 그 카드를 고칠 수 있는 사람(RLS) */
 export async function setReportSectionBp(uid: string, bp: boolean): Promise<ReportDraftState> {
+  // 지표 초안(unit:<지표 id>)에는 BP(우수사례 — 주요사업 소항목 표시)가 없음
+  if (unitOf(uid)) return { ok: false, message: "지표 초안에는 BP(우수사례) 표시가 없습니다." };
   const me = await requireUser("/reports/cards");
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const supabase = await createClient();
@@ -40,6 +43,8 @@ export async function setReportSectionBp(uid: string, bp: boolean): Promise<Repo
  * 호출 기록 ai_requests.feature = report_section. 2026-11-06부터 백그라운드 작업(시작만 하고 requestId — lib/ai/background.ts, 작업 종류 draft).
  */
 export async function runReportSectionDraft(uid: string, sources?: DraftSources): Promise<ReportDraftState> {
+  // 지표 초안은 경영관리 엔진이라 바로 만들기가 없음(구성안부터 — 경영관리 카드와 같음)
+  if (unitOf(uid)) return { ok: false, message: "지표 초안은 「구성안 만들기」로 시작합니다(평가내용·대주제·절을 먼저 정하고 승인한 뒤 집필)." };
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const p = await prepareDraft(uid, sources);
   if (!p.ok) return p;
@@ -53,6 +58,8 @@ export async function runReportSectionDraft(uid: string, sources?: DraftSources)
  * 읽기만 하는 조회라 부서 화면 보기에서도 막지 않음(카드는 RLS로 읽음)
  */
 export async function getReportSelectPreview(uid: string): Promise<number | null> {
+  // 지표 초안은 공통 지식을 쓰지 않음(D8) — 진행 줄의 「공통 지식」 자리 없음
+  if (unitOf(uid)) return null;
   await requireUser("/reports/cards");
   const supabase = await createClient();
   const { data: card } = await supabase.from("cards").select("id, eval_unit_id, data").eq("uid", uid).maybeSingle();

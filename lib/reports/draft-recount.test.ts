@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { Block } from "./blocks.ts";
 import { layoutBusiness, sheetsOf } from "./business-layout.ts";
 import { sheetHtml } from "./business-html.ts";
-import { SPEC_STRING_MAX, readDraftSpec, recountDraft, recountFailNote, recountUnknown, specIssue, unknownView, unknownWarnings } from "./draft-recount.ts";
+import { SPEC_STRING_MAX, evSourceIds, readDraftSpec, recountDraft, recountFailNote, recountUnknown, specIssue, unknownView, unknownWarnings } from "./draft-recount.ts";
 import { recheckMgSection } from "./mg-draft.ts";
 import type { MgPart } from "./mg-types.ts";
 import { type ReportSectionSpec, recheckSection, sectionText } from "./section.ts";
@@ -246,4 +246,26 @@ test("recountFailNote: 다시 세지 못한 과제 한 줄(막힘) — 없으면
   const note = recountFailNote([{ taskNo: "3-나" }, { taskNo: "5-가" }]) ?? "";
   assert.match(note, /^없는 숫자 확인 불가: 과제 2건\(3-나·5-가\)/);
   assert.equal(warningLevel(note), "block");
+});
+
+// ---------------------------------------------------------------------------
+// 평가구분 지표 초안(회차 3): 근거 목록 spec.ev·spec.sources의 eval
+
+test("evSourceIds: 자료 파일은 spec.sources의 eval만(중복 없이·순서대로), 매칭 원장은 spec.ev.cards(같은 id는 처음 것) — 카드 초안은 둘 다 빈 값", () => {
+  const s = {
+    ...richMg(),
+    sources: [{ kind: "eval", id: "f1", name: "가짜 계획.pdf" }, { kind: "card", id: "m1", name: "x" }, { kind: "eval", id: "f2", name: "y" }, { kind: "eval", id: "f1", name: "z" }],
+    ev: { cards: [{ id: "c1", rev: 3 }, { id: "c2", rev: 1, evalNo: 2 }, { id: "c1", rev: 9 }], pages: 8, guides: { kind: "a".repeat(64), unit: "b".repeat(64) } },
+  } as unknown as ReportSectionSpec;
+  assert.equal(specIssue(s), null, "근거 목록이 든 지표 초안은 모양 검사를 지남");
+  assert.deepEqual(evSourceIds(s), { files: ["f1", "f2"], cards: [{ id: "c1", rev: 3 }, { id: "c2", rev: 1, evalNo: 2 }] });
+  assert.deepEqual(evSourceIds(rich()), { files: [], cards: [] }, "카드 초안(ev 없음·card 자료)");
+});
+
+test("specIssue: spec.ev가 앱이 쓰는 꼴이 아니면 막힘, 없으면(카드 초안·옛 초안) 그대로 통과", () => {
+  assert.equal(specIssue(rich()), null);
+  assert.equal(specIssue(richMg()), null);
+  for (const ev of [null, [], "x", { cards: null }, { cards: [{ id: 1, rev: 1 }] }, { cards: [{ id: "c", rev: "1" }] }, { cards: [], pages: "8" }, { cards: [], guides: { kind: 1 } }, { cards: [{ id: "c", rev: 1, evalNo: "2" }] }]) {
+    assert.equal(specIssue({ ...richMg(), ev } as unknown as ReportSectionSpec), "초안 칸 「ev」의 형식이 앱이 쓰는 꼴과 다름", JSON.stringify(ev));
+  }
 });

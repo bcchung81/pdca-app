@@ -2,14 +2,17 @@
 // 계약: data/manual/dept-user/shots-plan-contract.md. 직접 실행하면 검증만 합니다: node scripts/e2e/shot-plan.mjs <계획.json | @경로>
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { EVAL_E2E_UNITS, EVAL_SHOT_MANAGER_KIND, VIEWS } from "./eval-plan.mjs";
 
-export const WHO = ["anon", "dept", "pmo", "admin"];
+export const WHO = ["anon", "dept", "pmo", "admin", "evalmgr"];
 export const BADGES = ["tl", "tr", "bl", "br"];
 /** 시험 계정(도구가 만들고 끝에 지움) — 이메일은 모두 pdca-shot- 로 시작(정리·남은 것 확인의 열쇠) */
 export const SHOT_USERS = {
   dept: { email: "pdca-shot-dept@kca.kr", role: "dept_user" },
   pmo: { email: "pdca-shot-pmo@kca.kr", role: "pmo" },
   admin: { email: "pdca-shot-admin@kca.kr", role: "admin" },
+  // 평가담당(동반성장) — 계획에 evals: true가 있을 때만 씀(부서 담당자 + 팀 + 평가담당 행)
+  evalmgr: { email: "pdca-shot-evalmgr@kca.kr", role: "dept_user" },
 };
 // 이 이름이 든 클릭은 데이터를 바꾸거나 메일·AI를 일으키므로 계획에서 거부(계약 §4). 「초안 열기」는 허용.
 // 「확인했습니다」(점검 확인)·「다른 모양」(AI 미리보기)·「자료 반영 고치기」·「…만들기」(AI 요청)·「다시 받기」(메일)·「…지우기」·「…바꾸기」·「…줄이기」·「되돌리기」도 거부,
@@ -270,7 +273,14 @@ export function validatePlan(plan, { fileExists, voice } = {}) {
       }
     }
   }
+  if ("evals" in plan && plan.evals !== true) errs.push("evals는 true여야 합니다(더미 지표·평가담당 시험 데이터를 만들고 끝에 지움)");
   if (!Array.isArray(plan.shots) || !plan.shots.length) return [...errs, "shots는 비어 있지 않은 배열이어야 합니다"];
+  // 장면마다 보기(opts.track)를 쓰는 계획: 쿠키가 다음 장면에 남으므로 로그인한 장면 모두에 적어야 함
+  if (plan.shots.some((s) => isObj(s?.[3]) && "track" in s[3])) {
+    plan.shots.forEach((s, i) => {
+      if (Array.isArray(s) && s[0] !== "anon" && !(isObj(s[3]) && "track" in s[3])) errs.push(`shots[${i}]: opts.track가 없습니다(장면마다 보기를 쓰는 계획은 로그인한 모든 장면에 적습니다 — 앞 장면의 쿠키가 남음)`);
+    });
+  }
   // 데이터를 쓰는 단계: fixtures 카드에만(upload·type은 화면 주소의 카드, seedInspection은 card) — 같은 카드·점검월 점검표는 한 번
   const seeded = new Set();
   plan.shots.forEach((s, i) => {
@@ -301,12 +311,14 @@ export function validatePlan(plan, { fileExists, voice } = {}) {
     if (!Array.isArray(s) || s.length < 3 || s.length > 4) return errs.push(`${at}: [who, path, name, opts?] 모양이어야 합니다`);
     const [who, path, name, opts] = s;
     if (!WHO.includes(who)) errs.push(`${at}: who는 ${WHO.join("·")} 중 하나여야 합니다 (${JSON.stringify(who)})`);
+    if (who === "evalmgr" && plan.evals !== true) errs.push(`${at}: evalmgr 계정은 계획에 evals: true가 있어야 만듭니다(평가담당 행·더미 지표)`);
     if (typeof path !== "string" || !path.startsWith("/")) errs.push(`${at}: path는 /로 시작하는 글이어야 합니다`);
     if (typeof name !== "string" || !/^[A-Za-z0-9._-]+$/.test(name)) errs.push(`${at}: name은 영문·숫자·._- 만 쓸 수 있습니다`);
     else if (names.has(name)) errs.push(`${at}: name 「${name}」이 겹칩니다`);
     else names.add(name);
     if (opts === undefined) return;
     if (!isObj(opts)) return errs.push(`${at}: opts는 객체여야 합니다`);
+    if ("track" in opts && !VIEWS.includes(opts.track)) errs.push(`${at}.track: ${VIEWS.join("·")} 중 하나여야 합니다 (${JSON.stringify(opts.track)})`);
     if ("click" in opts) errs.push(...checkClick(opts.click, `${at}.click`));
     if ("steps" in opts) {
       if (!Array.isArray(opts.steps)) errs.push(`${at}.steps: 배열이어야 합니다`);
@@ -424,6 +436,7 @@ export function planWrites(plan, period) {
   if (who.has("dept") || plan.assign?.length) accounts.push({ ...SHOT_USERS.dept, team: plan.team ?? "검사기획팀" });
   if (who.has("pmo") || inspections.length) accounts.push({ ...SHOT_USERS.pmo, team: null });
   if (who.has("admin")) accounts.push({ ...SHOT_USERS.admin, team: null });
+  if (who.has("evalmgr")) accounts.push({ ...SHOT_USERS.evalmgr, team: plan.team ?? "검사기획팀", evalKinds: [EVAL_SHOT_MANAGER_KIND] });
   const uniq = (xs) => [...new Map(xs.map((x) => [x.card, x])).values()];
   return {
     accounts,
@@ -436,6 +449,8 @@ export function planWrites(plan, period) {
     video: "video" in plan,
     ai,
     allowed,
+    // 평가구분 시험 데이터(계획에 evals: true — 없으면 이 키 자체가 없음)
+    ...(plan.evals === true ? { evals: { units: EVAL_E2E_UNITS.map((u) => u.id), kinds: [...new Set(EVAL_E2E_UNITS.map((u) => u.kind))], manager: { email: SHOT_USERS.evalmgr.email, kind: EVAL_SHOT_MANAGER_KIND } } } : {}),
   };
 }
 
@@ -446,7 +461,14 @@ export function formatWrites(w) {
   const list = (xs) => (xs.length ? xs.join(", ") : none);
   return [
     "운영 DB에 만들 것(실행하면 — 이번 --plan-only는 DB·브라우저에 닿지 않음):",
-    `- 계정 ${w.accounts.length}: ${list(w.accounts.map((a) => `${a.email}(${ROLE_KO[a.role]}${a.team ? ` · ${a.team}` : ""})`))}`,
+    `- 계정 ${w.accounts.length}: ${list(w.accounts.map((a) => `${a.email}(${ROLE_KO[a.role]}${a.team ? ` · ${a.team}` : ""}${a.evalKinds?.length ? ` · 평가담당 ${a.evalKinds.join("·")}` : ""})`))}`,
+    ...(w.evals
+      ? [
+          `- 평가구분 시험 지표(eval_units + eval_unit_settings) ${w.evals.units.length}: ${w.evals.units.join(", ")} — 시험 전용 번호대(운영 지표는 안 건드림)`,
+          `- 평가구분 설정 행(eval_kind_settings): ${w.evals.kinds.join("·")} — 그 해 행이 없을 때만 만듦`,
+          `- 평가담당(eval_managers): ${w.evals.manager.email} = ${w.evals.manager.kind}`,
+        ]
+      : []),
     `- 담당 지정(card_assignees) ${w.assign.length}: ${list(w.assign)}`,
     `- 작성본(card_versions): ${list(w.versions.map((v) => `${v.card} — 「${v.shot}」에서 ${v.via ? `「${v.via}」로 저장` : "글을 쳐 자동 저장"}(작성 중, 확정 안 함)`))}`,
     `- 점검표(inspections): ${list(w.inspections.map((x) => `${x.card} ${x.period} 보냄(sent) — 성과관리팀 시험 계정 이름, 「${x.shot}」`))}`,
@@ -459,6 +481,7 @@ export function formatWrites(w) {
     "운영 DB에서 지울 것(끝에 — 성공·실패와 무관, 계정 삭제보다 먼저. 시작 때도 이전 실행이 남긴 시험 계정 행이 있으면 먼저 지움):",
     `- 시험 계정(pdca-shot-*)이 만든 AI 결과·AI 기록·점검표·카드 전용 자료(행 + 파일)·작성본(작성 중·제출) — 판정은 작성자 id(ai_results·ai_requests는 user_id), 다른 사람 행은 안 지움${w.ai?.length ? ". AI 호출은 장면의 waitAi가 답을 본 뒤 정리됨(답 전에 끊기면 늦게 생긴 행이 남을 수 있어 다음 실행 시작 때 다시 지움)" : ""}`,
     "- fixtures 카드 자료 폴더에서 시작 때 없던, 어느 행도 가리키지 않는 파일(올리다 끊긴 것)",
+    ...(w.evals ? ["- 평가구분 시험 지표·설정 행·평가담당·권한 변경 기록(시험 계정 대상) — 시작 때도 남은 시험 지표(번호대 SG-9xx)가 있으면 먼저 지움"] : []),
     "- 담당 지정 → 계정. 끝에 「만든 것 / 지운 것 / 남은 것」 표(남은 것이 있으면 종료 코드 1)",
     "시작 전 멈춤 조건(하나라도 있으면 아무것도 만들지 않음):",
     `- ${w.fixtures.length ? w.fixtures.map((c) => `${c}: 작성본(${w.checkPeriods[0]} 또는 열린 것)·점검표(${w.checkPeriods.join("·")})·카드 전용 자료(전부)`).join(" / ") : "fixtures 없음 — 확인 안 함"}`,

@@ -19,7 +19,8 @@ import { buildTodoBoard } from "../../../lib/reports/todo-board.ts";
 import { originalFindings, type UnitChunk } from "../../../lib/reports/unit-parts-mg.ts";
 import { loadUnitPartSpecs } from "../../../lib/reports/unit-parts-queries.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
-import { getTrack } from "../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../lib/tracks/current.ts";
+import { CardTrackOnly } from "../../../components/shell/track-gate";
 
 export const metadata: Metadata = { title: "경평 초안 · 경평AI비서" };
 
@@ -31,6 +32,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 export default async function ReportsPage({ searchParams }: PageProps<"/reports">) {
   const me = await requireAtLeast("pmo", "/reports");
   if (!me) return <NoAccess title="경평 초안" need="성과관리팀" />;
+  if (!(await getCardTrack())) return <CardTrackOnly title="경평 초안" />;
   // 트랙(2026-10-09 R3): 주요사업 = 사업 × 부서, 경영관리 = 지표 × 부서 — 같은 틀, 데이터만 가름
   const track = await getTrack();
   const mg = track === "경영관리";

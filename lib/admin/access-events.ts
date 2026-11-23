@@ -1,6 +1,6 @@
 // 권한 변경 기록(access_events) 화면용 순수 함수: action 한국어 이름·detail 한 줄 요약·거르기 값 검사.
 // detail은 사용자 값이 섞일 수 있는 jsonb라 문자열로만 다룸(화면은 React 기본 이스케이프로 그림, HTML로 넣지 않음).
-// action 목록 출처: 20260930120000·20261116120000·20261117170000 마이그레이션, lib/users/service.ts(user_added·ban_failed).
+// action 목록 출처: 20260930120000·20261116120000·20261117170000·20261123100000(평가담당) 마이그레이션, lib/users/service.ts(user_added·ban_failed).
 
 export const ACTION_LABEL: Record<string, string> = {
   user_added: "계정 만들기",
@@ -11,6 +11,8 @@ export const ACTION_LABEL: Record<string, string> = {
   unassigned: "담당 과제 해제",
   ban_failed: "사용 중지 반영 실패",
   card_purged: "카드 영구 삭제",
+  eval_manager_granted: "평가담당 지정",
+  eval_manager_revoked: "평가담당 해제",
 };
 
 /** 모르는 action은 원래 이름 그대로 */
@@ -65,6 +67,8 @@ export function summarizeDetail(action: string, detail: unknown, lookup: Summary
     parts.push(d.active === true ? "재개 중 로그인 차단 해제 실패" : "로그인 차단 실패");
     const msg = str(d.ban_error);
     if (msg) parts.push(msg);
+  } else if (action === "eval_manager_granted" || action === "eval_manager_revoked") {
+    parts.push(`평가구분 ${str(d.kind) || "—"}`);
   } else if (action === "card_purged") {
     const no = str(d.task_no);
     const title = str(d.title);

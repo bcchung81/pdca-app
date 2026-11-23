@@ -8,6 +8,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pickTestCard } from "./pick-card.mjs";
 import { guardProduction } from "../lib/db-target.ts";
+import { runEvalScenarios } from "./evals.mjs";
 
 guardProduction("e2e");
 
@@ -144,6 +145,37 @@ const PMO = "pdca-e2e-pmo@kca.kr";
 const ADMIN = "pdca-e2e-admin@kca.kr";
 const YEAR = 2026;
 const period = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit" }).format(new Date()).slice(0, 7);
+// 평가구분(기관장평가·동반성장) 시나리오(evals.mjs) — 평소 흐름 끝에 이어서 돌고, --evals-only면 그것만(시험 카드·보고서를 건드리지 않음)
+const evalCtx = {
+  admin,
+  check,
+  text,
+  login,
+  call,
+  ensureUser,
+  deleteUser,
+  userClient: async (email) => {
+    const c = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, { auth: { persistSession: false } });
+    const { data } = await admin.auth.admin.generateLink({ type: "magiclink", email });
+    const { error } = await c.auth.verifyOtp({ token_hash: data.properties.hashed_token, type: "magiclink" });
+    if (error) throw new Error(error.message);
+    return c;
+  },
+  actionNames: () => {
+    ACTION = readActions();
+    return Object.keys(ACTION);
+  },
+};
+if (process.argv.includes("--evals-only")) {
+  try {
+    await runEvalScenarios(evalCtx);
+  } catch (e) {
+    failures++;
+    console.error(e);
+  }
+  console.log(failures ? `실패 ${failures}` : "모두 통과");
+  process.exit(failures ? 1 : 0);
+}
 let restore = null;
 try {
   await ensureUser(DEPT, "dept_user", "검사기획팀");
@@ -629,6 +661,9 @@ try {
     check("부서 보고서 화면: 자기 과제 배정 쪽수", text(mr2.html).includes("2.5쪽"));
     restore.outlineCreated = true;
   } else check("목차가 이미 있어 목차 시험은 건너뜀", true);
+
+  // ── 평가구분(기관장평가·동반성장): 보기 규칙·카드 화면 가드·역할별 권한 — 자기 시험 계정·더미 지표를 만들고 되돌림
+  await runEvalScenarios(evalCtx);
 } catch (e) {
   failures++;
   console.error(e);

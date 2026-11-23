@@ -13,7 +13,8 @@ import { versionLabel, versionStates, workspaceData } from "../../../lib/cards/v
 import { currentPeriod } from "../../../lib/cards/view.ts";
 import { monthLabel } from "../../../lib/format.ts";
 import { boardUnits } from "../../../lib/tracks/board-units.ts";
-import { getTrack } from "../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../lib/tracks/current.ts";
+import { CardTrackOnly } from "../../../components/shell/track-gate";
 import { withReturn } from "../../../lib/nav/return-to.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 
@@ -31,6 +32,7 @@ export default async function CardsPage({ searchParams }: PageProps<"/cards">) {
     const qs = new URLSearchParams(Object.entries(sp).flatMap(([k, v]) => (typeof v === "string" ? [[k, v]] : [])));
     redirect(`/my${qs.size ? `?${qs}` : ""}`);
   }
+  if (!(await getCardTrack())) return <CardTrackOnly title="과제 원장" />;
   const peekUid = one(sp.peek);
   // 트랙: 머리띠 전환(쿠키)이 정함 — 주요사업은 사업 3개, 경영관리는 지표 14개가 평가단위 칩
   const track = await getTrack();

@@ -10,6 +10,7 @@
     "lint": "eslint",
     "knowledge:ingest": "node scripts/knowledge/ingest.ts",
     "knowledge:add": "node --conditions=react-server --env-file-if-exists=.env.local scripts/knowledge/add.ts",
+    "evals:load": "node --conditions=react-server --env-file-if-exists=.env.local scripts/evals/load.ts",
     "knowledge:images": "node --conditions=react-server --env-file-if-exists=.env.local scripts/knowledge/images.ts",
     "knowledge:prune-images": "node --conditions=react-server --env-file-if-exists=.env.local scripts/knowledge/prune-images.ts",
     "storage:prune-orphans": "node --conditions=react-server --env-file-if-exists=.env.local scripts/storage/prune-orphans.ts",

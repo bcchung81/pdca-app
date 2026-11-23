@@ -2,6 +2,7 @@
 // 서버 액션은 시작만 하고(lib/ai/background.ts) AI 호출·검증·저장은 after()에서 돎. 화면은 GET 라우트(app/api/ai/requests)로 진행 상태를 읽고
 // 끝난 결과는 ai_results(app/api/ai/results)에서 받음. 여기는 서버(시작 전 중복 막기·라우트)와 화면(머리띠·대화 차례)이 함께 쓰는 판정·글만 둠.
 
+import { unitOfMode } from "../evals/subject.ts";
 import { AI_LIMITS } from "./request-log.ts";
 
 /**
@@ -71,6 +72,8 @@ export interface AiJob {
   /** 끝난 시각(모르면 null — 결과 행 시각이 아니라 호출 기록의 finished_at) */
   endAt: string | null;
   card: { uid: string; taskNo: string; title: string } | null;
+  /** 평가구분 지표 작업(card_id null + mode 앞머리 「unit:<지표 id>|」 — lib/evals/subject.ts)만: 지표 id·이름. 카드 작업에는 열쇠가 없음 */
+  unit?: { id: string; name: string } | null;
 }
 
 const one = <T>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
@@ -87,43 +90,46 @@ export function jobState(r: Pick<JobRow, "status" | "error" | "created_at" | "re
   return { state: "running", message: "" };
 }
 
-/** 호출 기록 행 → 화면 작업(작업 종류가 없거나 모르는 행은 null) */
-export function toAiJob(r: JobRow, now = Date.now()): AiJob | null {
+/** 호출 기록 행 → 화면 작업(작업 종류가 없거나 모르는 행은 null). 카드 없는 행의 mode 앞머리가 지표면 unit(이름은 unitNames, 모르면 id) */
+export function toAiJob(r: JobRow, now = Date.now(), unitNames?: ReadonlyMap<string, string>): AiJob | null {
   if (!isJobKind(r.job)) return null;
   const s = jobState(r, now);
   const c = one(r.card);
-  return { id: Number(r.id), kind: r.job, feature: r.feature, mode: r.mode, state: s.state, message: s.message, at: r.created_at, endAt: r.finished_at, card: c ? { uid: String(c.uid), taskNo: c.task_no, title: c.title } : null };
+  const job: AiJob = { id: Number(r.id), kind: r.job, feature: r.feature, mode: r.mode, state: s.state, message: s.message, at: r.created_at, endAt: r.finished_at, card: c ? { uid: String(c.uid), taskNo: c.task_no, title: c.title } : null };
+  const unitId = c ? null : unitOfMode(r.mode);
+  return unitId ? { ...job, unit: { id: unitId, name: unitNames?.get(unitId) ?? unitId } } : job;
 }
 
 /**
  * 같은 카드에서 같은 묶음 작업이 이미 도는가(시작 전 중복 막기 — 다른 탭·다른 PC에서 보낸 것 포함, 본인 기록만). rows = 이 사용자·이 카드의 작업 행(결과 끝맺음 포함).
- * 돌면 거절 글, 아니면 null
+ * 돌면 거절 글, 아니면 null. who = 글의 주체(평가구분 지표 작업은 「지표」 — 행은 그 지표의 mode 앞머리 행)
  */
-export function busyJobMessage(rows: Array<Pick<JobRow, "job" | "status" | "error" | "created_at" | "res">>, kind: JobKind, now = Date.now()): string | null {
+export function busyJobMessage(rows: Array<Pick<JobRow, "job" | "status" | "error" | "created_at" | "res">>, kind: JobKind, now = Date.now(), who: "과제" | "지표" = "과제"): string | null {
   const group = JOB_KINDS[kind].group;
   const running = rows.find((r) => isJobKind(r.job) && JOB_KINDS[r.job].group === group && jobState(r, now).state === "running");
   if (!running || !isJobKind(running.job)) return null;
-  return `이 과제의 「${JOB_KINDS[running.job].label}」 AI 작업이 아직 돌고 있습니다(다른 화면에서 보낸 것 포함). 끝난 뒤 다시 보내 주세요.`;
+  return `이 ${who}의 「${JOB_KINDS[running.job].label}」 AI 작업이 아직 돌고 있습니다(다른 화면에서 보낸 것 포함). 끝난 뒤 다시 보내 주세요.`;
 }
 
-/** 작업 화면 주소(경평 초안은 과제별 초안, 월간 점검은 점검 목록의 그 과제 옆 창(이번 달 — 점검월은 작업에 없음), 과제원장은 카드 전체 쪽 — 부서 담당자도 같은 주소로 염) */
-export function jobHref(j: Pick<AiJob, "kind" | "card">): string | null {
-  if (!j.card) return null;
+/** 작업 화면 주소(경평 초안은 과제별 초안, 월간 점검은 점검 목록의 그 과제 옆 창(이번 달 — 점검월은 작업에 없음), 과제원장은 카드 전체 쪽 — 부서 담당자도 같은 주소로 염, 평가구분 지표는 지표 화면) */
+export function jobHref(j: Pick<AiJob, "kind" | "card" | "unit">): string | null {
+  if (!j.card) return j.unit ? `/evals/${encodeURIComponent(j.unit.id)}` : null;
   const group = JOB_KINDS[j.kind].group;
   if (group === "report") return `/reports/cards/${j.card.uid}`;
   if (group === "inspect") return `/inspections?peek=${encodeURIComponent(j.card.uid)}`;
   return `/cards/${j.card.uid}`;
 }
 
-/** 작업 이름(「1-가 경평 초안 · 구성안 만들기」 · 「1-가 월간 점검 · AI 점검 초안」) */
-export function jobTitle(j: Pick<AiJob, "kind" | "card">): string {
+/** 작업 이름(「1-가 경평 초안 · 구성안 만들기」 · 「1-가 월간 점검 · AI 점검 초안」 · 평가구분 지표 「<지표 이름> 지표 초안 · 구성안 만들기」) */
+export function jobTitle(j: Pick<AiJob, "kind" | "card" | "unit">): string {
+  if (!j.card && j.unit) return `${j.unit.name} 지표 초안 · ${JOB_KINDS[j.kind].label}`;
   const group = JOB_KINDS[j.kind].group;
   const where = group === "report" ? "경평 초안" : group === "inspect" ? "월간 점검" : "과제원장";
   return [j.card?.taskNo, where].filter(Boolean).join(" ") + ` · ${JOB_KINDS[j.kind].label}`;
 }
 
 /** 끝 알림 글(「1-가 경평 초안 · 구성안 만들기가 끝났어요」 / 실패) */
-export function jobNotice(j: Pick<AiJob, "kind" | "card" | "state">): string {
+export function jobNotice(j: Pick<AiJob, "kind" | "card" | "unit" | "state">): string {
   return `${jobTitle(j)} — ${j.state === "ok" ? "끝났어요" : "실패했어요"}`;
 }
 

@@ -32,6 +32,10 @@ const SOURCES = [
   "lib/reports/mg-consistency.ts",
   "lib/reports/draft-recount.ts",
   "app/(app)/reports/cards/draft-write.ts",
+  "lib/evals/engine.ts",
+  "lib/evals/plan-check.ts",
+  "lib/evals/changed.ts",
+  "app/(app)/evals/prepare-unit.ts",
 ];
 
 /** 코드에 「머리: 」로 시작하는 글이 있지만 경고 앞머리가 아닌 것 — 다른 글의 일부(프롬프트 표 머리·올해 실적 아래 중첩 문구·지표 이름·「분량 보강」 경고 안 마디 등) */
@@ -52,9 +56,9 @@ test("앞머리 표: 경고를 만드는 코드의 모든 앞머리가 표에 �
   assert.deepEqual(missing, [], `warning-levels.ts WARNING_HEADS에 등급을 더하세요`);
 });
 
-test("앞머리 표: 코드에 없는 낡은 앞머리가 표에 남아 있지 않다(블록 정리 줄 머리 quotes·voices·case·define 제외)", () => {
+test("앞머리 표: 코드에 없는 낡은 앞머리가 표에 남아 있지 않다(블록 정리 줄 머리 quotes·voices·case·define 제외, 「재료 바뀜」은 changed.ts가 상수 CHANGED_HEAD로 붙여 글자 대조가 안 됨)", () => {
   const inCode = headsInCode();
-  const stale = Object.keys(WARNING_HEADS).filter((h) => !inCode.has(h) && !["quotes", "voices", "case", "define"].includes(h));
+  const stale = Object.keys(WARNING_HEADS).filter((h) => !inCode.has(h) && !["quotes", "voices", "case", "define", "재료 바뀜"].includes(h));
   assert.deepEqual(stale, []);
 });
 
@@ -77,6 +81,7 @@ test("등급: 사실·판면 문제는 block", () => {
     "카드 밖 부분 2쪽 넘침 — 어림 4쪽(앞 2 + 뒤 2)이 2025 3쪽보다 김",
     "지표 전체 12쪽이 작성분량 10쪽(±1쪽)보다 많음",
     "카드 밖 부분을 불러오지 못해 본문만 조판했습니다 — 오류",
+    "규정 분량 초과(어림): 평가내용 2(더미 평가내용) 어림 300mm(약 2.6쪽) — 규정 2쪽 대비 +28% — 쪽 수가 규정이라 블록·칸 글을 줄여 주세요.",
   ];
   for (const w of block) assert.equal(warningLevel(w), "block", w);
 });

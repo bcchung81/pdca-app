@@ -22,7 +22,8 @@ import { listMaterials, listReports, loadSubmitCards, loadTeamSubmitCards, openC
 import { DRAFT_STATE_LABEL, SUBMIT_OVER, type CardSubmitRow, type DraftState, type SubmitCard, missingLabel, submitBlockedReason, submitReadiness, withTeamCards } from "../../../../lib/reports/submission.ts";
 import { buildTodoBoard } from "../../../../lib/reports/todo-board.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
-import { getTrack } from "../../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../../lib/tracks/current.ts";
+import { CardTrackOnly } from "../../../../components/shell/track-gate";
 import { trackOfUnit } from "../../../../lib/tracks/index.ts";
 
 export const metadata: Metadata = { title: "경평 초안 · 경평AI비서" };
@@ -238,6 +239,7 @@ function OutlineContext({ rows, lead, unitWord }: { rows: OutlineCtxRow[]; lead:
 /** 부서 담당자 · 경평 초안 허브: 사업마다 근거 넣기 → 과제별 초안 → 확정(바로 승인 상태 — 2026-10-27), 성과관리팀 검토 메모·미해결 코멘트·사업 목차에서 내 자리 */
 export default async function MyReportPage({ searchParams }: PageProps<"/my/report">) {
   const user = await requireUser("/my/report");
+  if (!(await getCardTrack())) return <CardTrackOnly title="경평 초안" />;
   // 트랙(2026-10-09 R3): 머리띠에서 고른 트랙의 보고서·과제만(주요사업 사업 · 경영관리 지표)
   const track = await getTrack();
   const sp = await searchParams;

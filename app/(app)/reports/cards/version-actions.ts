@@ -10,6 +10,9 @@ import { createClient } from "../../../../lib/supabase/server.ts";
 import { loadMgRenumberCtx } from "../../../../lib/reports/mg-queries.ts";
 import { renumberDraftRow } from "../../../../lib/reports/mg-renumber.ts";
 import { refresh } from "./draft-prepare.ts";
+import { requireEvalManager } from "../../../../lib/evals/access.ts";
+import { EVAL_YEAR } from "../../../../lib/evals/kinds.ts";
+import { UNIT_CONFIRMED_MSG, refreshUnit, saveUnitDraft, unitGate, unitOf } from "../../evals/prepare-unit.ts";
 
 // 경평 초안 「판 기록」(2026-11-18 사용자 결정 3~6): 저장 직전 판(초안 + 구성안 — DB 트리거가 card_report_draft_versions에 남김) 목록과 고른 판으로 되돌리기.
 // 되돌리기는 판 내용을 saveDraftRow(updated_at 조건)로 쓰는 저장이라 트리거가 되돌리기 직전 판을 또 남김 — 되돌리기도 되돌릴 수 있음.
@@ -45,6 +48,8 @@ export type DraftVersionList =
 
 /** 이 과제·연도의 판 목록(최근 것부터, 본문 없이). 읽기 전용 보기(?team=)에서도 읽음 — 그때는 되돌리기 단추 대신 까닭 */
 export async function listDraftVersions(uid: string, year?: number): Promise<DraftVersionList> {
+  const unitId = unitOf(uid);
+  if (unitId) return listUnitDraftVersions(unitId, year);
   const y = Number.isInteger(year) ? Number(year) : thisYear();
   const s = await restoreScope(uid, y);
   if (!s) return { ok: false, message: "카드를 찾을 수 없습니다." };
@@ -78,6 +83,8 @@ export type RestoreDraftResult = { ok: true; version: string; message: string } 
  * 판 spec은 지금 읽기 검사(readSection·specIssue)를 지나야 씀. 보고서가 제출·승인이면 누구도 못 함(결정 5). 되돌리기 직전 판은 트리거가 남김(「되돌리기」 표시)
  */
 export async function restoreDraftVersion(uid: string, year: number, versionId: number, version: string): Promise<RestoreDraftResult> {
+  const unitId = unitOf(uid);
+  if (unitId) return restoreUnitDraftVersion(unitId, year, versionId, version);
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const y = Number(year);
   if (y !== thisYear()) return { ok: false, message: "올해 초안만 되돌립니다." };
@@ -104,5 +111,56 @@ export async function restoreDraftVersion(uid: string, year: number, versionId: 
     return saved.conflict ? { ok: false, conflict: true, message: "그사이 초안이 바뀌었습니다. 화면을 새로 고친 뒤 다시 골라 주세요." } : { ok: false, message: "되돌리지 못했습니다(권한·잠금을 확인해 주세요)." };
   }
   refresh(uid);
+  return { ok: true, version: saved.version, message: "고른 판으로 되돌렸습니다. 되돌리기 직전 판은 판 기록에 남았습니다." };
+}
+
+// ---------------------------------------------------------------------------
+// 평가구분 지표 초안의 판 기록·되돌리기(주체 열쇠 unit:<지표 id> — eval_unit_draft_versions, 20261123120000). 카드와 같은 판 목록·되돌리기 규칙에
+// 판정만 지표(읽기 = 평가구분 보기, 되돌리기 = 평가담당·관리자)이고, 확정이면 누구도(관리자도) 되돌리지 못함(서버 판정 — DB도 확정 중 쓰기는 0행)
+
+async function listUnitDraftVersions(unitId: string, year?: number): Promise<DraftVersionList> {
+  const y = Number.isInteger(year) ? Number(year) : EVAL_YEAR;
+  const gate = await unitGate(unitId, false);
+  if (!gate.ok) return gate;
+  const supabase = await createClient();
+  const [{ data: cur }, { data, error }] = await Promise.all([
+    supabase.from("eval_unit_drafts").select("updated_at, confirmed_at").eq("eval_unit_id", unitId).eq("year", y).maybeSingle(),
+    supabase.from("eval_unit_draft_versions").select(VERSION_LIST_COLS).eq("eval_unit_id", unitId).eq("year", y).order("id", { ascending: false }).limit(DRAFT_VERSION_KEEP),
+  ]);
+  if (error) {
+    console.error("listUnitDraftVersions", error.message);
+    return { ok: false, message: "판 기록을 읽지 못했습니다." };
+  }
+  const rows = (data ?? []) as DraftVersionListRow[];
+  const ids = [...new Set(rows.map((r) => r.replaced_by).filter((x): x is string => Boolean(x)))];
+  const { data: people } = ids.length ? await supabase.from("profiles").select("id, display_name, email").in("id", ids) : { data: [] as Array<{ id: string; display_name: string | null; email: string | null }> };
+  const nameOf = new Map((people ?? []).map((x: { id: string; display_name: string | null; email: string | null }) => [x.id, x.display_name || x.email || "—"]));
+  const canWrite = Boolean(await requireEvalManager(gate.evalKind));
+  const blocked =
+    y !== EVAL_YEAR ? "올해 초안만 되돌립니다." : (await previewWriteBlocked()) ? restoreBlockReason({ preview: true, active: true, locked: false, canWrite }) : !canWrite ? "이 지표 초안을 고칠 권한이 없어 되돌리기 단추가 없습니다(평가담당·관리자만)." : cur?.confirmed_at ? UNIT_CONFIRMED_MSG : null;
+  return { ok: true, year: y, version: cur?.updated_at ? String(cur.updated_at) : null, items: versionItems(rows, nameOf, gate.me.id), blocked, keep: DRAFT_VERSION_KEEP };
+}
+
+async function restoreUnitDraftVersion(unitId: string, year: number, versionId: number, version: string): Promise<RestoreDraftResult> {
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  const y = Number(year);
+  if (y !== EVAL_YEAR) return { ok: false, message: "올해 초안만 되돌립니다." };
+  const gate = await unitGate(unitId, true);
+  if (!gate.ok) return gate;
+  const supabase = await createClient();
+  const { data: cur } = await supabase.from("eval_unit_drafts").select("confirmed_at").eq("eval_unit_id", unitId).eq("year", y).maybeSingle();
+  if (cur?.confirmed_at) return { ok: false, message: UNIT_CONFIRMED_MSG };
+  if (!version) return { ok: false, conflict: true, message: "지금 초안의 판을 알 수 없습니다. 화면을 새로 고친 뒤 다시 골라 주세요." };
+  const { data: v, error } = await supabase.from("eval_unit_draft_versions").select(RESTORE_SELECT).eq("id", Number(versionId)).eq("eval_unit_id", unitId).eq("year", y).maybeSingle();
+  if (error) console.error("restoreUnitDraftVersion read", error.message);
+  if (!v) return { ok: false, message: "되돌릴 판을 찾지 못했습니다(30판이 넘어 정리됐을 수 있음). 판 기록을 새로 고쳐 주세요." };
+  const r = restoreRow(v);
+  if (!r.ok) return { ok: false, message: r.message };
+  const saved = await saveUnitDraft(supabase, unitId, y, r.row, version, "restore");
+  if (!saved.ok) {
+    if (!saved.conflict) console.error("restoreUnitDraftVersion save", saved.message);
+    return saved.conflict ? { ok: false, conflict: true, message: "그사이 초안이 바뀌었거나 확정되었습니다. 화면을 새로 고친 뒤 다시 골라 주세요." } : { ok: false, message: "되돌리지 못했습니다(권한·확정 여부를 확인해 주세요)." };
+  }
+  refreshUnit(unitId);
   return { ok: true, version: saved.version, message: "고른 판으로 되돌렸습니다. 되돌리기 직전 판은 판 기록에 남았습니다." };
 }

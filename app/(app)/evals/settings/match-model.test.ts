@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { INPUT_BUDGET } from "../../../../lib/ai/budget.ts";
+import type { UnitSettingsView } from "../../../../lib/evals/settings.ts";
+import { recommendFor } from "./match-recs.ts";
+import { type LedgerCardInfo, type Recommendation, type StoredMatch, buildSlots, candidatesOf, confirmedCardIds, ledgerChars, materialMeter } from "./match-model.ts";
+
+const card = (id: string, taskNo: string, chars = 1000): [string, LedgerCardInfo] => [id, { id, taskNo, title: `더미 과제 ${taskNo}`, team: "가나기획팀", chars }];
+const cards = new Map([card("c1", "1-가"), card("c2", "2-나"), card("c3", "10-다"), card("c4", "3-라")]);
+const st = (cardId: string, evalNo: number, status: StoredMatch["status"], method: StoredMatch["method"] = "rule"): StoredMatch => ({ cardId, evalNo, status, method, basis: null, rank: null });
+const rec = (cardId: string, evalNo: number, rank: number): Recommendation => ({ cardId, evalNo, rank, terms: ["더미"], basis: "겹친 낱말 더미" });
+
+test("후보: 저장된 행이 추천보다 먼저이고 추천 중복은 저장 행 상태를 따른다", () => {
+  const list = candidatesOf(1, [st("c1", 1, "confirmed", "human"), st("c2", 1, "rejected")], [rec("c1", 1, 1), rec("c3", 1, 2), rec("c2", 1, 3)], cards);
+  assert.deepEqual(list.map((c) => [c.cardId, c.status, c.origin]), [["c1", "confirmed", "stored"], ["c3", "recommended", "recommended"], ["c2", "rejected", "stored"]]);
+  assert.equal(list[0].terms[0], "더미", "저장 행에 추천의 낱말·순위가 붙는다");
+  assert.equal(list[0].rank, 1);
+});
+
+test("후보: 같은 입력이면 같은 순서(순위 → 과제번호 숫자 순)", () => {
+  const recs = [rec("c3", 0, 2), rec("c1", 0, 2), rec("c2", 0, 1)];
+  const a = candidatesOf(0, [], recs, cards).map((c) => c.cardId);
+  const b = candidatesOf(0, [], [...recs].reverse(), cards).map((c) => c.cardId);
+  assert.deepEqual(a, ["c2", "c1", "c3"]);
+  assert.deepEqual(a, b);
+});
+
+test("후보: 원장 목록에 없는 과제(보관·삭제)는 저장 행도 건너뛴다", () => {
+  assert.deepEqual(candidatesOf(0, [st("gone", 0, "confirmed")], [rec("gone", 0, 1)], cards), []);
+});
+
+test("후보: 회신에서 온 초기 후보(rule·auto)는 fromAuto 표지", () => {
+  const [a, b] = candidatesOf(0, [st("c1", 0, "auto", "rule"), st("c2", 0, "auto", "human")], [], cards);
+  assert.equal(a.fromAuto, true);
+  assert.equal(b.fromAuto, false);
+});
+
+test("슬롯: 평가 기준 방식 지표는 슬롯 하나(지표 전체)", () => {
+  const slots = buildSlots({ itemMode: "criteria", evals: [{ no: 1, title: "가" }, { no: 2, title: "나" }], itemTitles: {} }, [st("c1", 0, "confirmed")], [], cards);
+  assert.equal(slots.length, 1);
+  assert.equal(slots[0].evalNo, 0);
+  assert.equal(slots[0].confirmed.length, 1);
+});
+
+test("슬롯: 사업 방식은 0번 + 평가내용마다, 사업명이 비면 needsTitle, 슬롯끼리 후보가 섞이지 않는다", () => {
+  const slots = buildSlots(
+    { itemMode: "project", evals: [{ no: 1, title: "사업 가" }, { no: 2, title: "사업 나" }], itemTitles: { "1": "더미 사업", "2": "  " } },
+    [st("c1", 0, "confirmed", "human"), st("c2", 1, "confirmed", "human"), st("c4", 2, "rejected", "human")],
+    [rec("c3", 1, 1), rec("c3", 2, 1)],
+    cards,
+  );
+  assert.deepEqual(slots.map((s) => s.evalNo), [0, 1, 2]);
+  assert.deepEqual(slots.map((s) => s.needsTitle), [false, false, true]);
+  assert.equal(slots[1].projectTitle, "더미 사업");
+  assert.deepEqual(slots[0].confirmed.map((c) => c.cardId), ["c1"]);
+  assert.deepEqual(slots[1].confirmed.map((c) => c.cardId), ["c2"]);
+  assert.deepEqual(slots[1].pending.map((c) => c.cardId), ["c3"]);
+  assert.deepEqual(slots[2].rejected.map((c) => c.cardId), ["c4"]);
+});
+
+test("확정 과제 id는 중복 없이, 확정만", () => {
+  assert.deepEqual(confirmedCardIds([st("c1", 0, "confirmed"), st("c1", 2, "confirmed"), st("c2", 0, "auto"), st("c3", 1, "rejected")]), ["c1"]);
+});
+
+test("재료 크기: 공통 + 지표 + 확정 원장, 80% 이상 near · 넘으면 over", () => {
+  const size = { common: 100, unit: 200, total: 300, unread: 1 };
+  assert.deepEqual(materialMeter(size, 50), { common: 100, unit: 200, ledgers: 50, total: 350, ratio: 350 / INPUT_BUDGET, level: "ok", unread: 1 });
+  assert.equal(materialMeter(size, INPUT_BUDGET * 0.8).level, "near");
+  assert.equal(materialMeter(size, INPUT_BUDGET).level, "over");
+});
+
+test("원장 글자 수: JSON 길이, 깨진 값은 0", () => {
+  assert.equal(ledgerChars({ a: "가" }), JSON.stringify({ a: "가" }).length);
+  const loop: Record<string, unknown> = {};
+  loop.self = loop;
+  assert.equal(ledgerChars(loop), 0);
+});
+
+test("추천 연결: recommendCards 결과가 슬롯·순위·겹친 낱말로 옮겨지고, 사업 방식에서 사업명이 빈 슬롯은 추천이 없다", () => {
+  const ledger = (id: string, taskNo: string, title: string, body: string) => ({ id, uid: `u-${id}`, task_no: taskNo, title, team_name: "가나기획팀", eval_unit_id: "SG-3", data: { 추진내용: body } });
+  const ledgers = [ledger("c1", "1-가", "더미 협력 지원", "더미 협력 지원 사업 운영"), ledger("c2", "2-나", "더미 교육", "교육 운영")];
+  const unit = (itemMode: "criteria" | "project", titles: Record<string, { title?: string }>) =>
+    ({ name: "더미 협력 지표", definition: "더미 협력 지원", evals: [{ no: 1, title: "더미 협력 지원 사업", pages: null, pagesRaw: "", themes: [], note: "", points: [] }], itemMode, itemNotes: titles }) as unknown as UnitSettingsView;
+  const flat = recommendFor(unit("criteria", {}), ledgers);
+  assert.ok(flat.length >= 1 && flat.every((r) => r.evalNo === 0));
+  assert.equal(flat[0].cardId, "c1");
+  assert.equal(flat[0].rank, 1);
+  assert.ok(flat[0].terms.length > 0 && flat[0].basis);
+  assert.deepEqual(recommendFor(unit("project", {}), ledgers), [], "사업명이 빈 슬롯은 추천 없음");
+  assert.ok(recommendFor(unit("project", { "1": { title: "더미 협력 지원" } }), ledgers).every((r) => r.evalNo === 1));
+});

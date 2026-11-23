@@ -27,6 +27,7 @@ import { planAsResultWarning, resultPlanWarning } from "./result-plan.ts";
 import { LENS_GROUPS, type LensRef, SURVEY_TYPES } from "./lens.ts";
 import { type PriorPick, priorLabel } from "./prior.ts";
 import type { MgDraftMeta } from "./mg-types.ts";
+import type { EvDraftMeta } from "./draft-recount.ts";
 import type { LooseJson } from "../loose-json.ts";
 import { textShapeWarnings } from "./text-shape.ts";
 import { type StoryHint, storyHints } from "./story-hints.ts";
@@ -143,15 +144,18 @@ export interface ReportSectionSpec {
   humanEdits?: number[];
   /** 경영관리: 평가내용 → 대주제 → 절 골격과 블록마다 절 열쇠(lib/reports/mg-draft.ts) — 있으면 판면 어림을 하지 않고 렌더러가 절 머리를 그림. 주요사업은 없음 */
   mg?: MgDraftMeta;
+  /** 평가구분 지표 초안: 근거 목록(매칭 원장 id·쓸 때 data_rev·쪽수·지침 해시 — lib/reports/draft-recount.ts EvDraftMeta). 자료 파일은 sources의 eval. 카드 초안은 없음 */
+  ev?: EvDraftMeta;
 }
 
 /** 초안 근거로 넣은 첨부 자료 하나 */
 export interface ReportSource {
   /**
    * card = 카드 전용 자료, report = 보고서 추가자료, prior = 전년도 경영실적보고서 같은 과제 절(공통 지식 rpt25-biz, id = 조각 키), lens = 평가 기준·평가위원 관점 조각(공통 지식, id = 조각 키),
-   * biz = 경영관리 초안이 참고한 주요사업 경평 초안(id = 주요사업 카드 id — 그 원장·붙임 포함, 주요사업 하나당 한 줄, lib/reports/mg-biz.ts)
+   * biz = 경영관리 초안이 참고한 주요사업 경평 초안(id = 주요사업 카드 id — 그 원장·붙임 포함, 주요사업 하나당 한 줄, lib/reports/mg-biz.ts),
+   * eval = 평가구분 지표 초안의 자료 파일(id = eval_materials.id — 확정본이면 DB가 그 파일 지우기를 막음, lib/evals/materials.ts evSources)
    */
-  kind: "card" | "report" | "prior" | "lens" | "biz";
+  kind: "card" | "report" | "prior" | "lens" | "biz" | "eval";
   id: string;
   name: string;
   /** biz만: 쓸 때 그 주요사업 초안의 지문(DB md5(spec::text)) — 지금 지문과 다르면 「참고한 주요사업 초안이 바뀜」 */

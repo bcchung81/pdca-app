@@ -36,6 +36,7 @@ import { MGMT_INDICATORS } from "../../../../lib/tracks/mgmt-units.ts";
 import { type FollowupBasis, followupBasis } from "../../../../lib/ai/followup.ts";
 import { latestInspection } from "../../../../lib/ai/writer-knowledge.ts";
 import type { SplitSibling } from "../../../../lib/reports/split-axes.ts";
+import { prepareUnitDraft, unitOf } from "../../evals/prepare-unit.ts";
 
 /** requestId = 백그라운드로 시작한 AI 작업(화면이 GET /api/ai/requests로 끝을 기다림 — message는 시작 알림, 끝맺음 글은 작업 결과) */
 export type ReportDraftState = { ok: true; message: string; requestId?: number } | { ok: false; message: string };
@@ -149,6 +150,9 @@ export async function loadSplitSiblings(supabase: Prepared["supabase"], card: { 
  * 추가자료만 — 다른 카드·보고서 id는 안 읽힘), 목차·쪽 배정, 전년 절, 형제 짜임, 평가 근거, 올해 실적 재료.
  */
 export async function prepareDraft(uid: string, sources?: DraftSources, opts: { lenient?: boolean; readOnly?: boolean; loose?: DraftSources } = {}): Promise<({ ok: true } & Prepared) | { ok: false; message: string }> {
+  // 주체 열쇠가 지표(unit:<지표 id>)면 지표 갈래(app/(app)/evals/prepare-unit.ts — 같은 모양). 카드(uuid)는 아래 그대로
+  const unitId = unitOf(uid);
+  if (unitId) return prepareUnitDraft(unitId, sources, opts);
   const me = await requireUser("/reports/cards");
   const supabase = await createClient();
   const { data: card } = await supabase.from("cards").select("id, eval_unit_id, data, status, data_rev, team_id, edition, updated_at").eq("uid", uid).maybeSingle();

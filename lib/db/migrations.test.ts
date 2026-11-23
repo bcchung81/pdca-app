@@ -131,7 +131,7 @@ test("마이그레이션 적용과 적재", { skip: NO_SEED_CARDS }, async () =>
   assert.equal(await count("select 1 from public.cards"), 59);
   assert.equal(await count("select 1 from public.cards where original_html is not null"), 59, "카드마다 원본 양식 조각");
   assert.equal(await count("select 1 from public.profiles"), 4, "가입 트리거");
-  assert.equal(await count("select 1 from storage.buckets"), 5, "knowledge·card-materials·card-originals·report-materials·card-imports");
+  assert.equal(await count("select 1 from storage.buckets"), 6, "knowledge·card-materials·card-originals·report-materials·card-imports·eval-materials(20261123140000)");
   if (seed.knowledgeAvailable) {
     assert.equal(await count("select 1 from public.knowledge_chunks"), rows.chunks.length);
     assert.equal(await count("select 1 from public.task_map"), 59);
@@ -3013,4 +3013,1009 @@ test("앱 서버 경유 표지 — 저장소 객체(20261118100000): 표지 없�
     await db.query("delete from public.reports where id = $1", [R]);
     await db.query("delete from public.card_imports where id = any($1)", [[draft, ledger]]);
   }
+});
+
+// ── 평가구분(기관장평가·동반성장) — M1 20261123100000 · M2 20261123110000 ────────────────────────
+// 기존 정책·함수 무변경(계획 §5): 정적 시험(글)과 PGlite 대조 시험은 「M1부터 이름이 <14자리>_eval_로 시작하는 파일」에 걸림 —
+// 회차 2의 M3~M5(…_eval_unit_drafts·…_eval_card_ledgers·…_eval_materials)도 그대로 들어옴. 카드 원본 없이 늘 돎.
+
+const EVAL_M1 = "20261123100000_eval_kinds_managers.sql";
+const EVAL_M2 = "20261123110000_eval_settings.sql";
+/** 평가구분 마이그레이션: M1부터 이름이 「<14자리>_eval_」인 파일(정렬) */
+const evalMigrationFiles = () => readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql") && f >= EVAL_M1 && /^\d{14}_eval_/.test(f)).sort();
+/** 주석을 지우고 공백을 하나로, 소문자로(글 검사용) */
+const sqlText = (src: string) => src.replace(/--[^\n]*/g, " ").replace(/\s+/g, " ").toLowerCase();
+
+test("평가구분 마이그레이션(정적 — 계획 §5): 기존 이름을 바꾸는 문장이 없다 — create or replace·alter policy/function/trigger·drop·스키마 전체 grant/revoke·기본 권한·RLS 끄기·이름 바꾸기 없음, 기존 표 alter는 eval_units check 둘뿐(eval_units_track_check 다시 만들기·eval_units_eval_kind_id 더하기)", () => {
+  const files = evalMigrationFiles();
+  assert.ok(files.includes(EVAL_M1) && files.includes(EVAL_M2), `평가구분 마이그레이션 목록: ${files.join(", ")}`);
+  const FORBIDDEN: Array<[string, RegExp]> = [
+    ["create or replace", /\bcreate or replace\b/g],
+    ["alter 정책·함수·트리거 등", /\balter (policy|function|procedure|routine|trigger|view|type|schema|index|sequence|domain)\b/g],
+    ["drop", /\bdrop (policy|trigger|function|procedure|routine|table|view|index|type|schema|constraint|column|owned|role|extension|sequence|domain|rule)\b/g],
+    ["스키마 전체 grant·revoke", /\b(grant|revoke) [^;]*\bon all (tables|functions|sequences|routines|procedures) in schema\b/g],
+    ["기본 권한 바꾸기", /\balter default privileges\b/g],
+    ["RLS 끄기", /\b(disable|no force) row level security\b/g],
+    ["이름·소유자 바꾸기", /\b(rename (to|column|constraint)|owner to)\b/g],
+  ];
+  // 허용: M1의 eval_units_track_check 다시 만들기(한 문장 안의 drop + add, 값을 넓히기만) 한 번
+  const ALLOWED = "alter table public.eval_units drop constraint eval_units_track_check, add constraint eval_units_track_check check (track in ('주요사업', '경영관리', '가점', '기관장평가', '동반성장'))";
+  const found: string[] = [];
+  const created = new Set<string>();
+  for (const f of files) {
+    let sql = sqlText(readFileSync(join(MIGRATIONS, f), "utf8"));
+    for (const m of sql.matchAll(/\bcreate table (?:if not exists )?((?:public|private)\.\w+)/g)) created.add(m[1]);
+    if (f === EVAL_M1) {
+      assert.equal(sql.split(ALLOWED).length - 1, 1, "M1의 track check 다시 만들기는 한 번");
+      sql = sql.replace(ALLOWED, " ");
+    }
+    for (const [what, re] of FORBIDDEN) for (const m of sql.matchAll(re)) found.push(`${f}: ${what} — ${sql.slice(m.index, m.index + 90)}`);
+    for (const m of sql.matchAll(/\balter table (?:only )?(?:if exists )?([\w.]+) ([^;]*)/g)) {
+      const [, t, rest] = m;
+      if (created.has(t)) continue;
+      if (t === "public.eval_units" && /^add constraint eval_units_eval_kind_id check\b/.test(rest)) continue;
+      found.push(`${f}: 기존 표 alter — ${t} ${rest.slice(0, 70)}`);
+    }
+  }
+  assert.deepEqual(found, []);
+  // 글 검사 도우미가 실제로 잡는지(빈 시험이 되지 않게)
+  assert.equal([...sqlText("-- drop policy x\nCREATE OR REPLACE FUNCTION private.x()").matchAll(FORBIDDEN[0][1])].length, 1);
+  assert.equal([...sqlText("-- drop policy x\nselect 1").matchAll(FORBIDDEN[2][1])].length, 0, "주석 안의 drop은 셈하지 않음");
+});
+
+/** 이름 → 정의 한 줄: 정책·함수(정의·권한)·트리거·제약·열(형식·null·기본값·열 권한)·표(권한·RLS)·스키마 권한·기본 권한·버킷 */
+async function schemaSnapshot(pg: PGlite): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const NS = "('public', 'private', 'storage', 'auth')";
+  const queries = [
+    "select 'policy ' || schemaname || '.' || tablename || '.' || policyname as k, concat_ws(' | ', permissive, roles::text, cmd, qual, with_check) as v from pg_policies",
+    `select 'function ' || n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as k, concat_ws(' | ', pg_get_functiondef(p.oid), p.proacl::text) as v
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ${NS} and p.prokind in ('f', 'p')`,
+    `select 'trigger ' || n.nspname || '.' || c.relname || '.' || t.tgname as k, pg_get_triggerdef(t.oid) || ' | ' || t.tgenabled::text as v
+       from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace where not t.tgisinternal`,
+    `select 'constraint ' || n.nspname || '.' || c.relname || '.' || k.conname as k, pg_get_constraintdef(k.oid) as v
+       from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_namespace n on n.oid = c.relnamespace where n.nspname in ${NS}`,
+    `select 'column ' || n.nspname || '.' || c.relname || '.' || a.attname as k, concat_ws(' | ', format_type(a.atttypid, a.atttypmod), a.attnotnull, pg_get_expr(d.adbin, d.adrelid), a.attacl::text) as v
+       from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
+       left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+      where n.nspname in ${NS} and c.relkind in ('r', 'p', 'v', 'm') and a.attnum > 0 and not a.attisdropped`,
+    `select 'relation ' || n.nspname || '.' || c.relname as k, concat_ws(' | ', c.relkind, c.relacl::text, c.relrowsecurity, c.relforcerowsecurity) as v
+       from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ${NS} and c.relkind in ('r', 'p', 'v', 'm', 'S')`,
+    `select 'schema ' || nspname as k, coalesce(nspacl::text, '') as v from pg_namespace where nspname in ${NS}`,
+    "select 'default_acl ' || defaclrole::regrole::text || '.' || defaclnamespace::text || '.' || defaclobjtype::text as k, defaclacl::text as v from pg_default_acl",
+    "select 'bucket ' || id as k, concat_ws(' | ', name, public, file_size_limit) as v from storage.buckets",
+  ];
+  for (const sql of queries) for (const r of (await pg.query<{ k: string; v: string }>(sql)).rows) out.set(r.k, r.v);
+  return out;
+}
+
+test("평가구분 마이그레이션(PGlite 대조 — 계획 §5): M1 앞까지 올린 DB의 정책·함수(정의·실행 권한)·트리거·제약·열·표 권한·버킷이 평가구분 마이그레이션을 올린 뒤에도 기존 이름은 한 글자도 같다 — 바뀐 것은 eval_units_track_check 하나(값 넓히기), 새로 생긴 것은 모두 평가구분 이름", async () => {
+  const pg = new PGlite();
+  try {
+    await pg.exec(SUPABASE_STUB);
+    const all = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql") && !SKIP.some((s) => s.test(f))).sort();
+    for (const f of all.filter((f) => f < EVAL_M1)) await pg.exec(readFileSync(join(MIGRATIONS, f), "utf8"));
+    const before = await schemaSnapshot(pg);
+    for (const f of evalMigrationFiles()) await pg.exec(readFileSync(join(MIGRATIONS, f), "utf8"));
+    const after = await schemaSnapshot(pg);
+    assert.ok(before.size > 1000, `대조할 이름이 충분히 많음(${before.size})`);
+    const changed = [...before].filter(([k, v]) => after.get(k) !== v).map(([k]) => k);
+    assert.deepEqual(changed, ["constraint public.eval_units.eval_units_track_check"]);
+    assert.equal(
+      after.get("constraint public.eval_units.eval_units_track_check"),
+      "CHECK ((track = ANY (ARRAY['주요사업'::text, '경영관리'::text, '가점'::text, '기관장평가'::text, '동반성장'::text])))",
+    );
+    const added = [...after.keys()].filter((k) => !before.has(k));
+    assert.ok(added.length > 0);
+    assert.deepEqual(added.filter((k) => !/eval/.test(k)), [], "새 이름은 모두 평가구분 것(eval)");
+    // 같은 질의를 운영 db:push 앞뒤에 돌려 대조할 수 있도록 기존 정책 수가 그대로인지도
+    assert.equal([...after.keys()].filter((k) => k.startsWith("policy ") && before.has(k)).length, [...before.keys()].filter((k) => k.startsWith("policy ")).length);
+  } finally {
+    await pg.close();
+  }
+});
+
+/** 평가구분 시험 지표(적재 스크립트 자리 — postgres로 넣음): SG-91 동반성장, CE-91 기관장평가 */
+async function withEvalUnits(fn: () => Promise<void>) {
+  await db.exec("insert into public.eval_units (id, track, name, sort) values ('SG-91', '동반성장', '더미 지표', 91), ('CE-91', '기관장평가', '더미 지표', 91)");
+  try {
+    await fn();
+  } finally {
+    await db.exec(`
+      delete from public.eval_unit_cards where eval_unit_id in ('SG-91', 'CE-91');
+      delete from public.eval_unit_settings where eval_unit_id in ('SG-91', 'CE-91');
+      delete from public.eval_kind_settings where year in (2026, 2027);
+      delete from public.eval_managers;
+      delete from public.eval_units where id in ('SG-91', 'CE-91');
+      delete from public.access_events;
+    `);
+  }
+}
+const grantEval = (kind: string, who: keyof typeof users) => db.query("insert into public.eval_managers (kind, user_id) values ($1, $2)", [kind, users[who]]);
+
+test("평가구분 지표 행(20261123100000 ①②⑤): 기존 BZ-·MG-·GA- 행은 새 check를 통과하고, 새 track은 CE-n·SG-n만(접두 ⇔ track), 기존 track에 SG-·CE- id는 거절 — 새 track 행은 로그인 사용자가 표지가 있어도(성과관리팀·관리자 포함) 넣고·고치고·지우지 못하고 적재 스크립트(서비스 키·직접 연결)만, 기존 track 행 쓰기는 예전과 같음", { skip: NO_SEED_CARDS }, async () => {
+  const okAll = "select 1 from public.eval_units where not ((track in ('기관장평가', '동반성장')) = (id ~ '^(CE|SG)-[0-9]+$') and (track = '기관장평가') = (id like 'CE-%') and (track = '동반성장') = (id like 'SG-%'))";
+  assert.equal(await count(okAll), 0, "기존 행은 모두 새 check 통과");
+  assert.ok((await count("select 1 from public.eval_units where track = '주요사업'")) > 0);
+  const biz = (await db.query<{ id: string }>("select id from public.eval_units where track = '주요사업' order by id limit 1")).rows[0].id;
+  const ins = (id: string, track: string) => db.query("insert into public.eval_units (id, track, name) values ($1, $2, '더미 지표')", [id, track]);
+  // id 검사(postgres로 넣어도)
+  for (const [id, track] of [["SG-x", "동반성장"], ["SG-", "동반성장"], ["sg-1", "동반성장"], ["CE-1", "동반성장"], ["SG-1", "기관장평가"], ["XX-1", "동반성장"], ["SG-1", "주요사업"], ["CE-2", "경영관리"], ["SG-3", "가점"], ["SG-abc", "주요사업"]]) {
+    await rejects(() => ins(id, track), /eval_units_eval_kind_id/);
+  }
+  await rejects(() => ins("ZZ-92", "평가"), /eval_units_track_check/);
+  // 적재 스크립트: 직접 연결(postgres)·서비스 키는 넣고 고치고 지움
+  await ins("SG-91", "동반성장");
+  await db.exec("set role service_role");
+  try {
+    await ins("CE-91", "기관장평가");
+    await db.query("update public.eval_units set name = '더미 지표 2', sort = 3 where id = 'CE-91'");
+    await db.query("delete from public.eval_units where id = 'CE-91'");
+  } finally {
+    await db.exec("reset role");
+  }
+  // 로그인 사용자: 표지가 있어도 새 track 행은 넣기·고치기·지우기 거절(기존 track 행을 새 track으로 옮기기도)
+  for (const who of ["pmo", "admin", "inspector"] as const) {
+    const refused = /적재 스크립트|row-level security/;
+    await rejects(() => as(who, () => ins("SG-93", "동반성장")), who === "inspector" ? refused : /적재 스크립트/);
+    if (who === "inspector") continue;
+    await rejects(() => as(who, () => db.query("update public.eval_units set name = '바꿈', lead_team_id = null where id = 'SG-91'")), /적재 스크립트/);
+    await rejects(() => as(who, () => db.query("delete from public.eval_units where id = 'SG-91'")), /적재 스크립트/);
+    await rejects(() => as(who, () => db.query("update public.eval_units set track = '동반성장' where id = $1", [biz])), /적재 스크립트/);
+  }
+  assert.equal((await db.query<{ name: string }>("select name from public.eval_units where id = 'SG-91'")).rows[0].name, "더미 지표", "로그인 사용자는 못 바꿈");
+  // 기존 track 행은 예전처럼: 성과관리팀이 주관 부서를 지정·해제, 가점 행을 넣고 지움(표지 필요 — 표지 없으면 0행·거절), 부서 담당자는 못 씀
+  const qi = await teamId("검사기획팀");
+  assert.equal((await as("pmo", () => db.query("update public.eval_units set lead_team_id = $1 where id = $2", [qi, biz]))).affectedRows, 1);
+  assert.equal((await as("pmo", () => db.query("update public.eval_units set lead_team_id = null where id = $1", [biz]))).affectedRows, 1);
+  await as("pmo", () => ins("GA-91", "가점"));
+  assert.equal((await as("pmo", () => db.query("delete from public.eval_units where id = 'GA-91'"))).affectedRows, 1);
+  await rejects(() => as("pmo", () => ins("GA-92", "가점"), null), /row-level security/);
+  await rejects(() => as("inspector", () => ins("GA-92", "가점")), /row-level security/);
+  assert.equal((await as("inspector", () => db.query("update public.eval_units set lead_team_id = null where id = $1", [biz]))).affectedRows, 0);
+  // 읽기: 활성 사용자는 새 track 지표 행도 읽음(eval_units_read 그대로 — 이름은 민감하지 않음)
+  assert.equal(await as("license", () => count("select 1 from public.eval_units where id = 'SG-91'")), 1);
+  await db.query("delete from public.eval_units where id = 'SG-91'");
+  assert.equal(await count("select 1 from public.eval_units where id like 'SG-%' or id like 'CE-%' or id like 'GA-9%'"), 0);
+});
+
+test("평가담당 지정(eval_managers — 20261123100000 ③): 관리자만(표지 필요) 넣고 지우고 고치기는 없음, 팀 없는·사용 중지 계정은 누구도(서비스 키 포함) 지정 못 함, 권한 변경 기록에 eval_manager_granted·revoked(kind)가 남고, 읽기는 성과관리팀·관리자·본인, 계정 삭제 연쇄는 막히지 않음", { skip: NO_SEED_CARDS }, async () => {
+  await db.query("delete from public.access_events");
+  const ins = "insert into public.eval_managers (kind, user_id, assigned_by) values ($1, $2, auth.uid())";
+  try {
+    // 관리자가 아니면 거절, 관리자도 표지가 없으면 거절
+    await rejects(() => as("pmo", () => db.query(ins, ["동반성장", users.inspector])), /row-level security/);
+    await rejects(() => as("inspector", () => db.query(ins, ["동반성장", users.inspector])), /row-level security/);
+    for (const bad of [null, "", "wrong"]) await rejects(() => as("admin", () => db.query(ins, ["동반성장", users.inspector]), bad), /row-level security/);
+    // 팀 없는 계정(시험 성과관리팀 계정은 팀 없음)·사용 중지 계정은 거절 — 서비스 키·직접 연결로도
+    await rejects(() => as("admin", () => db.query(ins, ["동반성장", users.pmo])), /팀이 지정된/);
+    await rejects(() => db.query(ins, ["동반성장", users.pmo]), /팀이 지정된/);
+    await db.query("update public.profiles set active = false where id = $1", [users.license]);
+    await rejects(() => as("admin", () => db.query(ins, ["동반성장", users.license])), /사용 중지/);
+    await db.exec("set role service_role");
+    try {
+      await rejects(() => db.query(ins, ["동반성장", users.license]), /사용 중지/);
+    } finally {
+      await db.exec("reset role");
+    }
+    await db.query("update public.profiles set active = true where id = $1", [users.license]);
+    await rejects(() => as("admin", () => db.query(ins, ["경영관리", users.inspector])), /eval_managers_kind_check/);
+    assert.equal(await count("select 1 from public.eval_managers"), 0);
+    await db.query("delete from public.access_events");
+
+    // 관리자가 지정
+    await as("admin", () => db.query(ins, ["동반성장", users.inspector]));
+    await as("admin", () => db.query(ins, ["기관장평가", users.license]));
+    await rejects(() => as("admin", () => db.query(ins, ["동반성장", users.inspector])), /duplicate key/);
+    // 읽기: 성과관리팀·관리자 전부, 본인은 자기 행만
+    assert.equal(await as("pmo", () => count("select 1 from public.eval_managers")), 2);
+    assert.equal(await as("admin", () => count("select 1 from public.eval_managers")), 2);
+    assert.deepEqual((await as("inspector", () => db.query<{ kind: string }>("select kind from public.eval_managers"))).rows.map((r) => r.kind), ["동반성장"]);
+    assert.deepEqual((await as("license", () => db.query<{ kind: string }>("select kind from public.eval_managers"))).rows.map((r) => r.kind), ["기관장평가"]);
+    // 고치기 권한 없음(관리자도), 지우기는 관리자 + 표지
+    await rejects(() => as("admin", () => db.query("update public.eval_managers set kind = '기관장평가' where user_id = $1", [users.inspector])), /permission denied/);
+    assert.equal((await as("pmo", () => db.query("delete from public.eval_managers where user_id = $1", [users.license]))).affectedRows, 0);
+    assert.equal((await as("license", () => db.query("delete from public.eval_managers where user_id = $1", [users.license]))).affectedRows, 0, "본인도 못 지움");
+    assert.equal((await as("admin", () => db.query("delete from public.eval_managers where user_id = $1", [users.license]), null)).affectedRows, 0);
+    assert.equal((await as("admin", () => db.query("delete from public.eval_managers where user_id = $1", [users.license]))).affectedRows, 1);
+    type Ev = { actor_id: string | null; target_user_id: string; action: string; detail: Record<string, unknown> };
+    const events = async () => (await db.query<Ev>("select actor_id, target_user_id, action, detail from public.access_events where action like 'eval_manager_%' order by id")).rows;
+    assert.deepEqual(await events(), [
+      { actor_id: users.admin, target_user_id: users.inspector, action: "eval_manager_granted", detail: { kind: "동반성장" } },
+      { actor_id: users.admin, target_user_id: users.license, action: "eval_manager_granted", detail: { kind: "기관장평가" } },
+      { actor_id: users.admin, target_user_id: users.license, action: "eval_manager_revoked", detail: { kind: "기관장평가" } },
+    ]);
+    assert.equal(await as("inspector", () => count("select 1 from public.access_events")), 0, "기록은 성과관리팀·관리자만 읽음(그대로)");
+    // 서비스 키(적재·운영 SQL)는 행위자 없이 via system
+    await db.query("delete from public.access_events");
+    await db.exec("set role service_role");
+    try {
+      await db.query("insert into public.eval_managers (kind, user_id) values ('기관장평가', $1)", [users.inspector]);
+      await db.query("delete from public.eval_managers where kind = '기관장평가' and user_id = $1", [users.inspector]);
+    } finally {
+      await db.exec("reset role");
+    }
+    assert.deepEqual((await events()).map((e) => [e.actor_id, e.action, e.detail]), [
+      [null, "eval_manager_granted", { kind: "기관장평가", via: "system" }],
+      [null, "eval_manager_revoked", { kind: "기관장평가", via: "system" }],
+    ]);
+    // 사용 중지·팀 바꾸기는 행을 건드리지 않음(판정에서만 빠짐 — 아래 판정 시험)
+    await db.query("update public.profiles set active = false where id = $1", [users.inspector]);
+    await db.query("update public.profiles set active = true where id = $1", [users.inspector]);
+    assert.equal(await count("select 1 from public.eval_managers where user_id = $1", [users.inspector]), 1);
+    // 계정이 지워지는 연쇄(auth.users → 프로필 → 평가담당)는 기록 때문에 막히지 않고 행도 사라짐
+    const tmp = "00000000-0000-0000-0000-0000000000eb";
+    await db.query("insert into auth.users (id, email) values ($1, 'eval-tmp@kca.test')", [tmp]);
+    await db.query("update public.profiles set team_id = $1 where id = $2", [await teamId("자격기획팀"), tmp]);
+    await db.query("insert into public.eval_managers (kind, user_id) values ('동반성장', $1)", [tmp]);
+    await db.query("delete from public.access_events");
+    await db.query("delete from auth.users where id = $1", [tmp]);
+    assert.equal(await count("select 1 from public.eval_managers where user_id = $1", [tmp]), 0);
+    assert.equal(await count("select 1 from public.access_events where action = 'eval_manager_revoked'"), 0, "지워지는 계정은 해제 기록을 남기지 않음");
+  } finally {
+    await db.query("delete from public.eval_managers");
+    await db.query("update public.profiles set active = true where id = any($1)", [[users.license, users.inspector]]);
+    await db.query("delete from public.access_events");
+  }
+});
+
+test("평가구분 판정 함수(20261123100000 ④): 역할 3 × 평가담당 유무 × 평가구분 2가 식대로 — 성과관리팀은 읽기만(평가담당이면 그 평가구분만 쓰기), 관리자는 전부, 다른 평가구분 평가담당은 거짓, 평가구분이 아닌 값은 관리자에게도 거짓, 사용 중지·팀 해제면 거짓(행은 남고 되살리면 참)", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalUnits(async () => {
+    type J = { m_sg: boolean; m_ce: boolean; r_sg: boolean; r_ce: boolean; ru_sg: boolean; ru_ce: boolean; w_sg: boolean; w_ce: boolean };
+    const judge = async (who: keyof typeof users) =>
+      ({ ...(await as(who, () => db.query<J>(
+        `select private.is_eval_manager('동반성장') m_sg, private.is_eval_manager('기관장평가') m_ce,
+                private.can_read_eval('동반성장') r_sg, private.can_read_eval('기관장평가') r_ce,
+                private.can_read_eval_unit('SG-91') ru_sg, private.can_read_eval_unit('CE-91') ru_ce,
+                private.can_write_eval_unit('SG-91') w_sg, private.can_write_eval_unit('CE-91') w_ce`,
+      ))).rows[0] });
+    const J = (m: [boolean, boolean], r: [boolean, boolean], ru: [boolean, boolean], w: [boolean, boolean]): J => ({ m_sg: m[0], m_ce: m[1], r_sg: r[0], r_ce: r[1], ru_sg: ru[0], ru_ce: ru[1], w_sg: w[0], w_ce: w[1] });
+    const T: [boolean, boolean] = [true, true];
+    const F: [boolean, boolean] = [false, false];
+    const SG: [boolean, boolean] = [true, false];
+    const NONE = J(F, F, F, F);
+    const qi = await teamId("검사기획팀");
+    // 평가담당 없음
+    assert.deepEqual(await judge("inspector"), NONE, "부서 담당자");
+    assert.deepEqual(await judge("pmo"), J(F, T, T, F), "성과관리팀: 읽기만");
+    assert.deepEqual(await judge("admin"), J(T, T, T, T), "관리자: 전부");
+    // 동반성장 평가담당 지정: 부서 담당자, 성과관리팀(팀이 있어야 지정됨 — D4)
+    await db.query("update public.profiles set team_id = $1 where id = $2", [qi, users.pmo]);
+    try {
+      await grantEval("동반성장", "inspector");
+      await grantEval("동반성장", "pmo");
+      assert.deepEqual(await judge("inspector"), J(SG, SG, SG, SG), "부서 담당자 + 동반성장 평가담당");
+      assert.deepEqual(await judge("pmo"), J(SG, T, T, SG), "성과관리팀 + 동반성장 평가담당: 읽기 전부, 쓰기는 동반성장만");
+      // 성과관리팀 평가담당도 팀이 풀리면 평가담당 판정에서 빠짐(is_member는 성과관리팀이면 팀 없이도 참 — my_team 조건, 2026-11-23 메인 결정). 읽기는 is_staff로 그대로
+      await db.query("update public.profiles set team_id = null where id = $1", [users.pmo]);
+      assert.deepEqual(await judge("pmo"), J(F, T, T, F), "성과관리팀 평가담당 + 팀 해제: 읽기만");
+      assert.equal(await count("select 1 from public.eval_managers where user_id = $1", [users.pmo]), 1, "행은 남음");
+      await db.query("update public.profiles set team_id = $1 where id = $2", [qi, users.pmo]);
+      assert.deepEqual(await judge("pmo"), J(SG, T, T, SG), "팀을 다시 지정하면 되살아남");
+      assert.deepEqual(await judge("admin"), J(T, T, T, T));
+      assert.deepEqual(await judge("license"), NONE, "평가담당이 아닌 부서 담당자");
+      await grantEval("기관장평가", "license");
+      assert.deepEqual(await judge("license"), J([false, true], [false, true], [false, true], [false, true]), "기관장평가 평가담당은 동반성장 거짓");
+      // 평가구분이 아닌 값·없는 지표·로그인 없음
+      const biz = (await db.query<{ id: string }>("select id from public.eval_units where track = '주요사업' order by id limit 1")).rows[0].id;
+      const other = await as("admin", () => db.query<Record<string, boolean>>(
+        "select private.is_eval_manager('주요사업') a, private.is_eval_manager(null) b, private.can_write_eval_unit($1) c, private.can_write_eval_unit('없는-지표') d, private.can_read_eval('주요사업') e",
+        [biz],
+      ));
+      assert.deepEqual({ ...other.rows[0] }, { a: false, b: false, c: false, d: false, e: true }, "관리자도 카드 트랙 지표에는 평가구분 쓰기 거짓(읽기는 is_staff라 참)");
+      assert.equal((await db.query<{ x: boolean }>("select private.is_eval_manager('동반성장') or private.can_read_eval('동반성장') or private.can_read_eval_unit('SG-91') as x")).rows[0].x, false, "로그인 없음(서비스 키·직접 연결의 판정)");
+      // 사용 중지면 거짓(행은 남음), 되살리면 참
+      await db.query("update public.profiles set active = false where id = $1", [users.inspector]);
+      assert.deepEqual(await judge("inspector"), NONE, "사용 중지");
+      assert.equal(await count("select 1 from public.eval_managers where user_id = $1", [users.inspector]), 1, "행은 남음");
+      await db.query("update public.profiles set active = true where id = $1", [users.inspector]);
+      assert.deepEqual(await judge("inspector"), J(SG, SG, SG, SG), "되살림");
+      // 팀이 해제되면 거짓(is_member), 다시 지정하면 참
+      await db.query("update public.profiles set team_id = null where id = $1", [users.inspector]);
+      assert.deepEqual(await judge("inspector"), NONE, "팀 해제");
+      await db.query("update public.profiles set team_id = $1 where id = $2", [qi, users.inspector]);
+      assert.deepEqual(await judge("inspector"), J(SG, SG, SG, SG), "팀 다시 지정");
+    } finally {
+      await db.query("update public.profiles set team_id = null where id = $1", [users.pmo]);
+      await db.query("update public.profiles set active = true, team_id = $1 where id = $2", [qi, users.inspector]);
+      await assignTeams(); // 팀 해제로 지워진 담당 지정을 되돌림
+    }
+  });
+});
+
+test("평가구분 설정(20261123110000): 읽기는 성과관리팀·관리자·그 평가구분 평가담당, 평가담당·관리자는 쪽수·지침·평가내용 메모만 고치고(평가내용 목록·칸 나눔·전년 지적·메타·판형·순서·사용 여부·키는 열 권한으로 거절), 로그인 사용자는 설정 행을 넣거나 지우지 못함, 성과관리팀·다른 평가구분 평가담당은 고치기 0행 — 적재 스크립트(서비스 키)는 다 씀", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalUnits(async () => {
+    await db.exec(`
+      insert into public.eval_unit_settings (eval_unit_id, year, pages, evals, meta, sort) values
+        ('SG-91', 2026, 6, '[{"no": 1, "title": "더미 평가내용"}]', '{"planSubject": true}', 1), ('CE-91', 2026, 2, '[]', '{}', 1);
+      insert into public.eval_kind_settings (kind, year, page_format) values ('동반성장', 2026, '{"paper": {"name": "A4"}}'), ('기관장평가', 2026, '{}');
+    `);
+    await grantEval("동반성장", "inspector");
+    const units = "select eval_unit_id from public.eval_unit_settings order by 1";
+    const kinds = "select kind from public.eval_kind_settings order by 1";
+    const read = async (who: keyof typeof users) => [
+      (await as(who, () => db.query<{ eval_unit_id: string }>(units))).rows.map((r) => r.eval_unit_id),
+      (await as(who, () => db.query<{ kind: string }>(kinds))).rows.map((r) => r.kind),
+    ];
+    assert.deepEqual(await read("inspector"), [["SG-91"], ["동반성장"]], "동반성장 평가담당은 동반성장만");
+    assert.deepEqual(await read("license"), [[], []], "평가담당 아닌 부서 담당자");
+    assert.deepEqual(await read("pmo"), [["CE-91", "SG-91"], ["기관장평가", "동반성장"]]);
+    assert.deepEqual(await read("admin"), [["CE-91", "SG-91"], ["기관장평가", "동반성장"]]);
+
+    // 고칠 수 있는 칸: 쪽수·지침·평가내용 메모·고친 사람·시각
+    const editUnit = "update public.eval_unit_settings set pages = 5.5, guide = '더미 지침', item_notes = '{\"1\": {\"title\": \"더미 사업\"}}', updated_by = auth.uid(), updated_at = now() where eval_unit_id = $1";
+    const t0 = (await db.query<{ t: string }>("select updated_at::text t from public.eval_unit_settings where eval_unit_id = 'SG-91'")).rows[0].t;
+    assert.equal((await as("inspector", () => db.query(editUnit, ["SG-91"]))).affectedRows, 1);
+    assert.equal((await as("inspector", () => db.query(editUnit, ["CE-91"]))).affectedRows, 0, "다른 평가구분 지표");
+    assert.equal((await as("pmo", () => db.query(editUnit, ["SG-91"]))).affectedRows, 0, "성과관리팀은 보기만");
+    assert.equal((await as("license", () => db.query(editUnit, ["SG-91"]))).affectedRows, 0);
+    assert.equal((await as("admin", () => db.query(editUnit, ["CE-91"]))).affectedRows, 1, "관리자");
+    await rejects(() => as("inspector", () => db.query(editUnit, ["SG-91"]), null), /row-level security/);
+    const row = (await db.query<{ pages: string; guide: string; item_notes: unknown; updated_by: string; changed: boolean }>(
+      "select pages::text, guide, item_notes, updated_by, updated_at::text <> $1 as changed from public.eval_unit_settings where eval_unit_id = 'SG-91'", [t0],
+    )).rows[0];
+    assert.deepEqual({ ...row }, { pages: "5.5", guide: "더미 지침", item_notes: { 1: { title: "더미 사업" } }, updated_by: users.inspector, changed: true });
+    const editKind = "update public.eval_kind_settings set guide = '공통 더미 지침', updated_by = auth.uid() where kind = $1";
+    assert.equal((await as("inspector", () => db.query(editKind, ["동반성장"]))).affectedRows, 1);
+    assert.equal((await as("inspector", () => db.query(editKind, ["기관장평가"]))).affectedRows, 0);
+    assert.equal((await as("pmo", () => db.query(editKind, ["동반성장"]))).affectedRows, 0);
+    assert.equal((await as("admin", () => db.query(editKind, ["기관장평가"]))).affectedRows, 1);
+
+    // 적재 스크립트 칸은 평가담당·관리자도 못 고침(열 권한)
+    for (const who of ["inspector", "admin"] as const) {
+      for (const set of ["evals = '[]'", "parts = '[]'", "findings = '[]'", "meta = '{}'", "sort = 2", "active = false", "year = 2027", "eval_unit_id = 'SG-91'"]) {
+        await rejects(() => as(who, () => db.query(`update public.eval_unit_settings set ${set} where eval_unit_id = 'SG-91'`)), /permission denied/);
+      }
+      for (const set of ["page_format = '{}'", "meta = '{}'", "kind = '동반성장'", "year = 2027"]) {
+        await rejects(() => as(who, () => db.query(`update public.eval_kind_settings set ${set} where kind = '동반성장'`)), /permission denied/);
+      }
+      // 설정 행 넣기·지우기 없음
+      await rejects(() => as(who, () => db.query("insert into public.eval_unit_settings (eval_unit_id, year) values ('SG-91', 2027)")), /permission denied/);
+      await rejects(() => as(who, () => db.query("insert into public.eval_kind_settings (kind, year) values ('동반성장', 2027)")), /permission denied/);
+      await rejects(() => as(who, () => db.query("delete from public.eval_unit_settings where eval_unit_id = 'SG-91'")), /permission denied/);
+      await rejects(() => as(who, () => db.query("delete from public.eval_kind_settings where kind = '동반성장'")), /permission denied/);
+    }
+    // 쪽수: 0 초과 30 이하 0.5쪽 단위, 비워도 됨
+    for (const bad of ["0", "-1", "30.5", "6.3"]) await rejects(() => as("inspector", () => db.query(`update public.eval_unit_settings set pages = ${bad} where eval_unit_id = 'SG-91'`)), /eval_unit_settings_pages_check/);
+    for (const good of ["0.5", "30", "null"]) assert.equal((await as("inspector", () => db.query(`update public.eval_unit_settings set pages = ${good} where eval_unit_id = 'SG-91'`))).affectedRows, 1, good);
+    // 적재 스크립트(서비스 키)는 행·모든 칸을 씀
+    await db.exec("set role service_role");
+    try {
+      await db.query("insert into public.eval_unit_settings (eval_unit_id, year, evals, active) values ('SG-91', 2027, '[]', false)");
+      await db.query("update public.eval_unit_settings set evals = '[{\"no\": 1}]', findings = '[{\"no\": 1}]', parts = '[]', meta = '{\"itemMode\": \"project\"}', sort = 5 where eval_unit_id = 'SG-91' and year = 2027");
+      await db.query("insert into public.eval_kind_settings (kind, year, meta) values ('동반성장', 2027, '{\"period\": {}}')");
+      await db.query("update public.eval_kind_settings set page_format = '{\"volumeScale\": 0.5}' where kind = '동반성장' and year = 2027");
+      await db.query("delete from public.eval_unit_settings where eval_unit_id = 'SG-91' and year = 2027");
+      await db.query("delete from public.eval_kind_settings where kind = '동반성장' and year = 2027");
+    } finally {
+      await db.exec("reset role");
+    }
+    // 지표는 설정이 있으면 못 지움(restrict — 지표는 active로 끔)
+    await rejects(() => db.query("delete from public.eval_units where id = 'SG-91'"), /foreign key/);
+    // 평가구분 값 check
+    await rejects(() => db.query("insert into public.eval_kind_settings (kind, year) values ('경영관리', 2026)"), /eval_kind_settings_kind_check/);
+  });
+});
+
+test("평가구분 과제 매칭(eval_unit_cards — 20261123110000): 평가담당·관리자가 자기 평가구분 지표에만 넣고·고치고·지우고(평가내용 슬롯 eval_no, 0 = 지표 전체), 성과관리팀·다른 평가구분 평가담당·부서 담당자는 거절, 읽기는 성과관리팀·관리자·그 평가구분 평가담당 — 값 제약, 지표는 매칭이 있으면 못 지우고 과제 영구 삭제면 매칭도 지워짐", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalUnits(async () => {
+    await grantEval("동반성장", "inspector");
+    const [c1, c2] = (await db.query<{ id: string }>("select id from public.cards where status = 'active' order by id limit 2")).rows.map((r) => r.id);
+    const ins = "insert into public.eval_unit_cards (eval_unit_id, year, card_id, eval_no, status, method, basis, rank, confirmed_by, confirmed_at) values ($1, 2026, $2, $3, $4, $5, '더미 근거', $6, auth.uid(), now())";
+    await as("inspector", () => db.query(ins, ["SG-91", c1, 0, "confirmed", "human", 1]));
+    await as("inspector", () => db.query(ins, ["SG-91", c1, 2, "auto", "rule", 2]));
+    await rejects(() => as("inspector", () => db.query(ins, ["CE-91", c1, 0, "confirmed", "human", 1])), /row-level security/);
+    await rejects(() => as("pmo", () => db.query(ins, ["SG-91", c2, 0, "confirmed", "human", 1])), /row-level security/);
+    await rejects(() => as("license", () => db.query(ins, ["SG-91", c2, 0, "confirmed", "human", 1])), /row-level security/);
+    await as("admin", () => db.query(ins, ["CE-91", c2, 0, "auto", "rule", null]));
+    const n = "select 1 from public.eval_unit_cards";
+    assert.equal(await as("inspector", () => count(n)), 2, "동반성장 지표 매칭만");
+    assert.equal(await as("license", () => count(n)), 0);
+    assert.equal(await as("pmo", () => count(n)), 3);
+    assert.equal(await as("admin", () => count(n)), 3);
+    // 고치기
+    assert.equal((await as("inspector", () => db.query("update public.eval_unit_cards set status = 'rejected' where eval_unit_id = 'SG-91'"))).affectedRows, 2);
+    assert.equal((await as("inspector", () => db.query("update public.eval_unit_cards set status = 'rejected' where eval_unit_id = 'CE-91'"))).affectedRows, 0);
+    assert.equal((await as("pmo", () => db.query("update public.eval_unit_cards set status = 'confirmed'"))).affectedRows, 0);
+    await rejects(() => as("inspector", () => db.query("update public.eval_unit_cards set eval_unit_id = 'CE-91' where eval_unit_id = 'SG-91' and eval_no = 2")), /row-level security/);
+    // 지우기
+    assert.equal((await as("pmo", () => db.query("delete from public.eval_unit_cards"))).affectedRows, 0);
+    assert.equal((await as("inspector", () => db.query("delete from public.eval_unit_cards where eval_unit_id = 'CE-91'"))).affectedRows, 0);
+    assert.equal((await as("inspector", () => db.query("delete from public.eval_unit_cards where eval_unit_id = 'SG-91' and eval_no = 2"))).affectedRows, 1);
+    // 값 제약(postgres로 넣어도)
+    const raw = (cols: string, vals: string) => db.query(`insert into public.eval_unit_cards (eval_unit_id, year, card_id, ${cols}) values ('SG-91', 2026, ${lit(c2)}, ${vals})`);
+    await rejects(() => raw("status", "'x'"), /eval_unit_cards_status_check/);
+    await rejects(() => raw("method", "'ai'"), /eval_unit_cards_method_check/);
+    await rejects(() => raw("rank", "0"), /eval_unit_cards_rank_check/);
+    await rejects(() => raw("eval_no", "-1"), /eval_unit_cards_eval_no_check/);
+    await raw("basis", "null");
+    const d = (await db.query<{ eval_no: number; status: string; method: string }>("select eval_no, status, method from public.eval_unit_cards where eval_unit_id = 'SG-91' and card_id = $1", [c2])).rows[0];
+    assert.deepEqual({ ...d }, { eval_no: 0, status: "auto", method: "rule" }, "기본값: 지표 전체·auto·rule");
+    await rejects(() => raw("basis", "null"), /duplicate key/);
+    await rejects(() => db.query("insert into public.eval_unit_cards (eval_unit_id, year, card_id) values ('SG-91', 2026, '없는 과제')"), /foreign key/);
+    // 지표는 매칭이 있으면 못 지움(restrict), 과제를 영구 삭제하면 매칭도 지워짐(cascade — 관리자의 보관 카드 영구 삭제가 예전처럼 됨)
+    await rejects(() => db.query("delete from public.eval_units where id = 'CE-91'"), /foreign key/);
+    const src = (await db.query<{ eval_unit_id: string; team_id: number }>("select eval_unit_id, team_id from public.cards where id = $1", [c1])).rows[0];
+    await db.query("insert into public.cards (id, eval_unit_id, task_no, title, edition, data, team_id, status) values ('평가시험/X', $1, '평가-X', '시험', 'e', '{}', $2, 'retired')", [src.eval_unit_id, src.team_id]);
+    await db.query("insert into public.eval_unit_cards (eval_unit_id, year, card_id) values ('SG-91', 2026, '평가시험/X')");
+    assert.equal((await as("admin", () => db.query("delete from public.cards where id = '평가시험/X'"))).affectedRows, 1);
+    assert.equal(await count("select 1 from public.eval_unit_cards where card_id = '평가시험/X'"), 0);
+  });
+});
+
+test("앱 서버 경유 표지 — 평가구분 표(20261123100000·20261123110000): 표지 없음·빈 값·틀린 값이면 평가담당·관리자도 평가담당 지정·설정 고치기·과제 매칭 넣기·고치기·지우기가 막히고 읽기는 그대로, 맞는 표지면 위 규칙대로", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalUnits(async () => {
+    await db.exec(`
+      insert into public.eval_unit_settings (eval_unit_id, year, pages) values ('SG-91', 2026, 6);
+      insert into public.eval_kind_settings (kind, year) values ('동반성장', 2026);
+    `);
+    await grantEval("동반성장", "inspector");
+    const card = (await db.query<{ id: string }>("select id from public.cards where status = 'active' order by id limit 1")).rows[0].id;
+    const c = lit(card);
+    const cases: MarkCase[] = [
+      {
+        name: "평가담당 지정(관리자)", table: "eval_managers", who: "admin",
+        insert: `insert into public.eval_managers (kind, user_id) values ('기관장평가', ${lit(users.license)})`,
+        del: `delete from public.eval_managers where kind = '기관장평가' and user_id = ${lit(users.license)}`,
+        cleanup: `delete from public.eval_managers where kind = '기관장평가'`,
+      },
+      { name: "지표 설정 고치기(평가담당)", table: "eval_unit_settings", who: "inspector", update: "update public.eval_unit_settings set guide = '표지 시험' where eval_unit_id = 'SG-91'", cleanup: "" },
+      { name: "평가구분 설정 고치기(평가담당)", table: "eval_kind_settings", who: "inspector", update: "update public.eval_kind_settings set guide = '표지 시험' where kind = '동반성장'", cleanup: "" },
+      {
+        name: "과제 매칭(평가담당)", table: "eval_unit_cards", who: "inspector",
+        setup: `insert into public.eval_unit_cards (eval_unit_id, year, card_id, eval_no) values ('SG-91', 2026, ${c}, 1)`,
+        insert: `insert into public.eval_unit_cards (eval_unit_id, year, card_id, eval_no) values ('SG-91', 2026, ${c}, 2)`,
+        update: "update public.eval_unit_cards set status = 'confirmed' where eval_unit_id = 'SG-91'",
+        del: "delete from public.eval_unit_cards where eval_unit_id = 'SG-91'",
+        cleanup: "delete from public.eval_unit_cards where eval_unit_id = 'SG-91'",
+      },
+    ];
+    for (const k of cases) await checkMarkCase(k);
+    for (const t of ["eval_managers", "eval_unit_settings", "eval_kind_settings", "eval_unit_cards"]) await sameReadsWithoutMark(t);
+  });
+});
+
+// ── 평가구분 지표 초안·원장 읽기·자료 파일(20261123120000·20261123130000·20261123140000) ─────────────────────
+/** 시험 초안 spec(내용은 번호만) */
+const EVAL_SPEC = (n: number) => JSON.stringify({ version: 3, n });
+/** 평가구분 자료 저장 경로(<ce|sg>/<지표 id|common>/<uuid>.<확장자>) — n으로 uuid 끝자리를 만듦 */
+const evPath = (folder: string, n: number, ext = "pdf") => `${folder}/00000000-0000-0000-0000-${String(n).padStart(12, "0")}.${ext}`;
+/** 평가구분 시험 지표(SG-91·CE-91) 위에서 초안·이력·자료·저장소 객체를 쓰고 끝나면 지움(확정을 먼저 풀어야 근거 파일이 지워짐) */
+async function withEvalDrafts(fn: () => Promise<void>) {
+  await withEvalUnits(async () => {
+    try {
+      await fn();
+    } finally {
+      await db.exec(`
+        update public.eval_unit_drafts set confirmed_at = null, confirmed_by = null where confirmed_at is not null;
+        delete from public.eval_materials;
+        delete from storage.objects where bucket_id = 'eval-materials';
+        delete from public.eval_unit_draft_edits;
+        delete from public.eval_unit_drafts;
+      `);
+    }
+  });
+}
+const bizUnit = async () => (await db.query<{ id: string }>("select id from public.eval_units where track = '주요사업' order by id limit 1")).rows[0].id;
+
+test("평가구분 지표 초안(eval_unit_drafts — 20261123120000): 읽기는 성과관리팀·관리자·그 평가구분 평가담당, 쓰기는 그 평가구분 평가담당·관리자만(성과관리팀·다른 평가구분 평가담당·평가담당 아닌 부서 담당자 거절), 로그인 사용자는 확정 칸을 직접 못 씀, 카드 트랙 지표에는 관리자도 못 씀, 지표는 초안이 있으면 못 지움", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalDrafts(async () => {
+    const ins = "insert into public.eval_unit_drafts (eval_unit_id, year, spec, model, created_by) values ($1, 2026, $2::jsonb, 'm', auth.uid())";
+    await rejects(() => as("inspector", () => db.query(ins, ["SG-91", EVAL_SPEC(0)])), /row-level security/);
+    assert.equal(await as("inspector", () => count("select 1 from public.eval_unit_drafts")), 0);
+    await grantEval("동반성장", "inspector");
+    await grantEval("기관장평가", "license");
+    await as("inspector", () => db.query(ins, ["SG-91", EVAL_SPEC(0)]));
+    await rejects(() => as("inspector", () => db.query(ins, ["CE-91", EVAL_SPEC(0)])), /row-level security/);
+    await rejects(() => as("pmo", () => db.query(ins, ["CE-91", EVAL_SPEC(0)])), /row-level security/);
+    await as("license", () => db.query(ins, ["CE-91", EVAL_SPEC(0)]));
+    assert.equal((await db.query<{ c: string }>("select created_by::text as c from public.eval_unit_drafts where eval_unit_id = 'SG-91'")).rows[0].c, users.inspector);
+    const read = async (who: keyof typeof users) => (await as(who, () => db.query<{ eval_unit_id: string }>("select eval_unit_id from public.eval_unit_drafts order by 1"))).rows.map((r) => r.eval_unit_id);
+    assert.deepEqual(await read("inspector"), ["SG-91"], "동반성장 평가담당은 동반성장 초안만");
+    assert.deepEqual(await read("license"), ["CE-91"]);
+    assert.deepEqual(await read("pmo"), ["CE-91", "SG-91"], "성과관리팀은 전부 읽음");
+    assert.deepEqual(await read("admin"), ["CE-91", "SG-91"]);
+    // 고치기·지우기
+    const upd = "update public.eval_unit_drafts set spec = $2::jsonb where eval_unit_id = $1";
+    assert.equal((await as("inspector", () => db.query(upd, ["SG-91", EVAL_SPEC(1)]))).affectedRows, 1);
+    assert.equal((await as("inspector", () => db.query(upd, ["CE-91", EVAL_SPEC(1)]))).affectedRows, 0, "다른 평가구분");
+    assert.equal((await as("pmo", () => db.query(upd, ["SG-91", EVAL_SPEC(2)]))).affectedRows, 0, "성과관리팀은 보기만");
+    assert.equal((await as("admin", () => db.query(upd, ["CE-91", EVAL_SPEC(1)]))).affectedRows, 1, "관리자");
+    assert.equal((await as("pmo", () => db.query("delete from public.eval_unit_drafts"))).affectedRows, 0);
+    assert.equal((await as("inspector", () => db.query("delete from public.eval_unit_drafts where eval_unit_id = 'CE-91'"))).affectedRows, 0);
+    await rejects(() => as("inspector", () => db.query("update public.eval_unit_drafts set eval_unit_id = 'CE-91', year = 2027 where eval_unit_id = 'SG-91'")), /row-level security/);
+    // 확정 칸은 로그인 사용자가 직접 못 씀(관리자도 — rpc eval_unit_confirm으로만)
+    for (const who of ["inspector", "admin"] as const) {
+      await rejects(() => as(who, () => db.query("update public.eval_unit_drafts set confirmed_at = now(), confirmed_by = auth.uid() where eval_unit_id = 'SG-91'")), /row-level security/);
+      await rejects(() => as(who, () => db.query("update public.eval_unit_drafts set confirmed_by = auth.uid() where eval_unit_id = 'SG-91'")), /row-level security|eval_unit_drafts_confirmed_by/);
+      await rejects(() => as(who, () => db.query("insert into public.eval_unit_drafts (eval_unit_id, year, spec, confirmed_at) values ('SG-91', 2028, '{}', now())")), /row-level security/);
+    }
+    assert.equal(await count("select 1 from public.eval_unit_drafts where confirmed_at is not null or confirmed_by is not null"), 0);
+    // 내용 제약(카드 초안과 같음 — postgres로 넣어도)
+    await rejects(() => db.query("insert into public.eval_unit_drafts (eval_unit_id, year) values ('SG-91', 2029)"), /eval_unit_drafts_has_content/);
+    await rejects(() => db.query("insert into public.eval_unit_drafts (eval_unit_id, year, outline) values ('SG-91', 2029, '{}')"), /eval_unit_drafts_outline_status/);
+    // 카드 트랙 지표(주요사업)에는 관리자도 지표 초안을 못 씀
+    const biz = await bizUnit();
+    await rejects(() => as("admin", () => db.query(ins, [biz, EVAL_SPEC(0)])), /row-level security/);
+    // 지표는 초안이 있으면 못 지움(restrict — 지표는 active로 끔)
+    await rejects(() => db.query("delete from public.eval_units where id = 'SG-91'"), /foreign key/);
+  });
+});
+
+test("평가구분 지표 초안 확정·풀기(eval_unit_confirm — 20261123120000): 평가담당·관리자만(성과관리팀·다른 평가구분 거절), 확정 중에는 관리자도 내용·구성안을 못 고치고(판 되돌리기 포함) 못 지우고 고치기 이력도 못 남김, 같은 상태면 그대로 성공, 집필본 없이 확정 거절, 풀면 다시 고침 — 확정·풀기는 판을 남기지 않음", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalDrafts(async () => {
+    await grantEval("동반성장", "inspector");
+    await grantEval("기관장평가", "license");
+    await db.query("insert into public.eval_unit_drafts (eval_unit_id, year, spec, outline, outline_status) values ('SG-91', 2026, $1::jsonb, '{}'::jsonb, 'approved')", [EVAL_SPEC(0)]);
+    type C = { confirmed: boolean; confirmed_at: string | null; confirmed_by: string | null; updated_at: string; changed: boolean };
+    const confirm = (who: keyof typeof users, on: boolean | null, unit = "SG-91", year = 2026) =>
+      as(who, () => db.query<{ r: C }>("select public.eval_unit_confirm($1, $2, $3) as r", [unit, year, on])).then((x) => x.rows[0].r);
+    const versions = () => count("select 1 from public.eval_unit_draft_versions where eval_unit_id = 'SG-91'");
+    const v0 = await versions();
+    const denied = /평가담당·관리자만/;
+    await rejects(() => confirm("pmo", true), denied);
+    await rejects(() => confirm("license", true), denied);
+    await rejects(() => as("inspector", () => db.query("select public.eval_unit_confirm('SG-91', 2026, true)"), null), /앱 서버를 거친 요청만/);
+    // 확정(평가담당)
+    const c1 = await confirm("inspector", true);
+    assert.deepEqual([c1.confirmed, c1.changed, c1.confirmed_by], [true, true, users.inspector]);
+    const same = await db.query<{ ok: boolean }>(
+      "select ($1::jsonb ->> 'updated_at')::timestamptz = d.updated_at and ($1::jsonb ->> 'confirmed_at')::timestamptz = d.confirmed_at as ok from public.eval_unit_drafts d where d.eval_unit_id = 'SG-91'",
+      [JSON.stringify(c1)],
+    );
+    assert.equal(same.rows[0].ok, true, "돌려준 시각 = 행의 확정·갱신 시각(다음 저장의 버전 조건)");
+    // 같은 상태면 그대로 성공(확정자 그대로)
+    const c2 = await confirm("admin", true);
+    assert.deepEqual([c2.confirmed, c2.changed, c2.confirmed_by], [true, false, users.inspector]);
+    // 확정 중: 평가담당·관리자 모두 고치기·구성안·지우기 0행, 고치기 이력 거절
+    for (const who of ["inspector", "admin"] as const) {
+      assert.equal((await as(who, () => db.query("update public.eval_unit_drafts set spec = $1::jsonb where eval_unit_id = 'SG-91'", [EVAL_SPEC(9)]))).affectedRows, 0, `${who} 고치기`);
+      assert.equal((await as(who, () => db.query("update public.eval_unit_drafts set outline = $1::jsonb where eval_unit_id = 'SG-91'", [JSON.stringify({ m: 1 })]))).affectedRows, 0, `${who} 구성안`);
+      assert.equal((await as(who, () => db.query("delete from public.eval_unit_drafts where eval_unit_id = 'SG-91'"))).affectedRows, 0, `${who} 지우기`);
+      await rejects(() => as(who, () => db.query("select public.eval_unit_draft_edit_add('SG-91', 2026, $1::jsonb)", [JSON.stringify([{ block_index: 0, kind: "edit", before: {}, after: {} }])])), /확정된/);
+    }
+    // 판 되돌리기(머리글 restore 저장)도 저장이라 막힘
+    const restore = await as("inspector", () =>
+      db.query("select set_config('request.headers', $1, false)", [JSON.stringify({ "x-app-write": TEST_WRITE_KEY, "x-draft-save": "restore" })])
+        .then(() => db.query("update public.eval_unit_drafts set spec = $1::jsonb where eval_unit_id = 'SG-91'", [EVAL_SPEC(8)])),
+    );
+    assert.equal(restore.affectedRows, 0, "확정 중 판 되돌리기");
+    assert.equal((await db.query<{ n: number }>("select (spec ->> 'n')::int as n from public.eval_unit_drafts where eval_unit_id = 'SG-91'")).rows[0].n, 0, "확정본 그대로");
+    assert.equal(await versions(), v0, "확정은 판을 남기지 않음(spec·outline 그대로)");
+    // 다른 평가구분 평가담당·성과관리팀은 풀지도 못함
+    await rejects(() => confirm("license", false), denied);
+    await rejects(() => confirm("pmo", false), denied);
+    // 풀기(관리자) → 다시 고침
+    const c3 = await confirm("admin", false);
+    assert.deepEqual([c3.confirmed, c3.changed, c3.confirmed_at, c3.confirmed_by], [false, true, null, null]);
+    assert.equal((await confirm("inspector", false)).changed, false, "이미 풀림");
+    assert.equal((await as("inspector", () => db.query("update public.eval_unit_drafts set spec = $1::jsonb where eval_unit_id = 'SG-91'", [EVAL_SPEC(1)]))).affectedRows, 1);
+    assert.equal(await versions(), v0 + 1, "푼 뒤 저장은 판을 남김");
+    // 집필본 없이(구성안만) 확정 거절, 없는 초안·카드 트랙 지표·빈 값
+    await db.query("insert into public.eval_unit_drafts (eval_unit_id, year, outline, outline_status) values ('CE-91', 2026, '{}', 'draft')");
+    await rejects(() => confirm("license", true, "CE-91"), /집필한 초안/);
+    await rejects(() => confirm("inspector", true, "SG-91", 2027), /확정할 지표 초안이 없습니다/);
+    const biz = await bizUnit();
+    await rejects(() => confirm("admin", true, biz), denied);
+    await rejects(() => confirm("admin", true, "없는-지표"), denied);
+    await rejects(() => confirm("admin", null), /확정 값이 올바르지 않습니다/);
+    // DB 제약: 확정자는 확정 시각과 함께, 확정은 집필본이 있을 때만(postgres도)
+    await rejects(() => db.query("update public.eval_unit_drafts set confirmed_by = $1 where eval_unit_id = 'SG-91'", [users.admin]), /eval_unit_drafts_confirmed_by/);
+    await rejects(() => db.query("update public.eval_unit_drafts set confirmed_at = now() where eval_unit_id = 'CE-91'"), /eval_unit_drafts_confirmed_spec/);
+  });
+});
+
+test("평가구분 지표 초안 판 기록(eval_unit_draft_versions — 20261123120000): 카드 초안 판 기록과 같은 규칙 — spec·outline이 바뀐 저장마다 직전 판 +1(같은 값·처음 넣기는 없음), 직접 고침은 같은 사람 마지막 저장부터 10분 안 묶음, 31번째에 가장 오래된 판이 지워짐, 초안을 지우면 판도 지워짐, 서비스 키 저장도 남김 — 읽기는 성과관리팀·관리자·그 평가구분 평가담당, 사용자는 판 표에 못 씀", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalDrafts(async () => {
+    await grantEval("동반성장", "inspector");
+    await grantEval("기관장평가", "license");
+    const key = ["SG-91", 2026] as const;
+    const versions = () => count("select 1 from public.eval_unit_draft_versions where eval_unit_id = $1 and year = $2", [...key]);
+    const list = async () => (await db.query<{ n: number; changed: string; save_kind: string | null }>("select (spec ->> 'n')::int as n, changed, save_kind from public.eval_unit_draft_versions where eval_unit_id = $1 and year = $2 order by id", [...key])).rows.map((r) => ({ ...r }));
+    const save = (n: number) => db.query("update public.eval_unit_drafts set spec = $3::jsonb where eval_unit_id = $1 and year = $2", [...key, EVAL_SPEC(n)]);
+    const saveAs = (kind: string) => (n: number) =>
+      db.query("select set_config('request.headers', $1, false)", [JSON.stringify({ "x-app-write": TEST_WRITE_KEY, "x-draft-save": kind })]).then(() => save(n));
+    const saveText = saveAs("text");
+
+    await as("inspector", () => db.query("insert into public.eval_unit_drafts (eval_unit_id, year, spec, model, source_rev) values ($1, $2, $3::jsonb, 'm', 1)", [...key, EVAL_SPEC(0)]));
+    assert.equal(await versions(), 0, "처음 만들 때는 덮인 것이 없음");
+    const before = (await db.query<{ t: string }>("select updated_at::text as t from public.eval_unit_drafts where eval_unit_id = $1 and year = $2", [...key])).rows[0].t;
+    await as("inspector", () => save(1));
+    const v1 = (await db.query<{ n: number; state_at: string; replaced_by: string; changed: string; save_kind: string | null; model: string; source_rev: number }>(
+      "select (spec ->> 'n')::int as n, state_at::text, replaced_by::text, changed, save_kind, model, source_rev from public.eval_unit_draft_versions where eval_unit_id = $1 and year = $2", [...key],
+    )).rows[0];
+    assert.deepEqual({ ...v1 }, { n: 0, state_at: before, replaced_by: users.inspector, changed: "draft", save_kind: null, model: "m", source_rev: 1 });
+    await as("inspector", () => save(1));
+    await as("inspector", () => db.query("update public.eval_unit_drafts set model = 'm2', warnings = $3::jsonb where eval_unit_id = $1 and year = $2", [...key, JSON.stringify(["w"])]));
+    assert.equal(await versions(), 1, "같은 값·다른 칸만 바뀐 저장은 판 없음");
+    await as("inspector", () => db.query("update public.eval_unit_drafts set outline = $3::jsonb, outline_status = 'draft' where eval_unit_id = $1 and year = $2", [...key, JSON.stringify({ version: 1, m: "a" })]));
+    await as("inspector", () => db.query("update public.eval_unit_drafts set outline = $3::jsonb, spec = $4::jsonb where eval_unit_id = $1 and year = $2", [...key, JSON.stringify({ version: 1, m: "b" }), EVAL_SPEC(2)]));
+    assert.deepEqual((await list()).map((r) => r.changed), ["draft", "outline", "both"]);
+
+    // 직접 고침 묶음: 같은 사람 10분 안은 판 하나, 다른 사람·표시 없는 저장 뒤는 새 판
+    await db.query("delete from public.eval_unit_draft_versions where eval_unit_id = $1 and year = $2", [...key]);
+    for (const n of [10, 11, 12]) await as("inspector", () => saveText(n));
+    assert.deepEqual((await list()).map((r) => [r.n, r.save_kind]), [[2, "text"]], "같은 사람 10분 안 직접 고침 3번 = 고치기 시작 전 판 하나");
+    await as("admin", () => saveText(13));
+    assert.equal(await versions(), 2, "다른 사람이면 새 판");
+    await as("inspector", () => save(14));
+    await as("inspector", () => saveText(15));
+    assert.equal(await versions(), 4, "표시 없는 저장 뒤의 직접 고침은 새 판");
+    const lastSaveAgo = async (mins: number) => {
+      await db.query("alter table public.eval_unit_drafts disable trigger eval_unit_drafts_touch");
+      await db.query("update public.eval_unit_drafts set updated_at = now() - make_interval(mins => $3) where eval_unit_id = $1 and year = $2", [...key, mins]);
+      await db.query("alter table public.eval_unit_drafts enable trigger eval_unit_drafts_touch");
+    };
+    await lastSaveAgo(9);
+    await as("inspector", () => saveText(16));
+    assert.equal(await versions(), 4, "마지막 저장부터 10분 안이면 묶임");
+    await lastSaveAgo(11);
+    await as("inspector", () => saveText(17));
+    assert.equal(await versions(), 5, "마지막 저장이 10분 넘게 지나면 새 판");
+    await as("inspector", () => saveAs("restore")(18));
+    await as("inspector", () => saveAs("zzz")(19));
+    assert.deepEqual((await list()).slice(-2).map((r) => r.save_kind), ["restore", null], "되돌리기 표시는 남기고 모르는 값은 표시 없음");
+
+    // 보관 상한 30판
+    await db.query("delete from public.eval_unit_draft_versions where eval_unit_id = $1 and year = $2", [...key]);
+    for (let i = 100; i <= 130; i++) await as("inspector", () => save(i));
+    const kept = (await list()).map((r) => r.n);
+    assert.deepEqual([kept.length, kept[0], kept[kept.length - 1]], [30, 100, 129], "31번 저장해도 30판 — 가장 오래된 판(19)이 지워짐");
+    // 다른 연도는 상한에 안 걸리고, 초안을 지우면 그 판도 지워짐
+    await as("inspector", () => db.query("insert into public.eval_unit_drafts (eval_unit_id, year, spec) values ('SG-91', 2027, $1::jsonb)", [EVAL_SPEC(0)]));
+    await as("inspector", () => db.query("update public.eval_unit_drafts set spec = $1::jsonb where eval_unit_id = 'SG-91' and year = 2027", [EVAL_SPEC(1)]));
+    assert.equal(await count("select 1 from public.eval_unit_draft_versions where year = 2027"), 1);
+    await as("inspector", () => db.query("delete from public.eval_unit_drafts where eval_unit_id = 'SG-91' and year = 2027"));
+    assert.equal(await count("select 1 from public.eval_unit_draft_versions where year = 2027"), 0, "초안을 지우면 판도 지워짐");
+    assert.equal(await versions(), 30);
+    // 읽기
+    for (const [who, n] of [["inspector", 30], ["pmo", 30], ["admin", 30], ["license", 0]] as const) {
+      assert.equal(await as(who, () => count("select 1 from public.eval_unit_draft_versions")), n, who);
+    }
+    // 사용자 쓰기는 표 권한에서 거절(트리거만 씀) — 표지가 있어도
+    const id = (await db.query<{ id: number }>("select max(id)::int as id from public.eval_unit_draft_versions")).rows[0].id;
+    for (const who of ["inspector", "admin"] as const) {
+      await rejects(() => as(who, () => db.query("insert into public.eval_unit_draft_versions (eval_unit_id, year, spec, state_at, changed) values ('SG-91', 2026, '{}', now(), 'draft')")), /permission denied/);
+      await rejects(() => as(who, () => db.query("update public.eval_unit_draft_versions set spec = '{}' where id = $1", [id])), /permission denied/);
+      await rejects(() => as(who, () => db.query("delete from public.eval_unit_draft_versions where id = $1", [id])), /permission denied/);
+    }
+    await rejects(() => as("inspector", () => db.query("select private.keep_eval_unit_draft_version()")), /permission denied|trigger functions can only be called as triggers/);
+    // 서비스 키(스크립트) 저장도 판을 남김(덮은 사람 없음)
+    await db.exec("set role service_role");
+    try {
+      await save(200);
+    } finally {
+      await db.exec("reset role");
+    }
+    assert.equal((await db.query<{ r: string | null; n: number }>("select replaced_by::text as r, (spec ->> 'n')::int as n from public.eval_unit_draft_versions order by id desc limit 1")).rows[0].r, null);
+  });
+});
+
+test("평가구분 지표 초안 고치기 이력(eval_unit_draft_edits — 20261123120000): rpc eval_unit_draft_edit_add로만 — 그 평가구분 평가담당·관리자가 확정 전 초안에 넣고(넣은 사람은 늘 본인, 되돌리기 ref_id는 같은 지표·연도만), 성과관리팀·다른 평가구분·초안 없음 거절, 값이 틀리면 거절, 표 직접 쓰기는 권한 없음 — 읽기는 성과관리팀·관리자·그 평가구분 평가담당", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalDrafts(async () => {
+    await grantEval("동반성장", "inspector");
+    await grantEval("기관장평가", "license");
+    await db.query("insert into public.eval_unit_drafts (eval_unit_id, year, spec) values ('SG-91', 2026, $1::jsonb), ('CE-91', 2026, $1::jsonb)", [EVAL_SPEC(0)]);
+    const add = (who: keyof typeof users, unit: string, rows: unknown) =>
+      as(who, () => db.query<{ r: Array<number | string> }>("select public.eval_unit_draft_edit_add($1, 2026, $2::jsonb) as r", [unit, JSON.stringify(rows)])).then((x) => x.rows[0].r.map(Number));
+    const row = (n: number, extra: Record<string, unknown> = {}) => ({ block_index: n, kind: "edit", request: "고쳐 주세요", quote: "글", reply: "답", before: { n }, after: { n: n + 1 }, model: "m", ...extra });
+    const ids = await add("inspector", "SG-91", [row(0), row(-1, { was_human: true, edited_by: users.admin })]);
+    assert.equal(ids.length, 2);
+    type E = { id: number; eval_unit_id: string; block_index: number; kind: string; request: string; edited_by: string; was_human: boolean; model: string };
+    const got = (await db.query<E>("select id::int, eval_unit_id, block_index, kind, request, edited_by::text, was_human, model from public.eval_unit_draft_edits where id = any($1::bigint[]) order by id", [ids])).rows;
+    assert.deepEqual(got.map((r) => [r.id, r.eval_unit_id, r.block_index, r.kind, r.request, r.edited_by, r.was_human, r.model]), [
+      [ids[0], "SG-91", 0, "edit", "고쳐 주세요", users.inspector, false, "m"],
+      [ids[1], "SG-91", -1, "edit", "고쳐 주세요", users.inspector, true, "m"],
+    ], "넣은 순서·넣은 사람은 늘 본인(행의 edited_by는 무시)");
+    // 빈 글 칸은 기본값(빈 글)
+    const [plain] = await add("inspector", "SG-91", [{ block_index: 1, kind: "edit", before: {}, after: {} }]);
+    assert.deepEqual({ ...(await db.query<Record<string, unknown>>("select request, quote, reply, was_human, model from public.eval_unit_draft_edits where id = $1", [plain])).rows[0] }, { request: "", quote: "", reply: "", was_human: false, model: null });
+    // 되돌리기: 같은 지표·연도 이력만
+    assert.equal((await add("inspector", "SG-91", [row(0, { kind: "undo", ref_id: ids[0] })])).length, 1);
+    const [ceId] = await add("license", "CE-91", [row(1)]);
+    await rejects(() => add("inspector", "SG-91", [row(0, { kind: "undo", ref_id: ceId })]), /이 지표 초안의 것이 아닙니다/);
+    await rejects(() => add("inspector", "SG-91", [row(0, { ref_id: 999999999 })]), /이 지표 초안의 것이 아닙니다/);
+    // 권한·초안 없음
+    const denied = /평가담당·관리자만/;
+    await rejects(() => add("pmo", "SG-91", [row(0)]), denied);
+    await rejects(() => add("license", "SG-91", [row(0)]), denied);
+    const biz = await bizUnit();
+    await rejects(() => add("admin", biz, [row(0)]), denied);
+    assert.equal((await add("admin", "SG-91", [row(2)])).length, 1, "관리자");
+    await rejects(() => as("inspector", () => db.query("select public.eval_unit_draft_edit_add('SG-91', 2027, $1::jsonb)", [JSON.stringify([row(0)])])), /또는 없는/);
+    // 값: 배열 1~200개·원소는 객체, 열 제약(kind·block_index·before/after 모양·not null)
+    const bad = /고치기 이력 값이 올바르지 않습니다/;
+    for (const rows of [[], {}, [1], ["글"], Array.from({ length: 201 }, () => row(0))]) await rejects(() => add("inspector", "SG-91", rows), bad);
+    await rejects(() => add("inspector", "SG-91", [row(0, { kind: "x" })]), /eval_unit_draft_edits_kind_check/);
+    await rejects(() => add("inspector", "SG-91", [row(-2)]), /eval_unit_draft_edits_block_index_check/);
+    await rejects(() => add("inspector", "SG-91", [row(0, { before: [] })]), /eval_unit_draft_edits_before_shape/);
+    await rejects(() => add("inspector", "SG-91", [{ block_index: 0, kind: "edit" }]), /not-null/);
+    const n0 = await count("select 1 from public.eval_unit_draft_edits");
+    assert.equal((await add("inspector", "SG-91", Array.from({ length: 200 }, (_, i) => row(i)))).length, 200, "200개까지");
+    assert.equal(await count("select 1 from public.eval_unit_draft_edits"), n0 + 200, "거절된 호출은 아무것도 남기지 않음");
+    // 읽기
+    const all = await count("select 1 from public.eval_unit_draft_edits");
+    assert.equal(await as("pmo", () => count("select 1 from public.eval_unit_draft_edits")), all);
+    assert.equal(await as("admin", () => count("select 1 from public.eval_unit_draft_edits")), all);
+    assert.equal(await as("license", () => count("select 1 from public.eval_unit_draft_edits")), 1, "기관장평가 평가담당은 기관장평가 이력만");
+    assert.equal(await as("inspector", () => count("select 1 from public.eval_unit_draft_edits")), all - 1);
+    // 표 직접 쓰기 권한 없음(표지가 있어도)
+    for (const who of ["inspector", "admin"] as const) {
+      await rejects(() => as(who, () => db.query("insert into public.eval_unit_draft_edits (eval_unit_id, year, block_index, kind, before, after) values ('SG-91', 2026, 0, 'edit', '{}', '{}')")), /permission denied/);
+      await rejects(() => as(who, () => db.query("update public.eval_unit_draft_edits set reply = 'x'")), /permission denied/);
+      await rejects(() => as(who, () => db.query("delete from public.eval_unit_draft_edits")), /permission denied/);
+    }
+  });
+});
+
+test("평가구분 과제 원장 읽기(eval_card_ledgers — 20261123130000): 평가담당(아무 평가구분)·관리자·성과관리팀만, 두 트랙 활성 카드 전부의 9개 열만(카드 전용 자료·초안 없음) — 보관 카드·카드 트랙이 아닌 지표의 카드 제외, p_ids는 그 카드만(300개까지 — 넘으면 0행), 평가담당 아닌 부서 담당자·사용 중지·팀 해제는 0행, anon은 못 부름", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalDrafts(async () => {
+    const call = (who: keyof typeof users, ids: string[] | null = null) =>
+      as(who, () => db.query<Record<string, unknown>>("select * from public.eval_card_ledgers($1::text[])", [ids])).then((r) => r.rows);
+    const active = await count("select 1 from public.cards c join public.eval_units u on u.id = c.eval_unit_id where c.status = 'active' and u.track in ('주요사업', '경영관리')");
+    assert.ok(active > 0);
+    assert.deepEqual(await call("inspector"), [], "평가담당 지정 전 부서 담당자는 0행");
+    await grantEval("동반성장", "inspector");
+    await grantEval("기관장평가", "license");
+    const own = await as("inspector", () => count("select 1 from public.cards where status = 'active'"));
+    const rows = await call("inspector");
+    assert.equal(rows.length, active, "두 트랙 활성 카드 전부");
+    assert.ok(rows.length > own, `부서 담당자가 RLS로 읽는 ${own}장보다 넓음(D10)`);
+    assert.deepEqual(Object.keys(rows[0]), ["id", "uid", "task_no", "title", "team_name", "eval_unit_id", "data", "data_rev", "updated_at"], "반환 열 고정");
+    const c = (await db.query<{ uid: string; task_no: string; title: string; team: string | null; eval_unit_id: string; data: unknown; data_rev: number }>(
+      "select c.uid::text, c.task_no, c.title, t.name as team, c.eval_unit_id, c.data, c.data_rev from public.cards c left join public.teams t on t.id = c.team_id where c.id = $1", [rows[0].id],
+    )).rows[0];
+    assert.deepEqual([rows[0].uid, rows[0].task_no, rows[0].title, rows[0].team_name, rows[0].eval_unit_id, rows[0].data, rows[0].data_rev], [c.uid, c.task_no, c.title, c.team, c.eval_unit_id, c.data, c.data_rev], "카드 표와 같은 값");
+    assert.equal((await call("license")).length, active, "기관장평가 평가담당도(아무 평가구분)");
+    assert.equal((await call("pmo")).length, active, "성과관리팀(지금 권한 안)");
+    assert.equal((await call("admin")).length, active, "관리자");
+    // 보관 카드·카드 트랙이 아닌 지표의 카드는 빼고, 경영관리 활성 카드는 넣음
+    const src = (await db.query<{ eval_unit_id: string; team_id: number }>("select eval_unit_id, team_id from public.cards where id = $1", [rows[0].id])).rows[0];
+    await db.query("insert into public.eval_units (id, track, name) values ('MG-91', '경영관리', '더미 지표')");
+    const mk = (id: string, unit: string, status: string) =>
+      db.query("insert into public.cards (id, eval_unit_id, task_no, title, edition, data, team_id, status) values ($1, $2, $1, '원장 시험', 'e', '{}', $3, $4)", [id, unit, src.team_id, status]);
+    try {
+      await mk("원장시험/보관", src.eval_unit_id, "retired");
+      await mk("원장시험/경영", "MG-91", "active");
+      await mk("원장시험/평가", "SG-91", "active");
+      const ids = (await call("inspector")).map((r) => r.id);
+      assert.ok(ids.includes("원장시험/경영"), "경영관리 활성 카드");
+      assert.ok(!ids.includes("원장시험/보관"), "보관 카드 제외");
+      assert.ok(!ids.includes("원장시험/평가"), "카드 트랙이 아닌 지표의 카드 제외");
+      const first = String(rows[0].id);
+      assert.deepEqual((await call("inspector", ["원장시험/경영", "원장시험/보관", "없는 카드", first])).map((r) => r.id).sort(), ["원장시험/경영", first].sort(), "p_ids는 그 카드 중 두 트랙 활성만");
+      assert.deepEqual(await call("inspector", []), [], "빈 목록은 0행");
+      const many = Array.from({ length: 299 }, (_, i) => `없음-${i}`);
+      assert.equal((await call("inspector", [...many, "원장시험/경영"])).length, 1, "300개까지");
+      assert.deepEqual(await call("inspector", [...many, "없음-x", "원장시험/경영"]), [], "301개면 0행");
+    } finally {
+      await db.query("delete from public.cards where id like '원장시험/%'");
+      await db.query("delete from public.eval_units where id = 'MG-91'");
+    }
+    // 평가담당이 아닌 부서 담당자·사용 중지·팀 해제는 0행
+    await db.query("delete from public.eval_managers where user_id = $1", [users.license]);
+    assert.deepEqual(await call("license"), [], "평가담당이 아닌 부서 담당자");
+    await db.query("update public.profiles set active = false where id = $1", [users.inspector]);
+    try {
+      assert.deepEqual(await call("inspector"), [], "사용 중지");
+    } finally {
+      await db.query("update public.profiles set active = true where id = $1", [users.inspector]);
+    }
+    const qi = await teamId("검사기획팀");
+    await db.query("update public.profiles set team_id = null where id = $1", [users.inspector]);
+    try {
+      assert.deepEqual(await call("inspector"), [], "팀 해제");
+    } finally {
+      await db.query("update public.profiles set team_id = $1 where id = $2", [qi, users.inspector]);
+      await assignTeams();
+    }
+    assert.equal((await call("inspector")).length, active, "되살리면 다시");
+    await db.exec("set role anon");
+    try {
+      await rejects(() => db.query("select * from public.eval_card_ledgers()"), /permission denied/);
+    } finally {
+      await db.exec("reset role");
+    }
+  });
+});
+
+test("평가구분 자료 파일(eval_materials — 20261123140000): 그 평가구분 평가담당·관리자가 올리고 지우고, 성과관리팀은 읽기만, 다른 평가구분 평가담당·평가담당 아닌 부서 담당자는 읽지도 못함 — 넣기는 등록 칸만, 고치기는 읽은 글 칸과 표지 칸(근거·종류·판·기준일·평가내용·스캔·민감)만, 경로는 영문 꼴·행의 평가구분·지표와 같아야 하고, ②③⑤⑦·스캔본은 숫자 근거로 못 켬, 지표는 자료가 있으면 못 지움", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalDrafts(async () => {
+    const ins = "insert into public.eval_materials (kind, year, eval_unit_id, eval_no, storage_path, file_name, bytes, is_evidence, doc_type, created_by) values ($1, 2026, $2, $3, $4, '자료.pdf', 10, $5, $6, auth.uid()) returning id";
+    const put = (who: keyof typeof users, kind: string, unit: string | null, path: string, o: { no?: number; evidence?: boolean; type?: number } = {}) =>
+      as(who, () => db.query<{ id: string }>(ins, [kind, unit, o.no ?? 0, path, o.evidence ?? false, o.type ?? 1])).then((r) => r.rows[0].id);
+    const sg1 = evPath("sg/SG-91", 1);
+    await rejects(() => put("inspector", "동반성장", "SG-91", sg1), /row-level security/);
+    await grantEval("동반성장", "inspector");
+    await grantEval("기관장평가", "license");
+    const f1 = await put("inspector", "동반성장", "SG-91", sg1, { no: 2, evidence: true });
+    const f2 = await put("inspector", "동반성장", null, evPath("sg/common", 2, "hwpx"), { type: 2 });
+    const f3 = await put("license", "기관장평가", "CE-91", evPath("ce/CE-91", 3));
+    await put("admin", "동반성장", "SG-91", evPath("sg/SG-91", 7), { type: 7 });
+    await rejects(() => put("inspector", "기관장평가", "CE-91", evPath("ce/CE-91", 4)), /row-level security/);
+    await rejects(() => put("pmo", "동반성장", "SG-91", evPath("sg/SG-91", 5)), /row-level security/);
+    await rejects(() => put("license", "동반성장", "SG-91", evPath("sg/SG-91", 6)), /row-level security/);
+    assert.equal((await db.query<{ c: string; s: string }>("select created_by::text as c, parse_status as s from public.eval_materials where id = $1", [f1])).rows[0].c, users.inspector);
+    // 읽기
+    const read = async (who: keyof typeof users) => (await as(who, () => db.query<{ storage_path: string }>("select storage_path from public.eval_materials"))).rows.map((r) => r.storage_path).sort();
+    assert.deepEqual(await read("inspector"), [sg1, evPath("sg/SG-91", 7), evPath("sg/common", 2, "hwpx")].sort(), "동반성장 평가담당은 동반성장 자료만(공통 포함)");
+    assert.deepEqual(await read("license"), [evPath("ce/CE-91", 3)]);
+    assert.equal((await read("pmo")).length, 4, "성과관리팀은 전부 읽음");
+    assert.equal((await read("admin")).length, 4);
+    // 열 권한: 넣기는 등록 칸만
+    await rejects(() => as("inspector", () => db.query("insert into public.eval_materials (kind, year, eval_unit_id, storage_path, file_name, doc_type, parsed_text) values ('동반성장', 2026, 'SG-91', $1, 'a.pdf', 1, '글')", [evPath("sg/SG-91", 8)])), /permission denied/);
+    await rejects(() => as("inspector", () => db.query("insert into public.eval_materials (kind, year, eval_unit_id, storage_path, file_name, doc_type, parse_status) values ('동반성장', 2026, 'SG-91', $1, 'a.pdf', 1, 'parsed')", [evPath("sg/SG-91", 8)])), /permission denied/);
+    await rejects(() => as("inspector", () => db.query("insert into public.eval_materials (kind, year, eval_unit_id, storage_path, file_name, doc_type, created_at) values ('동반성장', 2026, 'SG-91', $1, 'a.pdf', 1, now())", [evPath("sg/SG-91", 8)])), /permission denied/);
+    // 고치기: 읽은 글 칸·표지 칸은 되고, 나머지 칸은 권한 없음
+    assert.equal((await as("inspector", () => db.query("update public.eval_materials set sha256 = 'x', parsed_text = '글', parse_status = 'parsed', parser_version = 'v', parsed_at = now(), parse_error = null, parsed_chars = 1 where id = $1", [f1]))).affectedRows, 1);
+    assert.equal((await as("inspector", () => db.query("update public.eval_materials set is_evidence = false, doc_type = 4, edition = '2차', as_of = '2026-10-31', eval_no = 1, scanned = true, sensitive = true where id = $1", [f1]))).affectedRows, 1);
+    for (const set of ["kind = '동반성장'", "year = 2027", "eval_unit_id = 'SG-91'", `storage_path = ${lit(sg1)}`, "file_name = 'b.pdf'", "mime_type = 'x'", "bytes = 1", "created_by = null", "created_at = now()", "id = gen_random_uuid()"]) {
+      await rejects(() => as("inspector", () => db.query(`update public.eval_materials set ${set} where id = $1`, [f1])), /permission denied/);
+    }
+    assert.equal((await as("pmo", () => db.query("update public.eval_materials set edition = 'x' where id = $1", [f1]))).affectedRows, 0, "성과관리팀은 못 고침");
+    assert.equal((await as("license", () => db.query("update public.eval_materials set edition = 'x' where id = $1", [f1]))).affectedRows, 0, "다른 평가구분");
+    await rejects(() => as("inspector", () => db.query("update public.eval_materials set scanned = true, is_evidence = true, doc_type = 1 where id = $1", [f1])), /eval_materials_evidence/);
+    // 값 제약(postgres로 넣어도)
+    const base = { kind: "동반성장", year: 2026, eval_unit_id: "SG-91" as string | null, eval_no: 0, storage_path: evPath("sg/SG-91", 9), file_name: "a.pdf", doc_type: 1, is_evidence: false, scanned: false };
+    const rawIns = (over: Record<string, unknown>) => {
+      const row = { ...base, ...over };
+      const cols = Object.keys(row);
+      return db.query(`insert into public.eval_materials (${cols.join(", ")}) values (${cols.map((_, i) => `$${i + 1}`).join(", ")})`, Object.values(row));
+    };
+    const viol = (over: Record<string, unknown>, re: RegExp) => rejects(() => rawIns(over), re);
+    await viol({ eval_unit_id: "CE-91", storage_path: evPath("sg/CE-91", 10) }, /eval_materials_unit_kind/);
+    for (const p of ["sg/SG-91/한글.pdf", evPath("sg/SG-91", 11, "PDF"), evPath("sg/SG-91", 11, "한글"), "sg/SG-91/" + "g".repeat(36) + ".pdf", evPath("sg/SG-91/x", 11), "sg/SG-91/a.pdf"]) {
+      await viol({ storage_path: p }, /"eval_materials_path"/);
+    }
+    await viol({ storage_path: evPath("sg/common", 12) }, /eval_materials_path_owner/);
+    await viol({ kind: "기관장평가", eval_unit_id: null, storage_path: evPath("sg/common", 13) }, /eval_materials_path_owner/);
+    for (const t of [2, 3, 5, 7]) await viol({ doc_type: t, is_evidence: true }, /eval_materials_evidence/);
+    await viol({ doc_type: 1, is_evidence: true, scanned: true }, /eval_materials_evidence/);
+    for (const t of [0, 8]) await viol({ doc_type: t }, /eval_materials_doc_type_check/);
+    await viol({ eval_unit_id: null, storage_path: evPath("sg/common", 14), eval_no: 1 }, /eval_materials_common_slot/);
+    await viol({ eval_no: -1 }, /eval_materials_eval_no_check/);
+    await viol({ kind: "경영관리" }, /eval_materials_kind_check/);
+    await viol({ eval_unit_id: "SG-999", storage_path: evPath("sg/SG-999", 15) }, /foreign key/);
+    await viol({ storage_path: sg1 }, /duplicate key/);
+    for (const [i, t] of [1, 4, 6].entries()) await rawIns({ doc_type: t, is_evidence: true, storage_path: evPath("sg/SG-91", 20 + i) });
+    const d = (await db.query<Record<string, unknown>>("select is_evidence, scanned, sensitive, eval_no, parse_status from public.eval_materials where storage_path = $1", [evPath("sg/SG-91", 7)])).rows[0];
+    assert.deepEqual({ ...d }, { is_evidence: false, scanned: false, sensitive: false, eval_no: 0, parse_status: "pending" }, "기본값: 근거 아님·원본·민감 아님·지표 전체·안 읽음");
+    // 지우기
+    assert.equal((await as("pmo", () => db.query("delete from public.eval_materials where id = $1", [f2]))).affectedRows, 0);
+    assert.equal((await as("license", () => db.query("delete from public.eval_materials where id = $1", [f2]))).affectedRows, 0);
+    assert.equal((await as("inspector", () => db.query("delete from public.eval_materials where id = $1", [f2]))).affectedRows, 1);
+    assert.equal((await as("admin", () => db.query("delete from public.eval_materials where id = $1", [f3]))).affectedRows, 1, "관리자");
+    // 지표는 자료가 있으면 못 지움(restrict)
+    await rejects(() => db.query("delete from public.eval_units where id = 'SG-91'"), /foreign key/);
+    // 평가담당이 풀리면 읽지도 못함(행은 그대로)
+    await db.query("delete from public.eval_managers where user_id = $1", [users.inspector]);
+    assert.deepEqual(await read("inspector"), []);
+  });
+});
+
+test("평가구분 확정본 근거 파일 잠금(20261123140000 — D6): 확정된 지표 초안의 spec.sources·outline.sources에 든 자료는 평가담당·관리자·직접 연결·서비스 키 누구도 지우지 못하고(행 — 트리거, 저장소 객체 — 정책) 읽은 글·표지 칸도 못 고침, 공통 자료도 같음, 근거가 아닌 자료·확정 전 초안의 근거는 지움, 확정을 풀면 다시 지움", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalDrafts(async () => {
+    await grantEval("동반성장", "inspector");
+    const mk = async (unit: string | null, n: number) => {
+      const path = evPath(unit ? `sg/${unit}` : "sg/common", n);
+      const id = (await db.query<{ id: string }>("insert into public.eval_materials (kind, year, eval_unit_id, storage_path, file_name, doc_type, is_evidence) values ('동반성장', 2026, $1, $2, 'a.pdf', 1, true) returning id", [unit, path])).rows[0].id;
+      await db.query("insert into storage.objects (bucket_id, name) values ('eval-materials', $1)", [path]);
+      return { id, path };
+    };
+    const f = { spec: await mk("SG-91", 31), outline: await mk("SG-91", 32), common: await mk(null, 33), free: await mk("SG-91", 34) };
+    await db.query("insert into public.eval_unit_drafts (eval_unit_id, year, spec, outline, outline_status) values ('SG-91', 2026, $1::jsonb, $2::jsonb, 'approved')", [
+      JSON.stringify({ version: 3, blocks: [], sources: [{ kind: "eval", id: f.spec.id, name: "a.pdf" }, { kind: "eval", id: f.common.id, name: "공통" }] }),
+      JSON.stringify({ version: 1, blocks: [], sources: { card: [], report: [], prior: [], eval: [f.outline.id] } }),
+    ]);
+    const isLocked = async (path: string) => (await db.query<{ l: boolean }>("select private.eval_material_locked($1) as l", [path])).rows[0].l;
+    const delRow = (who: keyof typeof users, id: string) => as(who, () => db.query("delete from public.eval_materials where id = $1", [id])).then((r) => r.affectedRows ?? 0);
+    const delObj = (who: keyof typeof users, path: string) => as(who, () => db.query("delete from storage.objects where bucket_id = 'eval-materials' and name = $1", [path])).then((r) => r.affectedRows ?? 0);
+    const confirm = (who: keyof typeof users, on: boolean) => as(who, () => db.query("select public.eval_unit_confirm('SG-91', 2026, $1)", [on]));
+    const locked = /확정된 지표 초안의 근거 파일/;
+    assert.deepEqual([await isLocked(f.spec.path), await isLocked(f.outline.path), await isLocked(f.common.path)], [false, false, false], "확정 전에는 근거 목록에 있어도 잠기지 않음");
+    await confirm("inspector", true);
+    for (const k of ["spec", "outline", "common"] as const) {
+      assert.equal(await isLocked(f[k].path), true, `${k} 잠김`);
+      for (const who of ["inspector", "admin"] as const) {
+        await rejects(() => delRow(who, f[k].id), locked);
+        assert.equal(await delObj(who, f[k].path), 0, `${who} ${k} 파일`);
+        assert.equal((await as(who, () => db.query("update public.eval_materials set parsed_text = '바뀜', parse_status = 'parsed' where id = $1", [f[k].id]))).affectedRows, 0, `${who} ${k} 읽은 글`);
+        assert.equal((await as(who, () => db.query("update public.eval_materials set is_evidence = false where id = $1", [f[k].id]))).affectedRows, 0, `${who} ${k} 표지 칸`);
+      }
+      await rejects(() => db.query("delete from public.eval_materials where id = $1", [f[k].id]), locked);
+      await db.exec("set role service_role");
+      try {
+        await rejects(() => db.query("delete from public.eval_materials where id = $1", [f[k].id]), locked);
+      } finally {
+        await db.exec("reset role");
+      }
+    }
+    assert.equal(await isLocked(f.free.path), false, "근거 목록에 없는 자료");
+    assert.equal(await delObj("inspector", f.free.path), 1);
+    assert.equal(await delRow("inspector", f.free.id), 1);
+    // 확정을 풀면(관리자가 풀어도) 다시 지우고 고침
+    await confirm("admin", false);
+    assert.equal(await delObj("inspector", f.spec.path), 1);
+    assert.equal(await delRow("inspector", f.spec.id), 1);
+    assert.equal((await as("inspector", () => db.query("update public.eval_materials set parsed_text = '다시' where id = $1", [f.outline.id]))).affectedRows, 1, "풀면 읽은 글도 다시 씀");
+  });
+});
+
+test("평가구분 자료 저장소 객체(eval-materials — 20261123140000): 비공개 버킷, 경로 첫 폴더(ce·sg) = 평가구분 — 그 평가구분 평가담당·관리자만 넣고 지우고, 성과관리팀·평가담당은 읽고, 다른 평가구분·평가담당 아닌 부서 담당자는 못 읽음, 경로 꼴(영문·uuid·소문자 확장자·지표 접두)이 틀리면 거절", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalDrafts(async () => {
+    assert.deepEqual({ ...(await db.query<Record<string, unknown>>("select public, file_size_limit::int as lim from storage.buckets where id = 'eval-materials'")).rows[0] }, { public: false, lim: 52428800 });
+    const put = (who: keyof typeof users, name: string) => as(who, () => db.query("insert into storage.objects (bucket_id, name) values ('eval-materials', $1)", [name]));
+    const n = (who: keyof typeof users) => as(who, () => count("select 1 from storage.objects where bucket_id = 'eval-materials'"));
+    const sgPath = evPath("sg/SG-91", 41);
+    await rejects(() => put("inspector", sgPath), /row-level security/);
+    await grantEval("동반성장", "inspector");
+    await grantEval("기관장평가", "license");
+    await put("inspector", sgPath);
+    await put("inspector", evPath("sg/common", 42));
+    await put("license", evPath("ce/CE-91", 43));
+    await put("admin", evPath("ce/common", 44));
+    for (const bad of [evPath("ce/CE-91", 45), "sg/SG-91/한글.pdf", evPath("sg/SG-91", 46, "PDF"), evPath("sg/CE-91", 47), evPath("SG/SG-91", 48), evPath("sg", 49), evPath("sg/SG-91/x", 50), "sg/SG-91/" + "g".repeat(36) + ".pdf"]) {
+      await rejects(() => put("inspector", bad), /row-level security/);
+    }
+    await rejects(() => put("pmo", evPath("sg/SG-91", 51)), /row-level security/);
+    assert.equal(await n("inspector"), 2, "동반성장 평가담당: 동반성장 객체만");
+    assert.equal(await n("license"), 2, "기관장평가 평가담당: 기관장평가 객체만");
+    assert.equal(await n("pmo"), 4);
+    assert.equal(await n("admin"), 4);
+    const del = (who: keyof typeof users, name: string) => as(who, () => db.query("delete from storage.objects where bucket_id = 'eval-materials' and name = $1", [name])).then((r) => r.affectedRows ?? 0);
+    assert.equal(await del("license", sgPath), 0);
+    assert.equal(await del("pmo", sgPath), 0);
+    assert.equal(await del("inspector", sgPath), 1);
+    await db.query("delete from public.eval_managers where user_id = $1", [users.license]);
+    assert.equal(await n("license"), 0, "평가담당이 풀리면 못 읽음");
+  });
+});
+
+test("앱 서버 경유 표지 — 평가구분 초안·자료(20261123120000·20261123130000·20261123140000): 표지 없음·빈 값·틀린 값이면 평가담당·관리자도 지표 초안·자료 파일·저장소 객체 넣기·고치기·지우기와 rpc 셋(확정·이력·원장)이 막히고 읽기는 그대로, 맞는 표지면 위 규칙대로", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalDrafts(async () => {
+    await grantEval("동반성장", "inspector");
+    const sp = lit(EVAL_SPEC(0));
+    const p = (k: number) => lit(evPath("sg/SG-91", k));
+    const cases: MarkCase[] = [
+      {
+        name: "지표 초안(평가담당)", table: "eval_unit_drafts", who: "inspector",
+        setup: `insert into public.eval_unit_drafts (eval_unit_id, year, spec) values ('SG-91', 2026, ${sp})`,
+        insert: `insert into public.eval_unit_drafts (eval_unit_id, year, spec) values ('SG-91', 2027, ${sp})`,
+        update: "update public.eval_unit_drafts set model = 'm' where eval_unit_id = 'SG-91'",
+        del: "delete from public.eval_unit_drafts where eval_unit_id = 'SG-91'",
+        cleanup: "delete from public.eval_unit_drafts where eval_unit_id = 'SG-91'",
+      },
+      {
+        name: "자료 파일(평가담당)", table: "eval_materials", who: "inspector",
+        setup: `insert into public.eval_materials (kind, year, eval_unit_id, storage_path, file_name, doc_type) values ('동반성장', 2026, 'SG-91', ${p(61)}, 'a.pdf', 1)`,
+        insert: `insert into public.eval_materials (kind, year, eval_unit_id, storage_path, file_name, doc_type) values ('동반성장', 2026, 'SG-91', ${p(62)}, 'b.pdf', 1)`,
+        update: "update public.eval_materials set edition = '판' where kind = '동반성장'",
+        del: "delete from public.eval_materials where kind = '동반성장'",
+        cleanup: "delete from public.eval_materials where kind = '동반성장'",
+      },
+      {
+        name: "자료 저장소 객체(평가담당)", table: "storage.objects", who: "inspector",
+        setup: `insert into storage.objects (bucket_id, name) values ('eval-materials', ${p(63)})`,
+        insert: `insert into storage.objects (bucket_id, name) values ('eval-materials', ${p(64)})`,
+        del: "delete from storage.objects where bucket_id = 'eval-materials'",
+        cleanup: "delete from storage.objects where bucket_id = 'eval-materials'",
+      },
+    ];
+    for (const k of cases) await checkMarkCase(k);
+    for (const t of ["eval_unit_drafts", "eval_unit_draft_versions", "eval_unit_draft_edits", "eval_materials"]) await sameReadsWithoutMark(t);
+    await db.query("insert into public.eval_unit_drafts (eval_unit_id, year, spec) values ('SG-91', 2026, $1::jsonb)", [EVAL_SPEC(0)]);
+    const edit = JSON.stringify([{ block_index: 0, kind: "edit", before: {}, after: {} }]);
+    for (const who of ["inspector", "admin"] as const) {
+      for (const bad of [null, "", "wrong"]) {
+        await rejects(() => as(who, () => db.query("select public.eval_unit_confirm('SG-91', 2026, true)"), bad), /앱 서버를 거친 요청만/);
+        await rejects(() => as(who, () => db.query("select public.eval_unit_draft_edit_add('SG-91', 2026, $1::jsonb)", [edit]), bad), /앱 서버를 거친 요청만/);
+        await rejects(() => as(who, () => db.query("select * from public.eval_card_ledgers()"), bad), /앱 서버를 거친 요청만/);
+      }
+    }
+    assert.equal(await count("select 1 from public.eval_unit_drafts where confirmed_at is not null"), 0, "표지 없는 확정은 아무것도 바꾸지 않음");
+    assert.equal(await count("select 1 from public.eval_unit_draft_edits"), 0);
+    // 맞는 표지면 위 규칙대로
+    await as("inspector", () => db.query("select public.eval_unit_confirm('SG-91', 2026, true)"));
+    assert.equal(await count("select 1 from public.eval_unit_drafts where confirmed_at is not null"), 1);
+  });
 });

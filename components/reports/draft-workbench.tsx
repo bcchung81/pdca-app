@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { type Dispatch, type ReactNode, type SetStateAction, useState } from "react";
 import { deleteCardMaterial, finishCardMaterialUpload, startCardMaterialUpload } from "../../app/(app)/cards/materials-actions";
 import { ATTACH_ACCEPT, ATTACH_LABEL, isAttachableName } from "../../lib/ai/writer.ts";
+import { subjectOf } from "../../lib/evals/subject.ts";
 import { FileDrop } from "../ui/file-drop";
 import { T } from "../ui/kit";
 import { useAsk } from "../ui/confirm-dialog";
@@ -156,6 +157,8 @@ export function DraftSources(props: SourceProps & { uid: string; canWrite: boole
   const [err, setErr] = useState<string | null>(null);
   const { ask, dialog: askDialog } = useAsk();
   const { sel, busy } = props;
+  // 지표 열쇠(unit:<id>)면 문구만 바꾸고 카드 첨부 올리기·지우기는 숨김(지표 자료는 components/evals/file-area.tsx가 따로 올림)
+  const isUnit = subjectOf(props.uid)?.kind === "unit";
   const bizCands = props.biz ?? [];
   const priorOf = (key: string) => props.prior.options.find((o) => o.key === key);
 
@@ -353,9 +356,9 @@ export function DraftSources(props: SourceProps & { uid: string; canWrite: boole
           </div>
         )}
         <div className="flex min-w-0 flex-col gap-1.5">
-          {head("카드 전용 자료", `${props.cardFiles.length}건`)}
-          {props.cardFiles.length > 0 ? list("c", props.cardFiles, props.canWrite) : <p className="text-ui text-muted">아직 없습니다 — 실적 결과보고·보도자료·공문 등을 올리세요.</p>}
-          {props.canWrite && (
+          {head(isUnit ? "이 지표 자료" : "카드 전용 자료", `${props.cardFiles.length}건`)}
+          {props.cardFiles.length > 0 ? list("c", props.cardFiles, props.canWrite && !isUnit) : <p className="text-ui text-muted">{isUnit ? "아직 없습니다 — 지표 화면의 자료 칸에서 올리세요." : "아직 없습니다 — 실적 결과보고·보도자료·공문 등을 올리세요."}</p>}
+          {props.canWrite && !isUnit && (
             <FileDrop
               bucket="card-materials"
               items={[]}
@@ -372,7 +375,7 @@ export function DraftSources(props: SourceProps & { uid: string; canWrite: boole
           )}
         </div>
         <div className="flex min-w-0 flex-col gap-1.5">
-          {head("보고서 추가자료", props.reportFiles ? `${props.reportFiles.length}건` : undefined)}
+          {head(isUnit ? "평가구분 공통 자료" : "보고서 추가자료", props.reportFiles ? `${props.reportFiles.length}건` : undefined)}
           {props.reportFiles === null ? (
             <p className="text-ui text-muted">이 사업·부서의 보고서가 아직 준비되지 않았습니다.</p>
           ) : props.reportFiles.length > 0 ? (

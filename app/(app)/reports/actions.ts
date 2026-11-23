@@ -15,7 +15,8 @@ import { COMMENT_BODY_MAX } from "../../../lib/reports/input-limits.ts";
 import { REVIEW_NOTE_MAX, submitBlockedReason, submitReadiness } from "../../../lib/reports/submission.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import { removeObjects } from "../../../lib/storage/remove.ts";
-import { getTrack } from "../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../lib/tracks/current.ts";
+import { CARD_TRACK_ONLY_MSG } from "../../../lib/tracks/views.ts";
 import { DEFAULT_TRACK } from "../../../lib/tracks/index.ts";
 
 type Result = { ok: boolean; message?: string };
@@ -34,6 +35,7 @@ export async function prepareReports(year: number): Promise<Result> {
   if (!me) return { ok: false, message: "성과관리팀·관리자만 준비합니다." };
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   if (!Number.isInteger(year) || year < 2020 || year > 2100) return { ok: false, message: "연도가 올바르지 않습니다." };
+  if (!(await getCardTrack())) return { ok: false, message: CARD_TRACK_ONLY_MSG };
   const supabase = await createClient();
   const track = await getTrack();
   const { data: cards } = await supabase.from("cards").select("eval_unit_id, team_id, unit:eval_units!inner(track)").eq("status", "active").eq("unit.track", track);
@@ -278,6 +280,7 @@ export async function buildReportOutline(year: number, refresh: boolean): Promis
   const me = await requireAtLeast("pmo", "/reports/outline");
   if (!me) return { ok: false, message: "성과관리팀·관리자만 만듭니다." };
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  if (!(await getCardTrack())) return { ok: false, message: CARD_TRACK_ONLY_MSG };
   const supabase = await createClient();
   const track = await getTrack();
   const [{ data: cards }, { data: existing }, refs] = await Promise.all([

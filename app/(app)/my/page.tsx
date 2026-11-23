@@ -17,7 +17,8 @@ import { monthLabel } from "../../../lib/format.ts";
 import { receivedInspections } from "../../../lib/inspections/queries.ts";
 import { loadSubmitCards } from "../../../lib/reports/queries.ts";
 import { boardUnits } from "../../../lib/tracks/board-units.ts";
-import { getTrack } from "../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../lib/tracks/current.ts";
+import { CardTrackOnly } from "../../../components/shell/track-gate";
 import { withReturn } from "../../../lib/nav/return-to.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 
@@ -33,6 +34,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
  */
 export default async function MyTasksPage({ searchParams }: PageProps<"/my">) {
   const user = await requireUser("/my");
+  if (!(await getCardTrack())) return <CardTrackOnly title="내 과제" />;
   const staff = user.role !== "dept_user";
   const sp = await searchParams;
   const scope = await deptScope(user, sp);

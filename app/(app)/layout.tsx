@@ -14,7 +14,9 @@ import { homeFor } from "../../lib/auth/access.ts";
 import { ROLE_LABEL, getCurrentUser } from "../../lib/auth/dal.ts";
 import { compareTaskNo, compareUnitId } from "../../lib/cards/view.ts";
 import { navBadges } from "../../lib/nav-badges.ts";
-import { getTrack } from "../../lib/tracks/current.ts";
+import { getTrack, getView, visibleEvalKinds } from "../../lib/tracks/current.ts";
+import type { TrackId } from "../../lib/tracks/index.ts";
+import { cardTrackOf, visibleViews } from "../../lib/tracks/views.ts";
 import { createClient } from "../../lib/supabase/server.ts";
 import { signOut } from "../login/actions";
 import "../../lib/cards/card.css";
@@ -30,18 +32,22 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   // 과제 빠른 찾기 목록(볼 수 있는 카드만 — RLS)
   const supabase = await createClient();
   const track = await getTrack();
+  // 보기(카드 트랙 + 지표가 있는 평가구분): 평가구분 보기면 카드 트랙 배지를 세지 않음(lib/tracks/views.ts — 보이는 평가구분이 없으면 예전과 같음)
+  const [view, evalKinds] = await Promise.all([getView(), visibleEvalKinds()]);
+  const cardTrack = cardTrackOf(view);
   const [{ data: cards }, badges] = await Promise.all([
     supabase.from("cards").select("uid, task_no, title, team:teams(name), unit:eval_units(card_group, track)").eq("status", "active"),
-    navBadges(user, track),
+    cardTrack ? navBadges(user, track) : Promise.resolve<Record<string, number>>({}),
   ]);
   const first = <X,>(v: X | X[] | null): X | null => (Array.isArray(v) ? (v[0] ?? null) : v);
   const findItems: FindItem[] = (cards ?? [])
     .map((c) => ({ uid: c.uid, taskNo: c.task_no, title: c.title, group: first(c.unit)?.card_group ?? "", team: first(c.team)?.name ?? "" }))
     .sort((a, b) => compareUnitId(a.group, b.group) || compareTaskNo(a.taskNo, b.taskNo));
-  // 트랙 전환은 이 사용자에게 두 트랙의 과제가 다 보일 때만(한 트랙뿐이면 숨김 — 경영관리 확장 분석 §4.7)
+  // 트랙 전환은 이 사용자에게 보이는 보기가 둘 이상일 때만 — 보기 = 과제가 보이는 카드 트랙 + 지표가 있는 평가구분. 평가구분이 안 보이면 예전처럼 두 트랙의 과제가 다 보일 때만(한 트랙뿐이면 숨김 — 경영관리 확장 분석 §4.7)
   const tracks = new Set((cards ?? []).map((c) => first(c.unit)?.track));
+  const views = visibleViews({ cardTracks: new Set((["경영관리", "주요사업"] as TrackId[]).filter((t) => tracks.has(t))), evalKinds });
   const place = [user.team?.hq, ROLE_LABEL[user.role]].filter(Boolean).join(" · ");
-  const sections = navSectionsFor(user.role);
+  const sections = navSectionsFor(user.role, view);
 
   return (
     // 앱 틀은 한 화면(h-dvh) 안에서 각 화면이 스스로 스크롤함 — 문서 전체는 스크롤하지 않음. relative + overflow-hidden은 위치 기준이
@@ -84,10 +90,10 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
             }
           />
           {/* 로고(심볼 + 글자) = 홈(역할별 첫 화면 — 부서 담당자는 내 과제, 성과관리팀·관리자는 현황) */}
-          <Link href={homeFor(user.role)} title="홈으로" aria-label="경평AI비서 — 홈으로" className="flex shrink-0 items-center no-underline hover:opacity-80">
+          <Link href={homeFor(user.role, view)} title="홈으로" aria-label="경평AI비서 — 홈으로" className="flex shrink-0 items-center no-underline hover:opacity-80">
             <BrandLogo />
           </Link>
-          {tracks.has("경영관리") && tracks.has("주요사업") && <TrackSwitch track={track} />}
+          {views.length >= 2 && <TrackSwitch track={view} views={views} />}
         </div>
         <div className="flex min-w-0 shrink items-center gap-2.5 max-md:gap-1">
           {/* 진행 중인 AI 작업(없으면 안 그림 — components/shell/ai-jobs-menu.tsx) */}

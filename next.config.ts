@@ -39,6 +39,8 @@ const nextConfig: NextConfig = {
     "/reports/cards/*": ["./resources/harness/report-harness/*.md", "./resources/prompts/**/*.md"],
     // 경영관리 지표 단위 부분 「AI로 문장 채우기」(R5c — 서버 액션은 /reports/business/<지표>/parts 화면의 함수, 운영 방식은 로컬 CLI뿐이지만 경로는 같게)
     "/reports/business/*/parts": ["./resources/harness/report-harness/*.md", "./resources/prompts/**/*.md"],
+    // 평가구분 지표 초안(-ev 프롬프트 — 서버 액션·after()는 /evals/<지표> 화면의 함수, docs/design/evals.md)
+    "/evals/*": ["./resources/harness/report-harness/*.md", "./resources/prompts/**/*.md"],
     "/admin/library": ["./resources/harness/**/SOURCE.json"],
     // 과제 매칭 백그라운드 처리(참고자료 3단계, lib/prep) — 서버 액션 뒤 after()는 그 액션이 놓인 화면의 함수에서 돌므로,
     // 등록 계기가 있는 화면(카드 저장·확정·현행화·보관 해제 — 3-5 재정의로 /links·/my/report는 등록하지 않음)과 처리 라우트에도 프롬프트를 실음

@@ -12,7 +12,8 @@ import { MG_VOLUME, mgVolumeLabel } from "../../../../lib/reports/mg-volume.ts";
 import { compareUnitId } from "../../../../lib/cards/view.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { DEFAULT_TRACK } from "../../../../lib/tracks/index.ts";
-import { getTrack } from "../../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../../lib/tracks/current.ts";
+import { CardTrackOnly } from "../../../../components/shell/track-gate";
 
 export const metadata: Metadata = { title: "목차·쪽 배정 · 경평AI비서" };
 
@@ -46,6 +47,7 @@ const MG_STATE = { under: ["예산보다 적음", "warn"], ok: ["예산 수준",
 export default async function OutlinePage() {
   const me = await requireAtLeast("pmo", "/reports/outline");
   if (!me) return <NoAccess title="목차·쪽 배정" need="성과관리팀" />;
+  if (!(await getCardTrack())) return <CardTrackOnly title="목차·쪽 배정" />;
   const track = await getTrack();
   const mg = track !== DEFAULT_TRACK.id;
   const year = Number(currentPeriod().slice(0, 4));

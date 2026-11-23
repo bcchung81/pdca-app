@@ -136,7 +136,8 @@ export function blockRoom(spec: ReportSectionSpec, index: number, share?: number
   const b = spec.blocks?.[index];
   if (!b) return null;
   const width = blockWidth(b) - figuresWidth(b);
-  const slack = share ?? (spec.mg ? (spec.mg.pages && spec.mg.pages > 0 ? Math.round(spec.mg.pages * PAGE_MM.height - mgSpecHeight(spec)) : null) : budgetSlack(spec));
+  // 경영관리 여유의 한 쪽 높이는 spec.mg.pageMm(평가구분 판형 환산 — 없으면 판면 높이)
+  const slack = share ?? (spec.mg ? (spec.mg.pages && spec.mg.pages > 0 ? Math.round(spec.mg.pages * (spec.mg.pageMm ?? PAGE_MM.height) - mgSpecHeight(spec)) : null) : budgetSlack(spec));
   const rowOf = (n: number, lines?: number) => fitReport({ sub: { title: "" }, blocks: [canonicalBlock(b.kind, b.variant, n, b.label, b.figures, lines)], results: [], module: spec.module }).rows[0]?.mm ?? 0;
   const grow = (now: number, mm: (l: number) => number) => {
     let max = now;

@@ -24,7 +24,7 @@ import { MG_FRAMEWORKS } from "./frameworks-mg.ts";
 import { storyLabel } from "./frameworks.ts";
 import { GROUND_WEAK, bigramSet, groundScores } from "./ground.ts";
 import { LENS_GROUPS, type LensRef } from "./lens.ts";
-import { MG_LIMITS, type MgPriorSection, mgCloseRule, mgClosePrompt, mgPartLabel, partOrder, skeletonLines, unclosedPartKeys } from "./mg-outline.ts";
+import { MG_LIMITS, type MgLimits, type MgPriorSection, mgCloseRule, mgClosePrompt, mgPartLabel, partOrder, skeletonLines, unclosedPartKeys } from "./mg-outline.ts";
 import type { MgDraftMeta, MgPart } from "./mg-types.ts";
 import type { MgItem } from "./mg-items.ts";
 import { PDCA_REQUEST_SECTIONS, mgPdcaPrompt, mgPdcaSkeleton } from "./mg-pdca.ts";
@@ -57,6 +57,8 @@ export interface MgDraftContext {
   pages?: number | null;
   /** 카드 원장의 시점 글(mgCardAsOf — 요청 「카드」 머리). 없으면 「시점 모름」 */
   cardAsOf?: string;
+  /** 한 쪽 높이(mm — 평가구분 지표의 판형 환산, MgDraftMeta.pageMm). 분량 mm 예산에만 씀. 없으면 판면 높이(PAGE_MM.height) — 경영관리는 늘 없음 */
+  pageMm?: number | null;
 }
 
 /**
@@ -282,23 +284,59 @@ export const headOnly = (parts: MgPart[]): ReportSectionSpec => ({ version: 3, c
 /** 블록 종류별 어림 높이 줄(주요사업 「판면 예산」과 같은 표 — lib/reports/fit.ts blockCosts, 표 모양 4종 줄은 경영관리만 tableShapeCosts). 칸 불릿은 글 한도와 같은 「불릿 하나 = L줄」(2026-10-29) */
 const costLines = () => [...blockCosts(true, true), tableShapeCosts(true)].map((x) => `  - ${x}`).join("\n");
 
+/** 평가내용별 쪽 목표 한 줄(평가구분 지표 — 계획 §4.7 B19①, 지표 설정의 평가내용 쪽) */
+export interface MgItemPages {
+  no: number;
+  title: string;
+  pages: number;
+}
+
+/** 구성안 분량 글 선택값(평가구분 지표). 하나도 주지 않으면 지금 글 그대로 */
+export interface MgVolumeOpts {
+  /** 한 쪽 높이(mm — 판형 환산, MgOutlineMeta.pageMm과 같은 값). mm 예산(height·블록 영역)에만 씀. 없으면 판면 높이 */
+  pageMm?: number;
+  /** 절 상한(lib/evals/engine.ts evLimits). 없으면 MG_LIMITS */
+  limits?: MgLimits;
+  /** 평가내용별 쪽 목표 — volume.items 머리 + 평가내용마다 volume.item(쪽이 0보다 큰 것만). 없거나 비면 줄 없음 */
+  items?: MgItemPages[];
+  /** 최소 짜임(할당 1쪽 이하 — lib/evals/engine.ts evMinShape): 절 수 = 대주제 수(대주제 본문만 — 절 표지 없음), 블록 수 감 = blocks, volume.min 줄. 없으면 쪽당 2~3절 */
+  min?: { themes: number; blocks: number };
+  /** items·min 줄(volume.items·volume.item·volume.min)을 채울 묶음 — 평가구분 절은 집필 묶음(report-draft-ev)에 있음. 없으면 p */
+  extra?: PromptSet;
+}
+
+/** 평가내용별 쪽 목표 줄(volume.items·volume.item — 구성안·집필 분량 글 공용). 쪽이 0보다 큰 평가내용이 없으면 빈 목록 */
+function itemPageLines(p: PromptSet, items: readonly MgItemPages[] | undefined, pageMm: number): string[] {
+  const list = (items ?? []).filter((x) => x.pages > 0);
+  if (!list.length) return [];
+  return [fillFrom(p, "request", "volume.items"), ...list.map((x) => fillFrom(p, "request", "volume.item", { no: x.no, title: x.title, pages: x.pages, height: Math.round(x.pages * pageMm) }))];
+}
+
 /**
  * 구성안 요청 「분량 목표」(report-outline-mg/request.md volume.* — 2026-10-12 D1): 배정 쪽 · 판면 높이 · 머리 높이 · 블록 수 감 · 절 수(쪽당 2~3절 언저리)별 블록 영역과 절당 분량.
- * 배정이 없으면 빈 글(분량 목표 없이)
+ * 배정이 없으면 빈 글(분량 목표 없이). opts(평가구분 지표 — 없으면 지금 글): pageMm = 환산한 한 쪽 높이(mm 예산만 — 배정 쪽·판면 높이 표시는 그대로),
+ * limits = 절 상한, items = 평가내용별 쪽 목표 줄, min = 최소 짜임(절 수·블록 수 감을 그 값으로 + volume.min 줄)
  */
-export function mgVolumePrompt(p: PromptSet, pages: number | null | undefined): string {
+export function mgVolumePrompt(p: PromptSet, pages: number | null | undefined, opts: MgVolumeOpts = {}): string {
   const n = targetPages(pages);
   if (!n) return "";
-  const height = Math.round(n * PAGE_MM.height);
-  const cap = planBlockCap(n);
-  const lo = Math.min(MG_LIMITS.parts, Math.max(1, Math.floor(n * 2)));
-  const hi = Math.min(MG_LIMITS.parts, Math.max(lo, Math.ceil(n * 3)));
+  const pageMm = opts.pageMm ?? PAGE_MM.height;
+  const limits = opts.limits ?? MG_LIMITS;
+  const height = Math.round(n * pageMm);
+  const cap = opts.min ? opts.min.blocks : planBlockCap(n);
+  const lo = opts.min ? opts.min.themes : Math.min(limits.parts, Math.max(1, Math.floor(n * 2)));
+  const hi = opts.min ? opts.min.themes : Math.min(limits.parts, Math.max(lo, Math.ceil(n * 3)));
   const marks = "가나다라마바사아";
   const lines = [fillFrom(p, "request", "volume.head", { pages: n, pageMm: PAGE_MM.height, height, blocks: cap, evalMm: HEAD_PART_MM.biz, themeMm: HEAD_PART_MM.task, titleMm: titleMm("", []).toFixed(1), costs: costLines() })];
   for (let k = lo; k <= hi; k++) {
-    const area = Math.max(0, Math.round(height - mgSpecHeight(headOnly(Array.from({ length: k }, (_, i) => part(1, marks[i]))))));
+    // 최소 짜임은 대주제 본문 k개(절 표지 없음 — 대주제 띠만), 아니면 한 대주제의 절 k개
+    const heads = opts.min ? Array.from({ length: k }, (_, i) => part(i + 1, "")) : Array.from({ length: k }, (_, i) => part(1, marks[i]));
+    const area = Math.max(0, Math.round(height - mgSpecHeight(headOnly(heads))));
     lines.push(fillFrom(p, "request", "volume.part", { parts: k, area, perPart: Math.round(area / k), perBlocks: Math.max(1, Math.round(cap / k)) }));
   }
+  const ex = opts.extra ?? p;
+  lines.push(...itemPageLines(ex, opts.items, pageMm));
+  if (opts.min) lines.push(fillFrom(ex, "request", "volume.min", { pages: n, themes: opts.min.themes }));
   lines.push(fillFrom(p, "request", "volume.tail"));
   return lines.join("\n");
 }
@@ -323,9 +361,10 @@ function mgLimitText(b: Composition["blocks"][number]): string {
 
 /**
  * 승인된 구성안 글(집필 요청 — 이 지표의 닫기 관례·분량 목표, 절마다 이야기 틀과 블록·글 한도). revise = 구성안 뒤 추가된 자료·담당자 요청(없으면 예전 글 그대로).
- * 값 충돌(구성안 mg.conflicts — 2026-10-30)이 있으면 머리 바로 뒤에 「쓰지 않을 값 → 쓸 값」 목록(plan.conflict.*), 없으면 예전 글 그대로
+ * 값 충돌(구성안 mg.conflicts — 2026-10-30)이 있으면 머리 바로 뒤에 「쓰지 않을 값 → 쓸 값」 목록(plan.conflict.*), 없으면 예전 글 그대로.
+ * 평가구분 지표: 한 쪽 높이는 ctx.pageMm → 구성안 mg.pageMm → 판면 높이 순(mm 예산만), items(평가내용별 쪽 목표)를 주면 분량 줄 뒤에 volume.items·volume.item 줄(집필 묶음 report-draft-ev). 없으면 지금 글
  */
-export function mgPlanPrompt(p: PromptSet, c: Composition, ctx: Pick<MgDraftContext, "indicator" | "prior" | "pages">, revise?: PlanRevise | null): string {
+export function mgPlanPrompt(p: PromptSet, c: Composition, ctx: Pick<MgDraftContext, "indicator" | "prior" | "pages" | "pageMm">, revise?: PlanRevise | null, items?: readonly MgItemPages[]): string {
   const r = (key: RequestKey, vars: Record<string, string | number> = {}) => fillFrom(p, "request", key, vars);
   const lines = [r("plan.head", { message: c.message || "—", points: c.points.join(" · ") || "—" })];
   const conflicts = c.mg?.conflicts ?? [];
@@ -334,10 +373,12 @@ export function mgPlanPrompt(p: PromptSet, c: Composition, ctx: Pick<MgDraftCont
   const pages = targetPages(ctx.pages);
   const parts = c.mg?.parts ?? [];
   if (pages && parts.length) {
-    const height = Math.round(pages * PAGE_MM.height);
+    const pageMm = ctx.pageMm || c.mg?.pageMm || PAGE_MM.height;
+    const height = Math.round(pages * pageMm);
     const head = mgSpecHeight(headOnly(parts));
     const area = Math.max(0, Math.round(height - head));
     lines.push(r("volume.plan", { pages, parts: parts.length, blocks: c.blocks.length, height, headMm: Math.round(head), area, perPart: Math.round(area / parts.length), perBlock: c.blocks.length ? Math.round(area / c.blocks.length) : area, costs: costLines() }));
+    lines.push(...itemPageLines(p, items, pageMm));
   }
   let n = 0;
   for (const part of parts) {
@@ -396,15 +437,18 @@ const closeWarning = (open: MgPart[], strict: boolean) =>
 /** 분량 경고 폭(±25%) — 카드 몫은 2025 쪽 비율로 나눈 어림이라 넓게(2026-10-12 사용자 결정 D1) */
 export const MG_VOLUME_BAND = 0.25;
 
-/** 분량 경고(D1): 어림 높이(mm — mgSpecHeight)가 배정 쪽 × 판면 높이의 ±25% 밖이면 한 줄, 안이거나 배정이 없으면 null */
-export function mgVolumeWarning(mm: number, pages: number | null | undefined): string | null {
+/**
+ * 분량 경고(D1): 어림 높이(mm — mgSpecHeight)가 배정 쪽 × 한 쪽 높이의 ±25% 밖이면 한 줄, 안이거나 배정이 없으면 null.
+ * pageMm = 한 쪽 높이(평가구분 지표의 판형 환산 — 없으면 판면 높이). 글의 「약 N쪽」은 배정 쪽 단위(어림 mm ÷ 한 쪽 높이)
+ */
+export function mgVolumeWarning(mm: number, pages: number | null | undefined, pageMm: number = PAGE_MM.height): string | null {
   const n = targetPages(pages);
   if (!n) return null;
-  const budget = n * PAGE_MM.height;
+  const budget = n * pageMm;
   const ratio = (mm - budget) / budget;
   if (Math.abs(ratio) <= MG_VOLUME_BAND) return null;
   const pct = Math.round(ratio * 100);
-  return `분량: 어림 ${Math.round(mm)}mm(약 ${(mm / PAGE_MM.height).toFixed(1)}쪽) — 배정 ${n}쪽(작성분량 기준) 대비 ${pct > 0 ? "+" : ""}${pct}% — ${ratio > 0 ? "블록·칸 글을 줄이거나 구성안에서 블록을 빼 주세요." : "근거가 있으면 블록·칸을 보태 주세요."}`;
+  return `분량: 어림 ${Math.round(mm)}mm(약 ${(mm / pageMm).toFixed(1)}쪽) — 배정 ${n}쪽(작성분량 기준) 대비 ${pct > 0 ? "+" : ""}${pct}% — ${ratio > 0 ? "블록·칸 글을 줄이거나 구성안에서 블록을 빼 주세요." : "근거가 있으면 블록·칸을 보태 주세요."}`;
 }
 
 /**
@@ -443,7 +487,7 @@ function mgShapeWarnings(spec: ReportSectionSpec): string[] {
   // 빈 상자 칸(2026-10-15 후속 5 — 주요사업과 같은 셈·문구, 경고만)
   const hollow = hollowWarning(hollowBoxes(blocks, at));
   if (hollow) out.push(hollow);
-  const volume = mgVolumeWarning(mgSpecHeight(spec), spec.mg?.pages);
+  const volume = mgVolumeWarning(mgSpecHeight(spec), spec.mg?.pages, spec.mg?.pageMm);
   if (volume) out.push(volume);
   return out;
 }
@@ -499,6 +543,8 @@ export function verifyMgDraft(out: MgDraftOutput, card: Json, plan: Composition,
   const used: MgPart[] = [];
   const strict = mgCloseRule(ctx.prior).strict;
   const pages = targetPages(ctx.pages);
+  // 한 쪽 높이(평가구분 지표의 판형 환산) — 맥락 값, 없으면 구성안 값. 둘 다 없으면 열쇠를 넣지 않음(경영관리 spec 직렬화 그대로)
+  const pageMm = ctx.pageMm || plan.mg?.pageMm;
   for (const p of parts) {
     const g = got.get(p.key);
     if (!g || !g.blocks.length) continue;
@@ -521,7 +567,7 @@ export function verifyMgDraft(out: MgDraftOutput, card: Json, plan: Composition,
     caption: cleanLine(out.caption, 200),
     module: 1,
     // 값 충돌은 구성안 것을 옮김(다시 점검이 구성안 없이 같은 경고를 내게 — 렌더러·높이 어림은 안 읽음)
-    mg: { indicator: ctx.indicator, parts: used, at, ...(pages ? { pages } : {}), ...(strict ? { strictClose: true } : {}), ...(plan.mg?.conflicts?.length ? { conflicts: plan.mg.conflicts } : {}) },
+    mg: { indicator: ctx.indicator, parts: used, at, ...(pages ? { pages } : {}), ...(strict ? { strictClose: true } : {}), ...(plan.mg?.conflicts?.length ? { conflicts: plan.mg.conflicts } : {}), ...(pageMm ? { pageMm } : {}) },
   };
   withFinding(spec, card);
   const known = knownNumbers(card, extraText);

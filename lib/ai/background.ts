@@ -7,12 +7,16 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { after } from "next/server";
+import { unitMode, unitModePattern } from "../evals/subject.ts";
 import { createJobClient } from "../supabase/job-client.ts";
 import { runJob } from "./job-run.ts";
 import { JOB_KINDS, type JobKind, type JobOutcome, type JobRow, busyJobMessage } from "./jobs.ts";
 import { AI_LIMITS, type AiRequestStart, startAiRequest, startAiRequests } from "./request-log.ts";
 
 type Req = Extract<AiRequestStart, { ok: true }>;
+
+/** 작업 주체: 카드(cards.id) 또는 평가구분 지표(eval_units.id — 행은 card_id null + mode 앞머리 「unit:<id>|」, lib/evals/subject.ts. DB 무변경) */
+export type JobSubject = { cardId: string; unitId?: undefined } | { unitId: string; cardId?: undefined };
 
 export interface AiJobStart {
   ok: true;
@@ -23,34 +27,37 @@ export interface AiJobStart {
   requestId: number;
   kind: JobKind;
   userId: string;
-  cardId: string;
+  /** 카드 작업이면 cards.id, 지표 작업이면 null(결과 행도 card_id null) */
+  cardId: string | null;
 }
 
 const SESSION_GONE = "로그인이 끝났습니다. 화면을 새로 고친 뒤 다시 시도해 주세요.";
 
-/** 이 사용자·이 카드에서 같은 묶음 작업이 도는지(본인 기록 — 결과 끝맺음과 함께 읽음) */
-async function busyJob(db: SupabaseClient, userId: string, cardId: string, kind: JobKind): Promise<string | null> {
-  const { data, error } = await db
+/** 이 사용자·이 카드(지표면 card_id null + 그 지표 mode 앞머리)에서 같은 묶음 작업이 도는지(본인 기록 — 결과 끝맺음과 함께 읽음) */
+async function busyJob(db: SupabaseClient, userId: string, s: JobSubject, kind: JobKind): Promise<string | null> {
+  const q = db
     .from("ai_requests")
     .select("job, status, error, created_at, res:ai_results(ok:result->ok, message:result->>message)")
-    .eq("user_id", userId)
-    .eq("card_id", cardId)
+    .eq("user_id", userId);
+  const { data, error } = await (s.unitId !== undefined ? q.is("card_id", null).like("mode", unitModePattern(s.unitId)) : q.eq("card_id", s.cardId))
     .not("job", "is", null)
     .gte("created_at", new Date(Date.now() - AI_LIMITS.staleMs).toISOString());
   if (error) console.error("[ai-job] 진행 중 작업 확인 실패", error.message);
-  return busyJobMessage((data ?? []) as Array<Pick<JobRow, "job" | "status" | "error" | "created_at" | "res">>, kind);
+  return busyJobMessage((data ?? []) as Array<Pick<JobRow, "job" | "status" | "error" | "created_at" | "res">>, kind, undefined, s.unitId !== undefined ? "지표" : "과제");
 }
 
 /**
  * 백그라운드 작업 시작(서버 액션 안 — 권한·입력 검증 뒤): 작업 클라이언트 → 같은 카드·같은 묶음 중복 막기 → 호출 제한(1분 5회·동시 2건)·running 행.
- * n을 주면 여러 안 묶음(안마다 행 — startAiRequests)
+ * n을 주면 여러 안 묶음(안마다 행 — startAiRequests). 지표(unitId)면 card_id null, mode = 「unit:<id>|<mode>」(o.mode는 앞머리 뒤의 글)
  */
-export async function startAiJob(o: { userId: string; cardId: string; kind: JobKind; mode?: string | null; n?: number }): Promise<AiJobStart | { ok: false; message: string }> {
+export async function startAiJob(o: { userId: string; kind: JobKind; mode?: string | null; n?: number } & JobSubject): Promise<AiJobStart | { ok: false; message: string }> {
   const db = await createJobClient();
   if (!db) return { ok: false, message: SESSION_GONE };
-  const busy = await busyJob(db, o.userId, o.cardId, o.kind);
+  const busy = await busyJob(db, o.userId, o, o.kind);
   if (busy) return { ok: false, message: busy };
-  const base = { userId: o.userId, cardId: o.cardId, feature: JOB_KINDS[o.kind].feature, mode: o.mode ?? null, job: o.kind };
+  const cardId = o.unitId !== undefined ? null : o.cardId;
+  const mode = o.unitId !== undefined ? unitMode(o.unitId, o.mode ?? "") : (o.mode ?? null);
+  const base = { userId: o.userId, cardId, feature: JOB_KINDS[o.kind].feature, mode, job: o.kind };
   let reqs: Req[];
   if (o.n) {
     const b = await startAiRequests(db, base, o.n);
@@ -61,7 +68,7 @@ export async function startAiJob(o: { userId: string; cardId: string; kind: JobK
     if (!r.ok) return r;
     reqs = [r];
   }
-  return { ok: true, db, reqs, requestId: reqs[0].id, kind: o.kind, userId: o.userId, cardId: o.cardId };
+  return { ok: true, db, reqs, requestId: reqs[0].id, kind: o.kind, userId: o.userId, cardId };
 }
 
 /**

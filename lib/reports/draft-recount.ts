@@ -103,6 +103,9 @@ const diagram = (d: Obj) => strs(d, "type", "title") && objList(pair)(d.rows) &&
 const row = (r: Obj) => strs(r, "label") && strList(r.bullets) && nullable(obj(diagram))(r.diagram) && nullable(obj(chart))(r.chart);
 const part = (p: Obj) =>
   strs(p, "key", "evalTitle", "themeTitle", "mark", "title") && isNum(p.evalNo) && isNum(p.themeNo) && optStrs(p, "story", "why", "subStory", "chip") && opt(isObj)(p.frame);
+// 평가구분 지표 초안의 근거 목록(spec.ev — EvDraftMeta): 매칭 카드는 id·쓸 때 data_rev·평가내용 번호, 쪽수·지침 해시는 있으면 타입만
+const evCard = (c: Obj) => strs(c, "id") && isNum(c.rev) && opt(isNum)(c.evalNo);
+const evMeta = (m: Obj) => objList(evCard)(m.cards) && opt(isNum)(m.pages) && opt(obj((g) => optStrs(g, "kind", "unit")))(m.guides);
 const mgMeta = (m: Obj) =>
   strs(m, "indicator") && objList(part)(m.parts) && strList(m.at) && opt(isNum)(m.pages) && opt(strList)(m.finding) && opt(objList((c) => strs(c, "item", "drop", "keep", "why")))(m.conflicts);
 
@@ -132,6 +135,7 @@ const SPEC_FIELDS: ReadonlyArray<readonly [string, Check]> = [
   ["plan", opt(obj((p) => strs(p, "story") && optStrs(p, "subStory") && isNum(p.matched) && isNum(p.total)))],
   ["humanEdits", opt((x) => Array.isArray(x) && x.every(isNum))],
   ["mg", opt(obj(mgMeta))],
+  ["ev", opt(obj(evMeta))],
 ];
 
 /**
@@ -152,6 +156,45 @@ export function readDraftSpec(raw: unknown): { spec: ReportSectionSpec | null; i
   if (!spec) return { spec: null, issue: null };
   const issue = specIssue(spec);
   return issue ? { spec: null, issue } : { spec, issue: null };
+}
+
+// ---------------------------------------------------------------------------
+// 평가구분 지표 초안(eval_unit_drafts — 동반성장 비계량, 회차 3)의 근거 목록
+
+/** 지표 초안에 남는 매칭 원장 한 장(쓸 때 값) */
+export interface EvDraftCard {
+  /** cards.id(eval_card_ledgers의 id) */
+  id: string;
+  /** 쓸 때 원장 data_rev */
+  rev: number;
+  /** 사업 방식 지표의 평가내용 번호(슬롯 — 0 또는 없음 = 지표 공통) */
+  evalNo?: number;
+}
+
+/**
+ * 지표 초안 근거 목록(spec.ev — 집필 때 지표 준비 함수가 남김). 자료 파일은 여기가 아니라 spec.sources의 { kind: "eval", id: eval_materials.id } —
+ * 확정본 근거 잠금(DB 20261123140000 eval_material_locked)이 그 자리를 봄. pageMm은 spec.mg.pageMm(엔진이 남김)
+ */
+export interface EvDraftMeta {
+  cards: EvDraftCard[];
+  /** 설정 쪽수(쓸 때) */
+  pages?: number;
+  /** 지침 해시(쓸 때 — 평가구분 공통 kind·지표 unit) */
+  guides?: { kind?: string; unit?: string };
+}
+
+/** 지표 초안의 근거 id: 자료 파일(spec.sources의 eval, 중복 없이)·매칭 원장(spec.ev.cards, 같은 id는 처음 것). 모양 검사(specIssue)를 지난 spec에 씀 */
+export function evSourceIds(spec: ReportSectionSpec): { files: string[]; cards: EvDraftCard[] } {
+  const files = [...new Set((spec.sources ?? []).filter((s) => (s.kind as string) === "eval").map((s) => s.id))];
+  const ev = (spec as ReportSectionSpec & { ev?: EvDraftMeta }).ev;
+  const seen = new Set<string>();
+  const cards: EvDraftCard[] = [];
+  for (const c of ev?.cards ?? []) {
+    if (seen.has(c.id)) continue;
+    seen.add(c.id);
+    cards.push(c);
+  }
+  return { files, cards };
 }
 
 // ---------------------------------------------------------------------------

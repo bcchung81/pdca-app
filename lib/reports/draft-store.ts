@@ -19,6 +19,14 @@ export function saveDraftRow(db: SupabaseClient, key: { cardId: string; year: nu
   return saveVersionedRow(db, "card_report_drafts", { card_id: key.cardId, year: key.year }, row, base, DRAFT_CONFLICT_MSG, kind);
 }
 
+/** 지표 초안이 0행(그사이 바뀜 또는 확정 — 확정 중 쓰기는 정책이 0행으로 막음, 20261123120000)·먼저 넣은 행이 있을 때 */
+export const UNIT_DRAFT_CONFLICT_MSG = "AI가 쓰는 동안 이 지표의 초안(구성안)이 바뀌었거나 확정되었습니다 — 새 결과는 저장하지 않았습니다. 화면을 새로 고친 뒤 다시 만들어 주세요.";
+
+/** 평가구분 지표 초안 행(eval_unit_drafts — 키 = 지표·연도, 카드 초안과 같은 열) 저장: saveDraftRow와 같은 버전 조건·판 기록 머리글. 확정 칸은 보내지 않음(rpc eval_unit_confirm만) */
+export function saveUnitDraftRow(db: SupabaseClient, key: { evalUnitId: string; year: number }, row: Record<string, unknown>, base: string | null, kind?: DraftSaveKind): Promise<DraftSaveResult> {
+  return saveVersionedRow(db, "eval_unit_drafts", { eval_unit_id: key.evalUnitId, year: key.year }, row, base, UNIT_DRAFT_CONFLICT_MSG, kind);
+}
+
 export const UNIT_PART_CONFLICT_MSG = "그사이 이 부분이 다른 곳(다른 창·다른 사람)에서 바뀌었습니다 — 저장하지 않았습니다. 화면을 새로 고친 뒤 다시 해 주세요.";
 
 /** 지표 단위 부분 행(eval_unit_report_parts — R5b, 설계 §3.3) 저장: saveDraftRow와 같은 버전 조건(키 = 평가단위·연도·부분) */

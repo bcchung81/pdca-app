@@ -29,7 +29,8 @@ import { type InspectionResult, forDept, readResult } from "../../../lib/inspect
 import { currentPeriod } from "../../../lib/cards/view.ts";
 import { signedImageUrls } from "../../../lib/cards/queries.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
-import { getTrack } from "../../../lib/tracks/current.ts";
+import { getCardTrack, getTrack } from "../../../lib/tracks/current.ts";
+import { CARD_TRACK_ONLY_MSG } from "../../../lib/tracks/views.ts";
 import { type TrackId, trackSpecOfUnit } from "../../../lib/tracks/index.ts";
 import { prepCardChanged } from "../../../lib/prep/triggers.ts";
 import { RETURN_NOTE_MAX } from "../../../lib/cards/limits.ts";
@@ -628,6 +629,7 @@ export async function setFixedLock(uids: string[], lock: boolean): Promise<{ ok:
   let q = supabase.from("cards").update(lock ? { fixed_locked_at: new Date().toISOString(), fixed_locked_by: me.id } : { fixed_locked_at: null, fixed_locked_by: null });
   if (uids.length) q = q.in("uid", uids.slice(0, 200));
   else {
+    if (!(await getCardTrack())) return { ok: false, message: CARD_TRACK_ONLY_MSG };
     // 일괄은 고른 트랙의 과제만(경영관리 평가단위 id는 MG-…) — 주요사업 원장의 「모두 확정」이 경영관리 카드까지 잠그지 않게
     q = (await getTrack()) === "경영관리" ? q.like("eval_unit_id", "MG-%") : q.not("eval_unit_id", "like", "MG-%");
     q = lock ? q.is("fixed_locked_at", null).eq("status", "active") : q.not("fixed_locked_at", "is", null);

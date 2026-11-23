@@ -4,6 +4,7 @@ import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { captureHidden } from "../../lib/reports/dom-hwpx/capture.ts";
 import { extractLayout } from "../../lib/reports/dom-hwpx/extract.ts";
+import { draftHrefs } from "../evals/unit-hrefs";
 import { CARD_COPY_FRAME_ATTR, CARD_COPY_READY, CARD_COPY_READY_ATTR, CARD_VERSION_META } from "../../lib/cards/hwpx-copy-marks.ts";
 import { DOM_HWPX_GZIP_TYPE, DOM_HWPX_MAX_BYTES, DRAFT_VERSION_META, FONT_GROUP_NAME, fontGate, overflowMm } from "../../lib/reports/dom-hwpx/policy.ts";
 import type { LayoutSnapshot } from "../../lib/reports/dom-hwpx/snapshot.ts";
@@ -19,6 +20,7 @@ import { reportFontsReady } from "./report-font-probe";
 
 /** 더보기 메뉴 항목의 화면 그대로 내려받기 재료(서버가 채움 — app/(app)/reports/cards/[uid]/derive.ts menuOf) */
 export interface DomHwpxItem {
+  /** 카드 uid 또는 지표 열쇠(unit:<지표 id> — lib/evals/subject.ts) */
   uid: string;
   /** 화면에 그린 초안 판(card_report_drafts.updated_at) */
   version: string;
@@ -64,11 +66,12 @@ export interface DomHwpxTarget {
   before?: () => Promise<boolean>;
 }
 
-/** 경평 초안 → 대상 */
+/** 경평 초안 → 대상. uid가 지표 열쇠(unit:<지표 id>)면 지표 초안 주소(/evals/<id>/…), 카드(uuid)면 예전 주소 그대로 */
 function reportTarget(it: DomHwpxItem): DomHwpxTarget {
+  const href = draftHrefs(it.uid);
   return {
-    copyHref: `/reports/cards/${it.uid}/html?for=hwpx`,
-    postHref: `/reports/cards/${it.uid}/hwpx`,
+    copyHref: href.copy,
+    postHref: href.post,
     frameSelector: FRAME_SELECTOR,
     markAttr: MARK_ATTR,
     expectMark: reportFontsReady,

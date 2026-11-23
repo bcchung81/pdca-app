@@ -1,0 +1,132 @@
+// 평가구분 지표 초안의 요청 재료 조립(순수) — 경영관리 엔진의 자료 블록 자리(MgEngineInput.materials, lib/ai/run.ts)에 넣는 글을 고정 순서로 만듦(핸드오프 §4.3, 계획 §4.3).
+// 순서(캐시가 앞부분을 나누도록 공통 → 개별): ① 평가구분 공통 지침 ② 평가구분 공통 파일 ③ 지표 지침(+ 지표 방식 줄) ④ 지표 파일 ⑤ 확정 매칭 과제 원장(지표 재료 카드) ⑥ 평가 관점·올해 실적.
+// 사업 방식 지표(itemMode project)는 ④·⑤를 평가내용 묶음으로 나눔 — 묶음 0(지표 공통) → 평가내용 1·2…, 묶음마다 머리(items.group*) 아래 그 묶음의 파일과 원장 목록.
+// ⑤의 원장 글은 지표 재료 카드(lib/evals/unit-card.ts evCardJson — 줄마다 출처 표지) 한 벌이고, ⑤ 카드 뒤 PDCA 뼈대·골격·⑥은 경영관리 자료 블록 함수(mgMaterialsPrompt)를 그대로 부름(엔진 함수 무변경).
+// 자르지 않음 — 넘치면 부르는 쪽(AI 호출)이 BudgetError로 멈춤. 문구는 resources/prompts/report-draft-ev/request.md(조건·반복·셈만 여기).
+
+import { dataEnvelope, dataText } from "../ai/envelope.ts";
+import type { LooseJson } from "../loose-json.ts";
+import { type PromptSet, fillFrom } from "../prompts/template.ts";
+import type { YearActuals } from "../reports/actuals.ts";
+import type { LensRef } from "../reports/lens.ts";
+import { type MgDraftContext, mgMaterialsPrompt } from "../reports/mg-draft.ts";
+import type { ReportFile, ReportSource } from "../reports/section.ts";
+import { fileNoteOf, isEvalDocType } from "./files.ts";
+import { type EvalGuides, guideBlocks } from "./guide.ts";
+import { type EvFile, evNumberEvidence } from "./known.ts";
+import { type EvLedger, type EvUnit, evBusiness, ledgerTag } from "./unit-card.ts";
+
+/** 재료 조립 입력 — 파일은 이 지표 것 + 평가구분 공통 것만(다른 지표 파일이면 던짐), 원장은 확정 매칭만(confirmedLedgers) */
+export interface EvMaterialsInput {
+  unit: Pick<EvUnit, "id" | "name" | "evals" | "itemMode" | "planSubject" | "itemNotes">;
+  guides: EvalGuides;
+  files: readonly EvFile[];
+  ledgers: readonly EvLedger[];
+  /** 지표 재료 카드(evCardJson) */
+  card: LooseJson;
+  ctx: MgDraftContext;
+  year: number;
+  lens: LensRef[];
+  actuals: YearActuals;
+}
+
+/**
+ * 요청 순서의 파일 목록(엔진 files 자리도 이 순서로 넘겨야 「[첨부 N]」 번호가 맞음): 평가구분 공통 파일(들어온 순) → 지표 파일(평가내용 번호 작은 순, 같으면 들어온 순).
+ * 다른 지표 파일이 섞이면 던짐(지표 준비 함수가 거른 뒤 부름 — 금기 4와 같은 경계)
+ */
+export function evOrderFiles(files: readonly EvFile[], unitId: string): EvFile[] {
+  for (const f of files) if (f.unitId !== null && f.unitId !== unitId) throw new Error(`다른 지표(${f.unitId})의 자료 파일입니다: ${f.name}`);
+  const common = files.filter((f) => f.unitId === null);
+  const own = files.map((f, i) => ({ f, i })).filter((x) => x.f.unitId === unitId);
+  own.sort((a, b) => (a.f.evalNo ?? 0) - (b.f.evalNo ?? 0) || a.i - b.i);
+  return [...common, ...own.map((x) => x.f)];
+}
+
+/** 엔진 files 자리(DraftFile 모양 — 요청 순서 그대로). 숫자 근거 여부는 evNumberEvidence, 관계는 「이 지표 자료」 하나(표지는 재료 글이 따로 붙임) */
+export function evDraftFiles(ordered: readonly EvFile[]): Array<{ id: string; kind: "eval"; name: string; text: string; relation: "card"; numberEvidence: boolean }> {
+  return ordered.map((f) => ({ id: f.id, kind: "eval", name: f.name, text: f.text, relation: "card", numberEvidence: evNumberEvidence(f) }));
+}
+
+/** 초안 근거 목록(spec.sources — 확정본이면 DB가 이 파일 지우기를 막음, M5 eval_material_locked). 요청에 넣은 파일 전부 */
+export function evSources(ordered: readonly EvFile[]): ReportSource[] {
+  return ordered.map((f) => ({ kind: "eval", id: f.id, name: f.name }));
+}
+
+/** 구성안 근거 자리(Composition.sources.eval) — evSources와 같은 파일 id */
+export const evSourceIds = (ordered: readonly EvFile[]) => ordered.map((f) => f.id);
+
+/** 파일 하나의 표지 글(files.note.* — 없으면 「이 지표 자료(수치를 근거로 씀)」) */
+function relationOf(p: PromptSet, f: EvFile, planSubject: boolean): string {
+  const note = isEvalDocType(f.docType) ? fileNoteOf(f.docType, { planSubject, evidence: evNumberEvidence(f) }) : null;
+  return fillFrom(p, "request", note ? `files.note.${note}` : "files.relation.card");
+}
+
+/** 원장 목록 한 줄(코드가 만드는 자료 줄 — 출처 표지·과제명·부서) */
+const ledgerLine = (l: EvLedger, itemMode: EvUnit["itemMode"]) => `- ${ledgerTag(l, itemMode)} ${dataText(l.title)}${l.team ? ` · ${dataText(l.team)}` : ""}`;
+
+/**
+ * 자료 블록 글(구성안·집필 공용). files를 주면(엔진이 넘긴 요청 순 첨부) 개수·이름이 input.files(evOrderFiles 순)와 같은지 확인 — 다르면 번호가 어긋나므로 던짐.
+ * 사업 방식 묶음 머리: 사업명이 있고 그 묶음에 파일·원장이 있으면 「평가내용 N — 사업명」, 아니면 「재료 없음 — 자료 필요」(그 묶음 파일은 번호를 지키려고 그대로 적음).
+ * 묶음 0(지표 공통)은 재료가 있을 때만
+ */
+export function evMaterialsPrompt(p: PromptSet, input: EvMaterialsInput, files?: readonly ReportFile[]): string {
+  const ordered = evOrderFiles(input.files, input.unit.id);
+  if (files && (files.length !== ordered.length || files.some((f, i) => f.name !== ordered[i].name))) throw new Error("재료 파일 순서가 요청 첨부 순서와 다릅니다");
+  const r = (key: string, vars: Record<string, string | number> = {}) => fillFrom(p, "request", key, vars);
+  const { unit } = input;
+  const project = unit.itemMode === "project";
+  const out: string[] = [];
+  const section = (...lines: Array<string | null | undefined | false>) => {
+    const xs = lines.filter((x): x is string => Boolean(x));
+    if (!xs.length) return;
+    if (out.length) out.push("");
+    out.push(...xs);
+  };
+  const num = new Map(ordered.map((f, i) => [f, i + 1]));
+  const fileLines = (fs: readonly EvFile[]) => fs.flatMap((f) => [r("files.item", { n: num.get(f)!, name: dataText(f.name), relation: relationOf(p, f, unit.planSubject) }), dataEnvelope("attachment", f.text)]);
+  const guides = guideBlocks(p, input.guides);
+  const common = ordered.filter((f) => f.unitId === null);
+  const own = ordered.filter((f) => f.unitId !== null);
+
+  // ① 평가구분 공통 지침
+  section(guides.kind);
+  // ② 평가구분 공통 파일(첨부 머리는 파일이 있을 때 한 번)
+  if (ordered.length) section(r("files.head", { count: ordered.length }));
+  if (common.length) section(r("files.common.head", { count: common.length }), ...fileLines(common));
+  // ③ 지표 지침 + 지표 방식
+  section(guides.indicator);
+  section(project ? r("mode.project") : null, unit.planSubject ? r("mode.planSubject") : null);
+  // ④·⑤ 지표 파일 · 확정 매칭 과제 원장
+  if (!project) {
+    if (own.length) section(r("files.unit.head", { count: own.length }), ...fileLines(own));
+    if (input.ledgers.length) section(r("ledgers.head", { count: input.ledgers.length }), ...input.ledgers.map((l) => ledgerLine(l, unit.itemMode)));
+  } else {
+    if (own.length) section(r("files.unit.head", { count: own.length }));
+    if (input.ledgers.length) section(r("ledgers.head", { count: input.ledgers.length }));
+    const titles = new Map(unit.evals.map((e) => [e.no, e.title]));
+    const slots = [...new Set([0, ...unit.evals.map((e) => e.no), ...own.map((f) => f.evalNo ?? 0)])].sort((a, b) => a - b);
+    for (const no of slots) {
+      const fs = own.filter((f) => (f.evalNo ?? 0) === no);
+      const ls = input.ledgers.filter((l) => (no === 0 ? !l.evalNos.length || l.evalNos.includes(0) : l.evalNos.includes(no) && !l.evalNos.includes(0)));
+      const has = fs.length > 0 || ls.length > 0;
+      if (no === 0) {
+        if (has) section(r("items.group.common"), ...fileLines(fs), ...ls.map((l) => ledgerLine(l, unit.itemMode)));
+        continue;
+      }
+      const business = evBusiness(unit, no);
+      const title = dataText(business ?? titles.get(no) ?? "평가내용 없음");
+      section(business && has && titles.has(no) ? r("items.group", { no, title }) : r("items.group.none", { no, title }), ...fileLines(fs), ...ls.map((l) => ledgerLine(l, unit.itemMode)));
+    }
+  }
+  // ⑤ 지표 재료 카드(원장 줄) → PDCA 뼈대 → 전년 골격 → ⑥ 올해 실적 → 평가 관점(경영관리 자료 블록 그대로 — 전년 절 글·첨부는 위에서 넣어 빈 목록)
+  section(mgMaterialsPrompt(p, input.card, input.ctx, input.year, [], [], input.lens, input.actuals));
+  return out.join("\n");
+}
+
+/** 엔진 자료 블록 함수(MgEngineInput.materials) — 엔진이 넘긴 첨부(요청 순)와 평가내용을 받음(평가내용은 쓰지 않음 — 전년 절 글이 없고 재료는 묶음으로 다 넣음) */
+export function evMaterials(p: PromptSet, input: EvMaterialsInput): (files: ReportFile[], evals: number[]) => string {
+  return (files) => evMaterialsPrompt(p, input, files);
+}
+
+/** 재료 크기 어림(자료 블록 글자 수 — 화면 막대·요청 전 안내용. 자르지 않음) */
+export const evMaterialChars = (p: PromptSet, input: EvMaterialsInput) => evMaterialsPrompt(p, input).length;
