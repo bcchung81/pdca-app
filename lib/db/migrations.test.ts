@@ -3021,6 +3021,8 @@ test("앱 서버 경유 표지 — 저장소 객체(20261118100000): 표지 없�
 
 const EVAL_M1 = "20261123100000_eval_kinds_managers.sql";
 const EVAL_M2 = "20261123110000_eval_settings.sql";
+/** 장애 후속: eval_unit_cards 과제 외래키 → 트리거(2026-11-23) */
+const EVAL_CARD_REF = "20261123150000_eval_unit_cards_card_ref.sql";
 /** 평가구분 마이그레이션: M1부터 이름이 「<14자리>_eval_」인 파일(정렬) */
 const evalMigrationFiles = () => readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql") && f >= EVAL_M1 && /^\d{14}_eval_/.test(f)).sort();
 /** 주석을 지우고 공백을 하나로, 소문자로(글 검사용) */
@@ -3040,6 +3042,8 @@ test("평가구분 마이그레이션(정적 — 계획 §5): 기존 이름을 �
   ];
   // 허용: M1의 eval_units_track_check 다시 만들기(한 문장 안의 drop + add, 값을 넓히기만) 한 번
   const ALLOWED = "alter table public.eval_units drop constraint eval_units_track_check, add constraint eval_units_track_check check (track in ('주요사업', '경영관리', '가점', '기관장평가', '동반성장'))";
+  // 허용: 장애 후속(20261123150000)의 M2 자기 표 외래키 지우기 한 번 — 기존 이름이 아니라 M2가 만든 이름(PGlite 대조 시험이 따로 확인)
+  const ALLOWED_FK = "alter table public.eval_unit_cards drop constraint if exists eval_unit_cards_card_id_fkey;";
   const found: string[] = [];
   const created = new Set<string>();
   for (const f of files) {
@@ -3048,6 +3052,10 @@ test("평가구분 마이그레이션(정적 — 계획 §5): 기존 이름을 �
     if (f === EVAL_M1) {
       assert.equal(sql.split(ALLOWED).length - 1, 1, "M1의 track check 다시 만들기는 한 번");
       sql = sql.replace(ALLOWED, " ");
+    }
+    if (f === EVAL_CARD_REF) {
+      assert.equal(sql.split(ALLOWED_FK).length - 1, 1, "과제 외래키 지우기는 한 번");
+      sql = sql.replace(ALLOWED_FK, " ");
     }
     for (const [what, re] of FORBIDDEN) for (const m of sql.matchAll(re)) found.push(`${f}: ${what} — ${sql.slice(m.index, m.index + 90)}`);
     for (const m of sql.matchAll(/\balter table (?:only )?(?:if exists )?([\w.]+) ([^;]*)/g)) {
@@ -3110,6 +3118,40 @@ test("평가구분 마이그레이션(PGlite 대조 — 계획 §5): M1 앞까�
     assert.deepEqual(added.filter((k) => !/eval/.test(k)), [], "새 이름은 모두 평가구분 것(eval)");
     // 같은 질의를 운영 db:push 앞뒤에 돌려 대조할 수 있도록 기존 정책 수가 그대로인지도
     assert.equal([...after.keys()].filter((k) => k.startsWith("policy ") && before.has(k)).length, [...before.keys()].filter((k) => k.startsWith("policy ")).length);
+  } finally {
+    await pg.close();
+  }
+});
+
+// PostgREST는 한 표가 두 표를 가리키는 외래키를 둘 다 갖고 그 외래키 열이 그 표의 기본 키(또는 unique)에 함께 들면 두 표 사이 다대다 관계로 봅니다.
+// cards ↔ eval_units에 그런 표가 생기면 기존 cards → eval_units 묶어 읽기(eval_units(…)·unit:eval_units!inner(…))가 관계가 둘이라 모호해져
+// 기존 화면(/my·/cards·/dashboard·/inspections·/links)이 깨집니다(2026-11-23 장애 — eval_unit_cards, 20261123150000에서 과제 외래키를 트리거로 바꿈).
+// 지금 저장소에는 평가구분 표 밖에 그런 표가 없어 모든 공개 표를 봅니다. 카드 원본 없이 늘 돎.
+const CARDS_EVAL_UNITS_M2M = `
+  with fk as (
+    select k.conrelid as rel, k.confrelid as target, k.conkey as cols from pg_constraint k
+     where k.contype = 'f' and k.confrelid in ('public.cards'::regclass, 'public.eval_units'::regclass)
+  )
+  select distinct a.rel::regclass::text as t
+    from fk a join fk b on b.rel = a.rel and a.target = 'public.cards'::regclass and b.target = 'public.eval_units'::regclass
+    join pg_index i on i.indrelid = a.rel and i.indisunique
+   where a.cols <@ i.indkey::int2[] and b.cols <@ i.indkey::int2[]
+   order by 1`;
+
+test("평가구분 마이그레이션(PGlite — PostgREST 다대다 방지): cards와 eval_units를 둘 다 가리키는 외래키를 갖고 그 두 열이 기본 키·unique에 함께 든 표가 없다 — 있으면 PostgREST 묶어 읽기가 모호해져 기존 화면이 깨짐(2026-11-23 장애)", async () => {
+  const pg = new PGlite();
+  try {
+    await pg.exec(SUPABASE_STUB);
+    const all = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql") && !SKIP.some((s) => s.test(f))).sort();
+    assert.ok(evalMigrationFiles().every((f) => all.includes(f)), "평가구분 마이그레이션 전부를 올림");
+    for (const f of all) await pg.exec(readFileSync(join(MIGRATIONS, f), "utf8"));
+    assert.deepEqual((await pg.query<{ t: string }>(CARDS_EVAL_UNITS_M2M)).rows.map((r) => r.t), []);
+    // 질의가 실제로 잡는지(빈 시험이 되지 않게): 장애 때 eval_unit_cards와 같은 꼴의 표는 잡고, 외래키 하나만 키에 든 표는 안 잡음
+    await pg.exec(`
+      create table public.zz_m2m (eval_unit_id text references public.eval_units (id), card_id text references public.cards (id), year int, primary key (eval_unit_id, year, card_id));
+      create table public.zz_one (eval_unit_id text references public.eval_units (id), card_id text references public.cards (id), primary key (card_id));
+    `);
+    assert.deepEqual((await pg.query<{ t: string }>(CARDS_EVAL_UNITS_M2M)).rows.map((r) => r.t), ["zz_m2m"]);
   } finally {
     await pg.close();
   }
@@ -3397,7 +3439,7 @@ test("평가구분 설정(20261123110000): 읽기는 성과관리팀·관리자�
   });
 });
 
-test("평가구분 과제 매칭(eval_unit_cards — 20261123110000): 평가담당·관리자가 자기 평가구분 지표에만 넣고·고치고·지우고(평가내용 슬롯 eval_no, 0 = 지표 전체), 성과관리팀·다른 평가구분 평가담당·부서 담당자는 거절, 읽기는 성과관리팀·관리자·그 평가구분 평가담당 — 값 제약, 지표는 매칭이 있으면 못 지우고 과제 영구 삭제면 매칭도 지워짐", { skip: NO_SEED_CARDS }, async () => {
+test("평가구분 과제 매칭(eval_unit_cards — 20261123110000): 평가담당·관리자가 자기 평가구분 지표에만 넣고·고치고·지우고(평가내용 슬롯 eval_no, 0 = 지표 전체), 성과관리팀·다른 평가구분 평가담당·부서 담당자는 거절, 읽기는 성과관리팀·관리자·그 평가구분 평가담당 — 값 제약, 지표는 매칭이 있으면 못 지우고 과제 영구 삭제면 매칭도 지워짐, 없는 과제는 거절(과제 참조는 외래키 대신 트리거 — 20261123150000)", { skip: NO_SEED_CARDS }, async () => {
   await withEvalUnits(async () => {
     await grantEval("동반성장", "inspector");
     const [c1, c2] = (await db.query<{ id: string }>("select id from public.cards where status = 'active' order by id limit 2")).rows.map((r) => r.id);
@@ -3432,12 +3474,16 @@ test("평가구분 과제 매칭(eval_unit_cards — 20261123110000): 평가담�
     const d = (await db.query<{ eval_no: number; status: string; method: string }>("select eval_no, status, method from public.eval_unit_cards where eval_unit_id = 'SG-91' and card_id = $1", [c2])).rows[0];
     assert.deepEqual({ ...d }, { eval_no: 0, status: "auto", method: "rule" }, "기본값: 지표 전체·auto·rule");
     await rejects(() => raw("basis", "null"), /duplicate key/);
-    await rejects(() => db.query("insert into public.eval_unit_cards (eval_unit_id, year, card_id) values ('SG-91', 2026, '없는 과제')"), /foreign key/);
-    // 지표는 매칭이 있으면 못 지움(restrict), 과제를 영구 삭제하면 매칭도 지워짐(cascade — 관리자의 보관 카드 영구 삭제가 예전처럼 됨)
+    // 과제는 외래키 대신 트리거(20261123150000): 없는 과제 거절(외래키 위반과 같은 23503), card_id를 없는 과제로 고쳐도 거절
+    const fkLike = (re: RegExp) => (e: { code?: string; message: string }) => e.code === "23503" && re.test(e.message);
+    await assert.rejects(() => db.query("insert into public.eval_unit_cards (eval_unit_id, year, card_id) values ('SG-91', 2026, '없는 과제')"), fkLike(/없는 과제/));
+    await assert.rejects(() => db.query("update public.eval_unit_cards set card_id = '없는 과제' where eval_unit_id = 'SG-91' and card_id = $1", [c2]), fkLike(/없는 과제/));
+    // 지표는 매칭이 있으면 못 지움(restrict), 과제를 영구 삭제하면 매칭도 지워짐(트리거 — 예전 cascade와 같이 관리자의 보관 카드 영구 삭제가 됨), 매칭이 있는 과제의 id는 못 바꿈
     await rejects(() => db.query("delete from public.eval_units where id = 'CE-91'"), /foreign key/);
     const src = (await db.query<{ eval_unit_id: string; team_id: number }>("select eval_unit_id, team_id from public.cards where id = $1", [c1])).rows[0];
     await db.query("insert into public.cards (id, eval_unit_id, task_no, title, edition, data, team_id, status) values ('평가시험/X', $1, '평가-X', '시험', 'e', '{}', $2, 'retired')", [src.eval_unit_id, src.team_id]);
     await db.query("insert into public.eval_unit_cards (eval_unit_id, year, card_id) values ('SG-91', 2026, '평가시험/X')");
+    await assert.rejects(() => db.query("update public.cards set id = '평가시험/Y' where id = '평가시험/X'"), fkLike(/id는 바꿀 수 없/));
     assert.equal((await as("admin", () => db.query("delete from public.cards where id = '평가시험/X'"))).affectedRows, 1);
     assert.equal(await count("select 1 from public.eval_unit_cards where card_id = '평가시험/X'"), 0);
   });

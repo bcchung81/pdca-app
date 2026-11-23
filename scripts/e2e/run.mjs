@@ -145,7 +145,7 @@ const PMO = "pdca-e2e-pmo@kca.kr";
 const ADMIN = "pdca-e2e-admin@kca.kr";
 const YEAR = 2026;
 const period = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit" }).format(new Date()).slice(0, 7);
-// 평가구분(기관장평가·동반성장) 시나리오(evals.mjs) — 평소 흐름 끝에 이어서 돌고, --evals-only면 그것만(시험 카드·보고서를 건드리지 않음)
+// 평가구분(기관장평가·동반성장) 시나리오(evals.mjs) — 평소 흐름 끝에 이어서 돌고, --evals-only면 그것만(시험 카드·보고서를 건드리지 않음), --no-evals면 빼고 돎
 const evalCtx = {
   admin,
   check,
@@ -662,8 +662,8 @@ try {
     restore.outlineCreated = true;
   } else check("목차가 이미 있어 목차 시험은 건너뜀", true);
 
-  // ── 평가구분(기관장평가·동반성장): 보기 규칙·카드 화면 가드·역할별 권한 — 자기 시험 계정·더미 지표를 만들고 되돌림
-  await runEvalScenarios(evalCtx);
+  // ── 평가구분(기관장평가·동반성장): 보기 규칙·카드 화면 가드·역할별 권한 — 자기 시험 계정·더미 지표를 만들고 되돌림(--no-evals면 건너뜀)
+  if (!process.argv.includes("--no-evals")) await runEvalScenarios(evalCtx);
 } catch (e) {
   failures++;
   console.error(e);
