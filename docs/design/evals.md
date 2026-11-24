@@ -28,7 +28,7 @@
 | 권한 | 평가담당은 그 평가구분 모든 지표를 씀, **성과관리팀은 보기만**, 관리자는 전부. 화면 `requireEvalReader(kind)`, 쓰기 액션 `requireEvalManager(kind)` + 맨 앞 `previewWriteBlocked` |
 | 금기 4 | 매칭 과제는 원장 JSON만(rpc `eval_card_ledgers`). 카드 전용 자료·경평 초안은 쓰지 않음 |
 | 근거 목록 | `spec.sources`의 eval(`evSources`) · `outline.sources.eval`(`evSourceIds`) + `spec.ev`(`EvDraftMeta` — 원장 id·`data_rev`·쪽·지침 해시). 숫자 근거는 `evBuild`(`lib/evals/known.ts` — 만들 때 = 다시 셀 때) |
-| 매칭 화면 | `/evals/settings?tab=match`, 액션 `app/(app)/evals/match-actions.ts`(사람이 만든 행은 되돌리기에 지우고 회신·규칙 행은 auto로), 추천 `lib/evals/match.ts` `recommendCards`(결정론 글자 겹침), 재료 크기 어림 `match-model.ts` `materialMeter` |
+| 매칭 화면 | `/evals/settings?tab=match`, 액션 `app/(app)/evals/match-actions.ts`(사람이 만든 행은 되돌리기에 지우고 회신·규칙 행은 auto로), 추천 `lib/evals/match.ts` `recommendCards`(결정론 글자 겹침), 재료 크기 어림 `match-model.ts` `materialMeter`, 과제 찾아 추가(두 트랙 활성 과제 전체, 직접 선택 — `searchCards`, 평가담당만) |
 | 주체 이음매 | 경평 초안 서버 액션(`app/(app)/reports/cards/*`)은 맨 앞에서 `unitOf(uid)`로 가르고, 지표 갈래는 `app/(app)/evals/prepare-unit.ts` + 각 파일 끝 지표 함수(카드 갈래 본문 무변경 — `subject-seam.test.ts`). 확정·풀기 `app/(app)/evals/confirm-actions.ts` `confirmEvalUnit(key, on)`. 지표에 없는 기능: BP·바로 만들기·판면 맞추기·추진성과 상자·2025 예시 절·구성안 전체 여러 안·주요사업 초안 참고 |
 | 화면 | `/evals`(지표 목록·진행), `/evals/<지표 id>`(재료 열 + 초안 작업대), 한글 내려받기 `/evals/<지표 id>/hwpx`(GET 개조식·POST 화면 그대로)·`html?for=hwpx`. 자료 파일은 작업대 부품의 card(지표 파일)·report(공통 파일) 자리로 와서 서버가 `eval_materials` id로 읽음 |
 

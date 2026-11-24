@@ -5,7 +5,7 @@ import type { EvalMaterialItem } from "../../../../components/evals/file-row.tsx
 import { EVAL_MATERIALS_BUCKET, isEvalDocType, materialIsEvidence } from "../../../../lib/evals/files.ts";
 import { EVAL_YEAR, type EvalKind } from "../../../../lib/evals/kinds.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
-import { type LedgerCardInfo, type StoredMatch, ledgerChars } from "./match-model.ts";
+import { type LedgerCardInfo, type SearchCard, type StoredMatch, ledgerChars } from "./match-model.ts";
 
 /** 이 평가구분의 자료 파일 목록(최신순). 읽은 글 전문은 읽지 않음(글자 수만) */
 export async function loadEvalMaterialItems(kind: EvalKind): Promise<{ items: EvalMaterialItem[]; sizeRows: Array<{ eval_unit_id: string | null; parsed_chars: number | null }> }> {
@@ -94,3 +94,7 @@ export async function loadStoredMatches(unitIds: readonly string[]): Promise<Rec
   }
   return out;
 }
+
+/** 「과제 찾아 추가」 검색 대상(id·과제번호·과제명·팀·트랙만 — 원장 JSON은 안 넘김) */
+export const searchCardsOf = (rows: readonly LedgerRow[]): SearchCard[] =>
+  rows.map((r) => ({ id: r.id, taskNo: r.task_no, title: r.title, team: r.team_name ?? "", track: r.eval_unit_id?.startsWith("MG-") || r.task_no.startsWith("경영관리") ? "경영관리" : "주요사업" }));

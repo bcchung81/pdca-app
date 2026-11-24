@@ -3,7 +3,7 @@ import test from "node:test";
 import { INPUT_BUDGET } from "../../../../lib/ai/budget.ts";
 import type { UnitSettingsView } from "../../../../lib/evals/settings.ts";
 import { recommendFor } from "./match-recs.ts";
-import { type LedgerCardInfo, type Recommendation, type StoredMatch, buildSlots, candidatesOf, confirmedCardIds, ledgerChars, materialMeter } from "./match-model.ts";
+import { type LedgerCardInfo, type Recommendation, type StoredMatch, buildSlots, candidatesOf, confirmedCardIds, ledgerChars, materialMeter, searchCards, type SearchCard } from "./match-model.ts";
 
 const card = (id: string, taskNo: string, chars = 1000): [string, LedgerCardInfo] => [id, { id, taskNo, title: `더미 과제 ${taskNo}`, team: "가나기획팀", chars }];
 const cards = new Map([card("c1", "1-가"), card("c2", "2-나"), card("c3", "10-다"), card("c4", "3-라")]);
@@ -88,4 +88,27 @@ test("추천 연결: recommendCards 결과가 슬롯·순위·겹친 낱말로 �
   assert.ok(flat[0].terms.length > 0 && flat[0].basis);
   assert.deepEqual(recommendFor(unit("project", {}), ledgers), [], "사업명이 빈 슬롯은 추천 없음");
   assert.ok(recommendFor(unit("project", { "1": { title: "더미 협력 지원" } }), ledgers).every((r) => r.evalNo === 1));
+});
+
+const sc = (id: string, taskNo: string, title: string, team = "가나기획팀", track = "주요사업"): SearchCard => ({ id, taskNo, title, team, track });
+const pool = [sc("a", "10-다", "더미 사업"), sc("b", "2-나", "다른 과제", "라마지원팀"), sc("c", "경영관리7/7-1", "경영 더미", "가나기획팀", "경영관리"), sc("d", "7-가", "Alpha Plan")];
+
+test("검색: 과제번호·이름·팀·번호 일부로 찾고 번호 숫자 순", () => {
+  assert.deepEqual(searchCards(pool, "7-가", 20).rows.map((c) => c.id), ["d"]);
+  assert.deepEqual(searchCards(pool, "경영관리7", 20).rows.map((c) => c.id), ["c"]);
+  assert.deepEqual(searchCards(pool, "더미", 20).rows.map((c) => c.id), ["a", "c"]);
+  assert.deepEqual(searchCards(pool, "라마지원", 20).rows.map((c) => c.id), ["b"]);
+  assert.deepEqual(searchCards(pool, "가나기획팀", 20).rows.map((c) => c.id), ["d", "a", "c"]);
+});
+
+test("검색: 공백·NFC·대소문자 무시", () => {
+  assert.deepEqual(searchCards(pool, " alpha   PLAN ", 20).rows.map((c) => c.id), ["d"]);
+  assert.deepEqual(searchCards(pool, "다른 과제".normalize("NFD"), 20).rows.map((c) => c.id), ["b"]);
+});
+
+test("검색: 빈 검색어는 빈 결과, 상한을 넘으면 남은 수", () => {
+  assert.deepEqual(searchCards(pool, "  ", 20), { rows: [], more: 0 });
+  const r = searchCards(pool, "가나기획팀", 2);
+  assert.equal(r.rows.length, 2);
+  assert.equal(r.more, 1);
 });

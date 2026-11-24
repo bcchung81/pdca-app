@@ -15,7 +15,7 @@ import { GUIDE_MAX, PAGES_MAX, TITLE_MAX, type UnitSettingsView, loadKindSetting
 import { getView, visibleEvalKinds } from "../../../../lib/tracks/current.ts";
 import { materialSizes } from "../../../../lib/evals/files.ts";
 import { fmtDateTime } from "../../../../lib/format.ts";
-import { ledgerInfo, loadEvalMaterialItems, loadLedgers, loadStoredMatches } from "./data.ts";
+import { ledgerInfo, loadEvalMaterialItems, loadLedgers, loadStoredMatches, searchCardsOf } from "./data.ts";
 import { buildSlots, confirmedCardIds, materialMeter } from "./match-model.ts";
 import { recommendFor } from "./match-recs.ts";
 
@@ -170,7 +170,7 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
             <SizeMeter meter={meterOf(open.id)} />
             {!canManage && <p className="text-xs text-muted">이 평가구분의 매칭은 평가담당·관리자만 고칩니다(성과관리팀은 보기만).</p>}
             {ledgers.length === 0 && <p className="text-xs text-warn">과제 원장을 읽지 못했습니다(평가담당·성과관리팀만 읽을 수 있습니다).</p>}
-            <SlotList unitId={open.id} slots={slots} project={open.itemMode === "project"} canEdit={canManage} settingsHref={`${base}?tab=unit&open=${encodeURIComponent(open.id)}`} />
+            <SlotList unitId={open.id} slots={slots} searchable={canManage ? searchCardsOf(ledgers) : []} project={open.itemMode === "project"} canEdit={canManage} settingsHref={`${base}?tab=unit&open=${encodeURIComponent(open.id)}`} />
           </div>
         </Peek>
       );

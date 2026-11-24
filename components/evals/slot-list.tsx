@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { type MatchDecision, setEvalMatch } from "../../app/(app)/evals/match-actions";
-import type { Candidate, SlotView } from "../../app/(app)/evals/settings/match-model.ts";
+import { type Candidate, type SearchCard, type SlotView, searchCards } from "../../app/(app)/evals/settings/match-model.ts";
 import { Tag, T } from "../ui/kit";
 
 const man = (n: number) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)}만 자` : `${n.toLocaleString("ko-KR")}자`);
@@ -72,8 +72,50 @@ function List({ unitId, rows, canEdit, busy, onDecide, empty }: { unitId: string
   );
 }
 
+const SEARCH_LIMIT = 20;
+
+/** 과제 찾아 추가: 두 트랙 활성 과제 전체에서 골라 확정(추천에 안 뜬 과제용). 추천은 도움일 뿐 */
+function SlotSearch({ slot, cards, busy, onPick }: { slot: SlotView; cards: SearchCard[]; busy: boolean; onPick: (c: SearchCard, evalNo: number) => void }) {
+  const [q, setQ] = useState("");
+  const { rows, more } = searchCards(cards, q, SEARCH_LIMIT);
+  const state = new Map([...slot.confirmed, ...slot.pending, ...slot.rejected].map((c) => [c.cardId, c]));
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="과제 찾아 추가 — 과제번호·과제명·팀" aria-label={`${slot.label} 과제 찾아 추가`} className={T.field} />
+      {rows.length > 0 && (
+        <ul className="flex min-w-0 flex-col rounded-md border border-line">
+          {rows.map((c) => {
+            const cur = state.get(c.id);
+            return (
+              <li key={c.id} className="flex min-w-0 items-center gap-2 border-b border-row-line px-3 py-2 last:border-b-0">
+                <span className="shrink-0 font-mono text-xs text-muted-2">{c.taskNo}</span>
+                <span className="min-w-0 truncate text-ui font-medium text-navy" title={c.title}>
+                  {c.title}
+                </span>
+                <span className="hidden shrink-0 truncate text-xs text-muted-2 md:inline md:max-w-[120px]" title={c.team}>
+                  {c.team}
+                </span>
+                <Tag>{c.track}</Tag>
+                {cur?.status === "confirmed" && <Tag tone="solid">확정</Tag>}
+                {cur?.status === "rejected" && <Tag>제외</Tag>}
+                {cur && cur.status !== "confirmed" && cur.status !== "rejected" && <Tag tone="link">추천</Tag>}
+                {cur?.status !== "confirmed" && (
+                  <button type="button" disabled={busy} onClick={() => onPick(c, slot.evalNo)} className={`${T.btnPrimarySm} ml-auto shrink-0`} aria-label={`${c.title} 확정`}>
+                    확정
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {more > 0 && <p className="px-1 text-xs text-muted">{more}건 더 — 검색어를 좁혀 주세요</p>}
+    </div>
+  );
+}
+
 /** 지표 한 건의 슬롯별 후보·확정 목록. 슬롯 = 평가내용 번호(0은 지표 전체/모든 평가내용). 평가담당·관리자만 단추 */
-export function SlotList({ unitId, slots, project, canEdit, settingsHref }: { unitId: string; slots: SlotView[]; project: boolean; canEdit: boolean; settingsHref: string }) {
+export function SlotList({ unitId, slots, searchable, project, canEdit, settingsHref }: { unitId: string; slots: SlotView[]; searchable: SearchCard[]; project: boolean; canEdit: boolean; settingsHref: string }) {
   const router = useRouter();
   const [pending, run] = useTransition();
   const [err, setErr] = useState<string | null>(null);
@@ -81,6 +123,14 @@ export function SlotList({ unitId, slots, project, canEdit, settingsHref }: { un
     run(async () => {
       setErr(null);
       const r = await setEvalMatch(unitId, c.cardId, c.evalNo, d, { basis: c.basis, rank: c.rank });
+      if (!r.ok) setErr(r.message);
+      router.refresh();
+    });
+
+  const pick = (c: SearchCard, evalNo: number) =>
+    run(async () => {
+      setErr(null);
+      const r = await setEvalMatch(unitId, c.id, evalNo, "confirm", { basis: "직접 선택" });
       if (!r.ok) setErr(r.message);
       router.refresh();
     });
@@ -113,6 +163,7 @@ export function SlotList({ unitId, slots, project, canEdit, settingsHref }: { un
           )}
           <List unitId={unitId} rows={s.confirmed} canEdit={canEdit} busy={pending} onDecide={decide} />
           <List unitId={unitId} rows={s.pending} canEdit={canEdit} busy={pending} onDecide={decide} empty={s.needsTitle ? undefined : "추천 후보가 없습니다."} />
+          {canEdit && <SlotSearch slot={s} cards={searchable} busy={pending} onPick={pick} />}
           {s.rejected.length > 0 && (
             <details className="min-w-0">
               <summary className="cursor-pointer text-xs text-muted-2">제외한 과제 {s.rejected.length}건</summary>

@@ -3,6 +3,7 @@
 // 추천 계산 자체는 lib/evals/match.ts(결정론) — 여기는 그 결과를 받아 그리기 좋게 묶기만 하고, 글자 유사도로 확정하지 않습니다.
 
 import { INPUT_BUDGET, estimateTokens } from "../../../../lib/ai/budget.ts";
+import { compareUnitId } from "../../../../lib/cards/view.ts";
 import type { MaterialSize } from "../../../../lib/evals/files.ts";
 
 /** 평가내용 번호 0 = 지표 전체(사업 방식 지표에서는 「슬롯 모두에 쓰는 과제」) */
@@ -182,4 +183,26 @@ export function ledgerChars(data: unknown): number {
   } catch {
     return 0;
   }
+}
+
+/** 「과제 찾아 추가」 검색 대상 한 장 — 원장 JSON은 없이 표시용 칸만(클라이언트로 넘김) */
+export interface SearchCard {
+  id: string;
+  taskNo: string;
+  title: string;
+  team: string;
+  /** 트랙 표지(주요사업·경영관리) */
+  track: string;
+}
+
+/** 공백 무시·NFC·대소문자 무시로 비교용 글을 만든다 */
+const fold = (s: string) => s.normalize("NFC").replace(/\s+/g, "").toLowerCase();
+
+/** 과제번호·과제명·팀(공백·대소문자 무시, 과제번호 일부 포함)으로 거른다. 빈 검색어는 빈 결과. 과제번호 숫자 순, 상한 넘는 건수는 more */
+export function searchCards(cards: readonly SearchCard[], q: string, limit: number): { rows: SearchCard[]; more: number } {
+  const needle = fold(q);
+  if (!needle) return { rows: [], more: 0 };
+  const hit = cards.filter((c) => fold(`${c.taskNo} ${c.title} ${c.team}`).includes(needle) || fold(c.taskNo).includes(needle));
+  hit.sort((a, b) => compareUnitId(a.taskNo, b.taskNo) || a.id.localeCompare(b.id));
+  return { rows: hit.slice(0, limit), more: Math.max(0, hit.length - limit) };
 }
