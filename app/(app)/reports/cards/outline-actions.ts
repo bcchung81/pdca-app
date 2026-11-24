@@ -30,7 +30,7 @@ import type { MgDraftContext } from "../../../../lib/reports/mg-draft.ts";
 import { addMgDataBlocks } from "../../../../lib/reports/mg-data-blocks.ts";
 import { mgPdcaSkeleton } from "../../../../lib/reports/mg-pdca.ts";
 import { type MgOutlineOutput, type MgPartRedo, applyMgCompositionEdit, cleanMgComposition, isMgMainStory, mgCompositionIssues, mgItemIssues, mgHintOptions, mgOutlineOutSchema, mgOverlapIssues, mgPartLabel, mgPartRedo, replaceMgPart } from "../../../../lib/reports/mg-outline.ts";
-import { type AiReq, DRAFT_LOCKED_MSG, type DraftSources, type Prepared, type ReportDraftState, beginJob, launchReportJob, loadInspectionBasis, loadMgSiblings, loadSplitSiblings, logAiError, mgAiFiles, prepareDraft, refresh } from "./draft-prepare.ts";
+import { type AiReq, DRAFT_LOCKED_MSG, MISSING_MATERIAL_MSG, OUTLINE_MATERIAL_GONE_MSG, type DraftSources, type Prepared, type ReportDraftState, beginJob, launchReportJob, loadInspectionBasis, loadMgSiblings, loadSplitSiblings, logAiError, mgAiFiles, prepareDraft, refresh } from "./draft-prepare.ts";
 import { writeDraft, writeUnitDraft } from "./draft-write.ts";
 import { type DraftPick, type PlanRevise, mergeSources, readPick } from "../../../../lib/reports/draft-sources.ts";
 import { UNIT_DRAFT_CONFLICT_MSG } from "../../../../lib/reports/draft-store.ts";
@@ -602,7 +602,7 @@ export async function getOutlineCatalog(mg = false): Promise<OutlineCatalog & { 
 /**
  * 구성안 승인하고 집필(「구성안대로 집필」·「자료 반영 고치기」·구성안 패널 「승인하고 집필」): 저장된 구성안의 짜임(블록·라벨·재료)은 그대로 두고 초안을 쓰고, 구성안을 승인(approved)으로.
  * 근거 = 구성안을 만들 때 쓴 근거(첨부·전년 절) ∪ 지금 고른 첨부(pick — 새로 올린 자료 포함, 사람이 뺀 자료는 저장된 근거에 있어도 뺌 — lib/reports/draft-sources.ts mergeSources).
- * 지금 고른 자료가 이 카드의 자료가 아니면 거절(prepareDraft loose), 저장된 근거 중 그 뒤 지운 자료만 빼고 씀. 구성안에 없던 자료는 요청 글 「구성안 뒤 추가된 자료」로 이름을 알리고,
+ * 지금 고른 자료가 이 카드의 자료가 아니면 거절(prepareDraft loose). 고른 자료가 있을 때만 저장된 근거 중 그 뒤 지운 자료를 빼고 쓰고, 고르지 않았는데 지웠으면 막음(구성안 다시 만들기). 구성안에 없던 자료는 요청 글 「구성안 뒤 추가된 자료」로 이름을 알리고,
  * request(요청 칸 글 — 500자)는 「담당자 요청」(집필 지시일 뿐 근거 아님). pick이 있으면 저장하는 구성안·초안의 근거 목록도 합친 것으로(다음 블록 고치기가 새 자료를 씀).
  * revise = 「자료 반영 고치기」로 보냄(작업 종류 이름만 — 쓰는 방법은 같음). 2026-11-06부터 시작만 하고 requestId(lib/ai/background.ts)
  */
@@ -616,7 +616,7 @@ export async function approveReportOutline(uid: string, opts?: { pick?: DraftPic
   const saved = o.outline.sources;
   const merged = mergeSources(saved, pick);
   const p = await prepareDraft(uid, pick ? merged.sources : saved, pick ? { loose: saved ?? { card: [], report: [] } } : {});
-  if (!p.ok) return p;
+  if (!p.ok) return !pick && p.message === MISSING_MATERIAL_MSG ? { ok: false, message: OUTLINE_MATERIAL_GONE_MSG } : p;
   const isNew = (kind: "card" | "report", id: string) => (kind === "card" ? merged.added.card : merged.added.report).includes(id);
   // 구성안 뒤 고른 주요사업 초안(biz)도 「구성안 뒤 추가된 자료」로 이름을 알림(원장·초안·붙임 — 요청의 [첨부 N] 이름)
   const newBiz = new Set(merged.added.biz ?? []);
@@ -862,11 +862,11 @@ async function approveUnitOutline(unitId: string, opts?: { pick?: DraftPick; req
   const o = await loadUnitOutline(unitId);
   if (!o.ok) return o;
   const pick = readPick(opts?.pick);
-  // 구성안을 만들 때 쓴 자료 파일 ∪ 지금 고른 자료 − 뺀 자료(저장된 근거 중 그 뒤 지운 것은 빼고 씀)
+  // 구성안을 만들 때 쓴 자료 파일 ∪ 지금 고른 자료 − 뺀 자료. 지금 고른 자료가 있을 때만 저장된 근거 중 지운 것을 빼고 쓰고(loose), 고르지 않았는데 지웠으면 막고 구성안을 다시 만들게 함
   const saved = unitFileIds(o.outline.sources);
   const merged = mergeUnitPick(saved, pick);
   const p = await prepareUnitDraft(unitId, { card: merged.ids, report: [] }, pick ? { loose: { card: saved, report: [] } } : {});
-  if (!p.ok) return p;
+  if (!p.ok) return !pick && p.message === MISSING_MATERIAL_MSG ? { ok: false, message: OUTLINE_MATERIAL_GONE_MSG } : p;
   const added = new Set(merged.added);
   const revise: PlanRevise = { added: p.unit.files.filter((f) => added.has(f.id)).map((f) => f.name), request: requestText(opts?.request) };
   const plan: Composition = pick ? { ...o.outline, sources: unitCompositionSources(p) } : o.outline;

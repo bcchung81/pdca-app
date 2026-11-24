@@ -52,6 +52,11 @@ export interface DraftSources {
 }
 
 /** 부서 잠금 안내(최종 판정은 DB 트리거 guard_card_report_draft) — 제출·승인 중 부서는 과제별 초안·구성안·블록 고치기·BP를 못 바꿈 */
+/** 고른 자료가 이 카드·지표의 자료가 아니거나 지워짐(prepareDraft·prepareUnitDraft 공통 글) */
+export const MISSING_MATERIAL_MSG = "고른 자료 중 찾을 수 없는 것이 있습니다. 화면을 새로 고친 뒤 다시 골라 주세요.";
+/** 「승인하고 집필」에서 사람이 자료를 새로 고르지 않았는데 구성안에 저장된 근거가 지워진 경우 — 지운 자료를 빼고 쓰면 구성안이 그 자료를 전제로 짜였을 수 있어 막고 다시 만들게 함 */
+export const OUTLINE_MATERIAL_GONE_MSG = "구성안을 만든 뒤 근거 자료가 지워졌거나 바뀌었습니다 — 구성안을 다시 만들어 주세요.";
+
 export const DRAFT_LOCKED_MSG = "확정(승인)·제출한 보고서의 과제입니다 — 고치려면 「경평 초안」에서 확정(또는 제출)을 취소해 주세요.";
 
 export const refresh = (uid: string) => {
@@ -185,7 +190,7 @@ export async function prepareDraft(uid: string, sources?: DraftSources, opts: { 
   // lenient(직접 고침·되돌리기): 초안을 만든 뒤 지운 자료는 빼고 남은 근거로. loose(구성안대로 집필·블록 고치기 — 저장된 근거 + 지금 고른 근거): 저장된 근거만 지웠으면 빼고,
   // 지금 고른 자료가 이 카드의 자료가 아니면(다른 카드·다른 보고서 id) 거절(lib/reports/draft-sources.ts missingSources)
   const missing = missingSources({ card: cardIds, report: reportIds }, { card: cardRows.map((m) => String(m.id)), report: reportRows.map((m) => String(m.id)) }, opts.lenient ? true : opts.loose);
-  if (missing.length) return { ok: false, message: "고른 자료 중 찾을 수 없는 것이 있습니다. 화면을 새로 고친 뒤 다시 골라 주세요." };
+  if (missing.length) return { ok: false, message: MISSING_MATERIAL_MSG };
   const picked: Picked[] = [...cardRows.map((m) => ({ kind: "card" as const, id: String(m.id), name: m.file_name })), ...reportRows.map((m) => ({ kind: "report" as const, id: String(m.id), name: m.file_name }))];
   // 올릴 때 읽어 둔 전체 글(아직 안 읽었거나 판이 다르면 여기서 읽어 채움). 못 읽은 자료는 빼고 경고로 남김
   const cardText = await loadMaterialTexts(supabase, "card_materials", cardRows);

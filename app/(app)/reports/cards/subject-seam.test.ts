@@ -316,6 +316,16 @@ test("지표 갈래 거절: 다른 지표의 자료 파일 id · 확정 중 쓰�
   assert.equal(off.ok, false);
 });
 
+test("지표 구성안 승인: 구성안 뒤 근거 자료가 지워졌으면(자료를 새로 고르지 않음) 구성안 다시 만들기 문구로 막고, 지운 것이 없으면 자료 확인을 통과", async () => {
+  const GONE = "구성안을 만든 뒤 근거 자료가 지워졌거나 바뀌었습니다 — 구성안을 다시 만들어 주세요.";
+  const row = (sources: unknown) => ({ eval_unit_id: "SG-91", year: 2026, spec: UNIT_SPEC, outline: { version: 1, blocks: [], materials: [], sources }, updated_at: "2026-11-22T00:00:00Z", confirmed_at: null });
+  seamWith(UNIT_TABLES({ eval_unit_drafts: [row({ card: ["f-own", "f-gone"], report: [], eval: ["f-own", "f-gone"] })] }), SG_MANAGER);
+  assert.deepEqual(await outlineActions.approveReportOutline(UNIT_KEY), { ok: false, message: GONE });
+  seamWith(UNIT_TABLES({ eval_unit_drafts: [row({ card: ["f-own"], report: [], eval: ["f-own"] })] }), SG_MANAGER);
+  const ok = await outlineActions.approveReportOutline(UNIT_KEY);
+  assert.ok(ok.ok || ok.message !== GONE, "지운 것이 없으면 새 문구로 막지 않음");
+});
+
 test("지표 열쇠: 카드 전용 액션·조회는 카드 표를 읽지 않음(BP·바로 만들기 거절, 선별 미리보기 null, 카드 행 없음)", async () => {
   const { log } = seamWith(UNIT_TABLES());
   assert.deepEqual(await actions.setReportSectionBp(UNIT_KEY, true), { ok: false, message: "지표 초안에는 BP(우수사례) 표시가 없습니다." });
