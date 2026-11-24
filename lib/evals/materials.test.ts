@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { reportDraftPromptsEv } from "../prompts/sets.ts";
 import { cleanMaterials } from "../reports/composition.ts";
 import { BIZ_ROW, MG_ROW, UNIT_C, UNIT_P, file } from "./fixtures/ev-dummy.ts";
-import { type EvMaterialsInput, evDraftFiles, evMaterialChars, evMaterials, evMaterialsPrompt, evOrderFiles, evSourceIds, evSources } from "./materials.ts";
+import { type EvMaterialsInput, evDraftFiles, evMaterialChars, evMaterials, evMaterialsPrompt, evOrderFiles, evSourceIds, evSources, evVolumeItems } from "./materials.ts";
 import { confirmedLedgers, evActuals, evCardJson, evContext } from "./unit-card.ts";
 
 const p = reportDraftPromptsEv().prompts;
@@ -105,4 +105,25 @@ test("근거 아닌 지표 파일(결함 3): 구성안 재료 — reference 출�
   const card = cleanMaterials(raw, "", new Set(), 20, [{ name: "guide.pdf", text: "", relation: "card", numberEvidence: true }, { name: "act.pdf", text: "", relation: "card", numberEvidence: true }, { name: "plan.pdf", text: "", relation: "same-report", numberEvidence: false }]);
   assert.equal(card.materials[0].text, "「plan」 — 이 과제에 연결하면 근거로 씀(연결 전에는 이 값을 이 과제 실적으로 쓰지 않음): 공동구매 □억원 목표");
   assert.ok(card.warnings.some((x) => x === "재료: 이 과제에 연결하지 않은 같은 보고서 자료(「plan」)를 출처로 든 수치 재료 1개(m1)를 「자료 필요」로 바꿨습니다 — 그 자료를 이 과제에 연결하면 근거로 씁니다."));
+});
+
+test("분량 안내 평가내용 표지(2026-11-24 표본 SG-3): 「재료 없음」 묶음 머리와 같은 판정으로 need — 사업 방식은 사업명 + 그 번호 파일·원장, 평가 기준 방식은 그 번호·지표 전체 재료, 재료 있는 평가내용이 없으면 표지 없음", () => {
+  // 사업 방식: 1 = 파일, 2 = 원장, 3 = 사업명 없음(공통 파일·지표 공통 원장은 안 셈)
+  const files = [file({ id: "s1", unitId: "SG-92", evalNo: 1, text: "사업 하나 파일" }), file({ id: "c3", unitId: null, evalNo: 3, docType: 2, isEvidence: false, text: "공통" })];
+  const inp = input(UNIT_P, files, [{ card_id: "card-b1", eval_no: 2, status: "confirmed" }, { card_id: "card-m1", eval_no: 0, status: "confirmed" }]);
+  const v = evVolumeItems(UNIT_P, inp.files, inp.ledgers);
+  assert.deepEqual(v.map((x) => [x.no, x.need ?? false]), [[1, false], [2, false], [3, true]]);
+  const text = evMaterialsPrompt(p, inp);
+  assert.ok(text.includes("「평가내용 1 — 더미 사업 하나」") && text.includes("「평가내용 2 — 더미 사업 둘」") && text.includes("「평가내용 3 — 과제 3」 재료 없음"), "자료 블록 머리와 같은 판정");
+  // 사업명이 있어도 그 번호 재료가 없으면 need
+  const noLedger = input(UNIT_P, files, []);
+  assert.deepEqual(evVolumeItems(UNIT_P, noLedger.files, noLedger.ledgers).map((x) => x.need ?? false), [false, true, true]);
+  // 재료 있는 평가내용이 없으면 표지 없음(배정 쪽 전체 — 지금 셈)
+  const none = input(UNIT_P, [], []);
+  assert.ok(evVolumeItems(UNIT_P, none.files, none.ledgers).every((x) => !("need" in x)));
+  // 평가 기준 방식: 지표 전체(0) 원장이면 모든 평가내용 몫, 평가내용 1 파일만 있으면 2는 need
+  const all = input(UNIT_C);
+  assert.ok(evVolumeItems(UNIT_C, all.files, all.ledgers).every((x) => !x.need));
+  const one = input(UNIT_C, [file({ id: "u1", evalNo: 1, text: "평가내용 1 실적" })], []);
+  assert.deepEqual(evVolumeItems(UNIT_C, one.files, one.ledgers).map((x) => [x.no, x.need ?? false]), [[1, false], [2, true]]);
 });

@@ -475,7 +475,7 @@ export interface PickOptions {
   repeat?: boolean;
   /**
    * 평가구분 지표(runMgFill이 MgFillInput.volume이 있을 때 켬): 어림이 목표의 125%(1 + MG_VOLUME_BAND — 받기 acceptFill의 「배정 125% 초과」 거절과 같은 끝)를 넘으면
-   * 반복 수치·문장만을 위한 블록을 고르지 않음(2026-11-24 표본 SG-1: 어림이 배정의 131%인데 반복 정리 보강을 14번 불러 높이 변화 0mm). 없으면(카드 경로) 지금 고르기
+   * 반복 수치·문장·빈 칸 채우기 블록을 고르지 않음(값 충돌은 그대로. 2026-11-24 표본 SG-1: 어림이 배정의 131%인데 반복 정리 보강을 14번 불러 높이 변화 0mm, SG-9 +64%에서 빈 칸 보강 39초). 없으면(카드 경로) 지금 고르기
    */
   over?: boolean;
 }
@@ -491,7 +491,7 @@ export interface PickOptions {
  * 반복 수치·문장은 그 블록이 든 것 전부, 안 쓴 원장 사실은 assignFacts로, 연결 근거 사실은 assignRefFacts로 나눔.
  * hold 절(평가구분 — 규정 분량을 이미 넘은 평가내용, reasons.hold)의 블록은 값 충돌 블록만 고르고(사실·빈 칸·몫 없이 값만 바꿈) 빈 칸·반복·분량 블록은 고르지 않음 —
  * 받기(acceptFill)가 hold 절의 높이가 바뀐 답을 버려 AI 호출만 버렸음(2026-11-24 표본 SG-3). hold가 없으면(카드 경로) 지금 고르기 그대로.
- * over(평가구분 지표)이고 어림이 목표의 125%를 넘으면 ④·⑤(반복 수치·문장)를 고르지 않음 — 「반복 정리」 라운드는 값 충돌 블록만 남음(PickOptions.over)
+ * over(평가구분 지표)이고 어림이 목표의 125%를 넘으면 ②·④·⑤(빈 칸·반복 수치·문장)를 고르지 않음 — 값 충돌 블록만 남음(PickOptions.over)
  */
 export function pickFillTargets(spec: ReportSectionSpec, reasons: MgFillReasons, closed: string[] = [], opts: PickOptions = {}): FillTarget[] {
   if (!hasFillReason(reasons)) return [];
@@ -509,7 +509,7 @@ export function pickFillTargets(spec: ReportSectionSpec, reasons: MgFillReasons,
   for (const c of reasons.conflicts) if (ok(c.index)) conflictAt.set(c.index, [...(conflictAt.get(c.index) ?? []), c.conflict]);
   let picked: FillTarget[] = [...conflictAt.keys()].sort((a, b) => a - b).map((i) => make(i, "conflict"));
   const has = (i: number) => picked.some((t) => t.index === i);
-  if (!opts.repeat)
+  if (!opts.repeat && tidy)
     for (const h of reasons.hollow.filter((x) => ok(x.index) && grows(x.index)).sort((a, b) => deficit(b.boxes) - deficit(a.boxes) || a.index - b.index)) {
       const t = picked.find((x) => x.index === h.index);
       if (t) t.boxes = h.boxes;

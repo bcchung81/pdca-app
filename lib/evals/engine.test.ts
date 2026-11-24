@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { reportDraftPromptsEv, reportOutlinePromptsEv, reportOutlinePromptsMg } from "../prompts/sets.ts";
 import type { Block } from "../reports/blocks.ts";
 import { mgSpecHeight } from "../reports/business-layout.ts";
-import type { Composition } from "../reports/composition.ts";
+import { type Composition, planBlockCap } from "../reports/composition.ts";
 import { PAGE_MM } from "../reports/fit.ts";
 import { type MgDraftContext, headOnly, mgPlanPrompt, mgVolumePrompt, recheckMgSection } from "../reports/mg-draft.ts";
 import { MG_LIMITS } from "../reports/mg-outline.ts";
@@ -15,7 +15,7 @@ import type { ReportSectionSpec } from "../reports/section.ts";
 import { warningLevel } from "../reports/warning-levels.ts";
 import type { BlockOutput } from "../reports/blocks.ts";
 import { type MgFillInput, acceptFill, mgFillReasons, pickFillTargets } from "../reports/mg-fill.ts";
-import { EV_MIN_PAGES, evFillVolume, evItemVolumeWarnings, evLimits, evMinShape, evPageMm } from "./engine.ts";
+import { EV_MIN_PAGES, evFillVolume, evItemVolumeWarnings, evLimits, evMinShape, evMinTableWarnings, evPageMm } from "./engine.ts";
 import { volumeScale } from "./page-format.ts";
 
 const part = (evalNo: number, themeNo: number): MgPart => ({ key: `${evalNo}.${themeNo}.0`, evalNo, evalTitle: `평가내용 ${evalNo}`, themeNo, themeTitle: `대주제 ${themeNo}`, mark: "", title: "", story: "", why: "" });
@@ -212,4 +212,86 @@ test("-ev 구성안 글(2026-11-24 G1): 평가내용마다 설정의 대주제�
   assert.match(ev.request["items.tail"], /설정\(전년 대주제·착안사항\)의 대주제를 빠짐없이 세우고, 더하지 않습니다/);
   const mg = reportOutlinePromptsMg().prompts;
   assert.doesNotMatch(mg.system.system + mg.request["items.tail"], /대주제를 빠짐없이/);
+});
+
+test("구성안 분량 안내(2026-11-24 표본 SG-3): 재료 없는 평가내용(need)의 쪽은 쪽·높이·블록 수·절 수에서 빠지고 그 줄도 없음 — 재료 있는 평가내용만 준 글과 같음", () => {
+  const op = reportOutlinePromptsEv().prompts;
+  const dp = reportDraftPromptsEv().prompts;
+  const all = [1, 2, 3, 4].map((no) => ({ no, title: `더미 사업 ${no}`, pages: 2 }));
+  const items = all.map((x) => (x.no > 2 ? { ...x, need: true } : x));
+  const opts = { pageMm: 112, limits: evLimits(4, 4), extra: dp };
+  const v = mgVolumePrompt(op, 8, { ...opts, items });
+  assert.equal(v, mgVolumePrompt(op, 4, { ...opts, items: all.slice(0, 2) }), "8쪽 중 재료 있는 4쪽 기준");
+  assert.match(v, /이 지표에 배정된 4쪽/);
+  assert.match(v, /약 448mm/, "4쪽 × 112mm");
+  assert.doesNotMatch(v, /평가내용 [34]\. 더미 사업/);
+  const blocks = (s: string) => Number(/블록은 모두 (\d+)개 안팎/.exec(s)?.[1]);
+  assert.equal(blocks(v), planBlockCap((4 * 112) / PAGE_MM.height), "블록 수 감 = 환산 쪽(4쪽 × 112mm ÷ 255mm)");
+  assert.ok(blocks(v) < blocks(mgVolumePrompt(op, 8, { ...opts, items: all })), "8쪽 기준보다 적음");
+  // 빼는 쪽이 배정을 다 덮으면(남는 쪽 0 이하) 배정 쪽 그대로
+  assert.match(mgVolumePrompt(op, 4, { ...opts, items: all.map((x) => ({ ...x, need: true })) }), /이 지표에 배정된 4쪽/);
+});
+
+test("집필 분량 글(SG-3 같은 결함): 구성안에 절이 없는 평가내용의 쪽은 분량 목표·블록 영역·평가내용별 줄에서 빠짐 — 모든 평가내용에 절이 있거나 목록이 없으면 지금 글", () => {
+  const dp = reportDraftPromptsEv().prompts;
+  const items = [1, 2, 3, 4].map((no) => ({ no, title: `더미 사업 ${no}`, pages: 2 }));
+  const parts = [part(1, 1), part(2, 1)];
+  const plan = { version: 1, message: "", points: [], story: "", storyWhy: "", alternative: "", results: "", resultShape: "bullets", materials: [], memo: "", blocks: parts.map((p) => ({ kind: "bullets", variant: "", label: "추진내용", purpose: "p", cells: 1, materials: [], figures: [], at: p.key })), mg: { indicator: "더미 지표", parts } } as Composition;
+  const ctx: MgDraftContext = { unit: "SG-3", indicator: "더미 지표", taskNo: "", markers: [], prior: [], evals: [1, 2, 3, 4], pages: 8, pageMm: 112 };
+  const text = mgPlanPrompt(dp, plan, ctx, null, items);
+  assert.equal(text, mgPlanPrompt(dp, plan, { ...ctx, pages: 4 }, null, items.slice(0, 2)));
+  assert.match(text, /이 지표에 배정된 4쪽\(규정 — 앱이 화면 양식 높이로 환산한 약 448mm\)/);
+  assert.doesNotMatch(text, /평가내용 3\. 더미 사업 3/);
+  assert.match(mgPlanPrompt(dp, plan, ctx), /이 지표에 배정된 8쪽/, "목록을 안 주면(경영관리 카드) 배정 쪽 그대로");
+});
+
+/** 추진실적 열 표(table:result) 블록 — heads가 있으면 「구분 | 추진내용 | 추진실적」 3열 */
+const resultTable = (rows: Array<{ head: string; body: string; note: string }>): Block => ({ ...bullets(0), kind: "table", variant: "result", label: "추진내용", items: [], cells: rows.map((r) => ({ head: r.head, tag: "", bullets: [r.body], note: r.note })) });
+const minSpec = (b: Block): ReportSectionSpec => {
+  const parts = [part(1, 1)];
+  return { ...headOnly(parts), blocks: [b], mg: { indicator: "더미 지표", parts, at: [parts[0].key], pages: 1 } };
+};
+
+test("최소 짜임 표(2026-11-24 표본 SG-9): 표가 2열을 넘거나 칸 글이 한 줄 폭을 넘으면 경고(참고) — 2열·한 줄 칸이면 없음, 표가 아닌 블록은 안 봄", () => {
+  const long = "더미 협력사 간담회를 열어 현장 애로를 듣고 전산실 케이블 정리 등 개선조치를 이어가며 참여 범위를 넓힘";
+  const w = evMinTableWarnings(minSpec(resultTable([{ head: "간담회", body: long, note: "더미 기사로 대여 서비스와 이용 정보를 소개" }, { head: "안전", body: "체험훈련 시행", note: "3회" }])));
+  assert.equal(w.length, 1);
+  assert.match(w[0], /^최소 짜임 표: \[추진내용\] 표가 3열 · 칸 글 2칸이 한 줄 폭을 넘음\(가장 긴 칸 \d+줄\) — 1쪽 이하 지표는 표를 2열까지/);
+  assert.equal(warningLevel(w[0]), "info");
+  // 행 머리 없는 추진실적 열 표(「추진내용 | 추진실적」 2열)·짧은 칸 → 없음
+  assert.deepEqual(evMinTableWarnings(minSpec(resultTable([{ head: "", body: "간담회 2회 운영", note: "3개사" }]))), []);
+  // 2열이지만 칸 글이 길면 칸 글만
+  const two = evMinTableWarnings(minSpec(resultTable([{ head: "", body: long, note: "3개사" }])));
+  assert.equal(two.length, 1);
+  assert.doesNotMatch(two[0], /열 ·|표가 \d열/);
+  // 수치 표(행 머리 + 값 열 2개 = 3열)
+  const grid: Block = { ...bullets(0), kind: "table", variant: "", label: "성과", items: ["구분", "’25년", "’26년"], cells: [{ head: "참여 기업", tag: "", bullets: ["15개사", "18개사"], note: "" }] };
+  assert.match(evMinTableWarnings(minSpec(grid))[0], /표가 3열/);
+  assert.deepEqual(evMinTableWarnings(minSpec(bullets(3))), [], "불릿 블록은 안 봄");
+});
+
+test("전체 분량 경고 중복(2026-11-24 표본 SG-9): 쪽 있는 평가내용이 하나뿐이고 그 평가내용별 경고가 나면 전체 경고를 빼고 평가내용별만 — 보강 목표는 그대로, 평가내용별 경고가 없으면 전체 경고 남음", () => {
+  const s0 = only(draft(), 1);
+  const s: ReportSectionSpec = { ...s0, mg: { ...s0.mg!, pages: 1 } };
+  const page = PAGE_MM.height;
+  const mm = mgSpecHeight(s);
+  const card = { outcome: { quantitative: [], qualitative: [] }, do: { lines: [], monthly: [] }, kpi: { rows: [] } };
+  const vol = (w: string[]) => w.filter((x) => x.startsWith("분량:"));
+  const one = [{ no: 1, title: "가", pages: (mm / page) * 0.6 }];
+  const f = evFillVolume(one, "내부 배정");
+  const w = vol(recheckMgSection(s, card, "", undefined, undefined, { volume: f }).warnings);
+  const item = evItemVolumeWarnings(s, one, "내부 배정");
+  assert.equal(item.length, 1);
+  assert.deepEqual(w, [], "엔진 전체 경고 없음 — 평가내용별 경고(지표 경고)만 남음");
+  assert.equal(f(s)?.itemOnly, true);
+  assert.equal(f(s)?.target, Math.round(one[0].pages * page), "보강 목표는 평가내용 몫 그대로");
+  // 쪽 있는 평가내용이 둘이면 전체 경고 그대로
+  const two = [...one, { no: 2, title: "나", pages: 1 }];
+  assert.ok(!("itemOnly" in (evFillVolume(two, "내부 배정")(s) ?? {})), "둘이면 표지 열쇠 없음");
+  // 규정인데 모자람: 평가내용별 경고가 없으니 전체 「보태 주세요」는 남음
+  const under = [{ no: 1, title: "가", pages: (mm / page) * 2 }];
+  assert.deepEqual(evItemVolumeWarnings(s, under, "규정"), []);
+  const left = vol(recheckMgSection(s, card, "", undefined, undefined, { volume: evFillVolume(under, "규정") }).warnings);
+  assert.equal(left.length, 1);
+  assert.match(left[0], /근거가 있으면 블록·칸을 보태 주세요/);
 });

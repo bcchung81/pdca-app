@@ -7,7 +7,8 @@ import type { Composition } from "./composition.ts";
 import { planAdherence } from "./composition.ts";
 import type { MgPart } from "./mg-types.ts";
 import { type MgDraftContext, mgMarkers, verifyMgDraft } from "./mg-draft.ts";
-import { ledgerOutcomeItems, ledgerOutcomeLines } from "./mg-close.ts";
+import type { Block } from "./blocks.ts";
+import { fillClosingOutcome, ledgerOutcomeItems, ledgerOutcomeLines } from "./mg-close.ts";
 import { cleanLine } from "./section.ts";
 
 const baseCard = {
@@ -192,4 +193,27 @@ test("추진성과 보강은 구성안이 그 절 추진성과에 배정한 재�
   assert.ok(close("3.1.가").includes("공모전 31건 접수"), "배정 줄 먼저");
   assert.ok(!close("3.1.가").includes("교육 120명 수료"), "다른 절(4.1.가)에 배정된 줄은 안 가져감");
   assert.ok(close("4.1.가").includes("교육 120명 수료"));
+});
+
+test("평가구분 지표(tagOf): 구성안 추진성과가 stats여도 고른 줄에 수치가 하나도 없으면 불릿 블록으로, 수치 줄이 하나라도 있으면 stats 그대로 — 카드 경로(tagOf 없음)는 늘 stats", () => {
+  const statsPlan: Composition = { ...plan, blocks: [pb("추진내용", "3.1.가"), pb("추진성과", "3.1.가", "stats"), pb("추진내용", "4.1.가")] };
+  const tagOf = (l: string) => ({ evalNos: null, text: l });
+  const fill = (quantitative: string[], withTag: boolean) => {
+    const got = new Map<string, { blocks: Block[] }>([["3.1.가", { blocks: [blk({ label: "추진내용", items: ["개편"] }) as unknown as Block] }]]);
+    const res = fillClosingOutcome(statsPlan, got, withOutcome(quantitative), cleanLine, withTag ? tagOf : undefined);
+    return { res, block: got.get("3.1.가")!.blocks.find((b) => b.label === "추진성과")! };
+  };
+  const plain = fill(["∙ 현장 호응 확대", "∙ 조직문화 개선"], true);
+  assert.equal(plain.block.kind, "bullets");
+  assert.deepEqual(plain.block.items, ["현장 호응 확대", "조직문화 개선"]);
+  assert.deepEqual(plain.block.cells, []);
+  assert.equal(plain.res.shapes[0].kind, "bullets");
+  const mixed = fill(["∙ 현장 호응 확대", "∙ 교육 120명 수료"], true);
+  assert.equal(mixed.block.kind, "stats");
+  assert.equal(mixed.res.shapes[0].kind, "stats");
+  const card = fill(["∙ 현장 호응 확대", "∙ 조직문화 개선"], false);
+  assert.equal(card.block.kind, "stats");
+  assert.deepEqual(card.block.cells.map((c) => c.bullets), [["현장 호응 확대"], ["조직문화 개선"]]);
+  const none = fill([], true);
+  assert.equal(none.block.kind, "stats", "줄 0개(【확인】 자리표시)는 지금대로");
 });

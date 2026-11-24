@@ -584,6 +584,21 @@ test("넘친 평가구분 지표(over — 2026-11-24 SG-1): 어림이 목표의 
   assert.equal(calls, 0, JSON.stringify(run?.rounds.map((r) => r.targets.map((t) => [t.index, t.why]))));
 });
 
+test("넘친 평가구분 지표(over — 2026-11-24 SG-9): 어림이 목표의 125%를 넘으면 빈 칸 채우기 블록도 고르지 않음 — 안 넘쳤거나 over가 없으면 고르고, 값 충돌은 넘쳐도 고름", () => {
+  const spec = mgSpec(repRows);
+  const h = mgSpecHeight(spec);
+  const vol = (target: number) => () => ({ target, hold: [] as string[] });
+  const base = mgFillReasons(spec, card, undefined, [], vol(Math.round(h / 1.3)));
+  const hollow = { ...base, repeats: [], sentences: [], hollow: [{ index: 1, boxes: [{ most: 5, used: 1 } as never] }] };
+  assert.deepEqual(pickFillTargets(spec, hollow, [], { over: true }), [], "넘치면 빈 칸 보강 안 함");
+  assert.deepEqual(pickFillTargets(spec, hollow).map((t) => [t.index, t.why]), [[1, "hollow"]], "over가 없으면(카드 경로) 고름");
+  const fit = { ...hollow, target: Math.round(h) };
+  assert.deepEqual(pickFillTargets(spec, fit, [], { over: true }).map((t) => [t.index, t.why]), [[1, "hollow"]], "125% 이하면 고름");
+  const conflict = { item: "교육 인원", drop: "120명", keep: "130명", why: "더미" };
+  const withConflict = { ...hollow, conflicts: [{ index: 0, conflict }] };
+  assert.deepEqual(pickFillTargets(spec, withConflict, [], { over: true }).map((t) => [t.index, t.why]), [[0, "conflict"]], "값 충돌은 넘쳐도 고름");
+});
+
 test("받기: 높이가 줄면 안 받음, 배정 × 1.25를 넘게 늘면 안 받음, 반복 수치를 뺐으면 받음(removed), 남겼어도 분량이 늘면 받고 「반복 그대로」, 남기고 그대로면 안 받음", async () => {
   const found = () => true;
   const two = mgSpec([[A, bullets("추진내용", ["교육 체계 개편 추진", "운영 방식을 바꿔 부서 협업을 넓힘"])]], 2);

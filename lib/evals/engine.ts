@@ -2,8 +2,9 @@
 // 경영관리 상수(MG_LIMITS·MG_FILL·MG_VOLUME·LENS_LIMITS)는 그대로 두고 평가구분 값만 여기 둡니다 — 엔진 함수는 이 값을 맨 뒤 인자로 받고, 안 주면 지금 동작.
 // 계획 docs/plan/동반성장-비계량-구현계획-2026-11-23.md §4.2(분량 환산)·§4.7(P3 상한·B19① 평가내용별 쪽)·§4.8(1쪽 최소 짜임).
 
+import { type Block, isGridTable, isLadderTable, resultHeads } from "../reports/blocks.ts";
 import { mgSpecHeight } from "../reports/business-layout.ts";
-import { PAGE_MM } from "../reports/fit.ts";
+import { PAGE_MM, blockRooms, bodyLayout, figuresWidth, slotOf, tableColsMm } from "../reports/fit.ts";
 import { MG_VOLUME_BAND } from "../reports/mg-draft.ts";
 import type { FillVolume } from "../reports/mg-fill.ts";
 import { MG_LIMITS, type MgLimits } from "../reports/mg-outline.ts";
@@ -102,9 +103,11 @@ export function evItemVolumeWarnings(spec: ReportSectionSpec, items: readonly Ev
  * 지표 초안 분량 채움 보강의 목표(MgFillInput.volume — 보강 라운드마다 지금 초안으로 다시 잼, 2026-11-24 표본 SG-3 결함 수정).
  * 배정 쪽 전체(spec.mg.pages — 「자료 필요」로 절이 없는 평가내용 몫까지)가 아니라 절이 선 평가내용만 셈: 목표 = 지금 어림 + Σ(배정 − 어림) — 절이 선 평가내용 가운데 아래 hold가 아닌 것만.
  * 쪽 근거가 「규정」이고 이미 넘은 평가내용(evItemVolumeWarnings 「규정 분량 초과」와 같은 판정)은 그 어림 그대로 셈하고(넘은 만큼이 다른 평가내용 몫을 지우지 않음) 그 절은 hold(보태지 않음).
- * 평가내용별 쪽이 하나도 없거나 쪽 있는 평가내용에 절이 하나도 없으면 null(지금 셈). 한 쪽 높이 = pageMm → spec.mg.pageMm → 판면 높이(evItemVolumeWarnings와 같음)
+ * 평가내용별 쪽이 하나도 없거나 쪽 있는 평가내용에 절이 하나도 없으면 null(지금 셈). 한 쪽 높이 = pageMm → spec.mg.pageMm → 판면 높이(evItemVolumeWarnings와 같음).
+ * 쪽 있는 평가내용이 하나뿐이고 그 평가내용별 분량 경고(evItemVolumeWarnings)가 나면 itemOnly(전체 분량 경고를 내지 않음 — 같은 셈이 두 번 뜸, 2026-11-24 표본 SG-9). 보강 목표·hold는 그대로
  */
-export function evFillVolume(items: readonly EvItemBudget[], basis: string | null | undefined, pageMm?: number): (spec: ReportSectionSpec) => FillVolume | null {
+export function evFillVolume(items: readonly EvItemBudget[], basis: string | null | undefined, pageMm?: number): (spec: ReportSectionSpec) => (FillVolume & { itemOnly?: true }) | null {
+  const paged = items.filter((it) => typeof it.pages === "number" && it.pages > 0).length;
   return (spec) => {
     const page = pageMm || spec.mg?.pageMm || PAGE_MM.height;
     let room = 0;
@@ -120,6 +123,46 @@ export function evFillVolume(items: readonly EvItemBudget[], basis: string | nul
       if (basis === "규정" && mm > budget) hold.push(...sub.mg!.parts.map((p) => p.key));
       else room += budget - mm;
     }
-    return any ? { target: Math.round(mgSpecHeight(spec) + room), hold } : null;
+    if (!any) return null;
+    const out = { target: Math.round(mgSpecHeight(spec) + room), hold };
+    return paged === 1 && evItemVolumeWarnings(spec, items, basis, pageMm).length ? { ...out, itemOnly: true as const } : out;
   };
+}
+
+/** 최소 짜임 표의 열 상한(report-draft-ev/request.md volume.min 「표는 2열까지」) */
+export const EV_MIN_TABLE_COLS = 2;
+
+/** 표 블록의 보이는 열 수(그리기와 같은 판정 — 추진실적 열 표 resultHeads · 2단 라벨 표 큰 라벨·하위 라벨(tag가 있을 때)·내용 · 수치 표 tableColsMm) */
+function tableCols(b: Block, width: number): number {
+  if (b.variant === "result") return resultHeads(b).length;
+  if (isLadderTable(b)) return b.cells.some((c) => c.tag) ? 3 : 2;
+  return tableColsMm(b, width).length;
+}
+
+/** 표의 글 칸(행 머리·라벨 칸 제외 — 돋움 라벨이라 본문 폭 어림 밖)과 그 글 폭(mm, slotOf — 판면 어림과 같은 값): 추진실적 열 표 = 추진내용 칸 + 행마다 결과 칸, 2단 라벨 표 = 내용 칸, 수치 표 = 값 칸 */
+function tableTextCells(b: Block, width: number): Array<{ texts: string[]; mm: number }> {
+  const slot = slotOf(b, width);
+  if (b.variant === "result") return b.cells.flatMap((c) => [{ texts: c.bullets, mm: slot.body }, ...(c.note ? [{ texts: [c.note], mm: slot.note }] : [])]);
+  if (isLadderTable(b)) return b.cells.map((c) => ({ texts: c.bullets, mm: slot.body }));
+  return isGridTable(b) ? b.cells.flatMap((c) => c.bullets.map((v) => ({ texts: [v], mm: slot.body }))) : [];
+}
+
+/**
+ * 최소 짜임(evMinShape가 켜진 1쪽 이하 지표) 표 점검(2026-11-24 표본 SG-9 — 3열 표에 긴 칸 글을 써 1쪽에 1.44쪽): 표 블록마다 보이는 열이 2열을 넘거나
+ * 글 칸이 한 줄 폭을 넘으면(본문 줄 어림 bodyLayout — 블록 폭은 blockRooms(layoutGroups)·그림 폭을 뺌, 칸 글 폭은 slotOf) 한 줄. 경고만(글을 바꾸지 않음)
+ */
+export function evMinTableWarnings(spec: ReportSectionSpec): string[] {
+  const blocks = spec.blocks ?? [];
+  const rooms = blockRooms(blocks, spec.mg?.at);
+  const out: string[] = [];
+  blocks.forEach((b, i) => {
+    if (b.kind !== "table") return;
+    const width = rooms[i] - figuresWidth(b);
+    const cols = tableCols(b, width);
+    const lines = tableTextCells(b, width).map((c) => c.texts.reduce((n, t) => n + (t.trim() ? bodyLayout(t, c.mm).lines : 0), 0));
+    const long = lines.filter((n) => n > 1);
+    const why = [cols > EV_MIN_TABLE_COLS ? `표가 ${cols}열` : "", long.length ? `칸 글 ${long.length}칸이 한 줄 폭을 넘음(가장 긴 칸 ${Math.max(...long)}줄)` : ""].filter(Boolean);
+    if (why.length) out.push(`최소 짜임 표: ${b.label ? `[${b.label}] ` : ""}${why.join(" · ")} — 1쪽 이하 지표는 표를 ${EV_MIN_TABLE_COLS}열까지·칸 글을 한 줄 안팎으로 둡니다. 열을 줄이거나 칸 글을 줄여 주세요(불릿 블록으로 바꿔도 됨).`);
+  });
+  return out;
 }

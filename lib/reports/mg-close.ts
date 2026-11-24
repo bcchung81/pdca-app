@@ -216,21 +216,23 @@ export function fillClosingOutcome(plan: Composition, got: Map<string, { blocks:
       if (!lines.length) needed.push(slot.key);
       const items = lines.length ? lines : [`【확인: ${n ? `평가내용 ${n} ` : ""}추진성과 실적】`];
       const g = got.get(slot.key)!;
+      // 평가구분 지표: 수치 든 줄이 하나도 없으면 수치 칸(head)이 빈 상자 대신 불릿 블록으로
+      const kind = tagOf && slot.kind === "stats" && lines.length && !lines.some((l) => /\d/.test(l)) ? "bullets" : slot.kind;
       const block: Block = {
-        kind: slot.kind, label: CLOSE_LABEL, title: "", variant: slot.variant, text: "", rows: [], series: [], badge: "",
-        items: slot.kind === "bullets" ? [...items] : [],
-        cells: slot.kind === "stats" ? items.map((l) => ({ head: "", tag: "", bullets: [l], note: "" })) : [],
+        kind, label: CLOSE_LABEL, title: "", variant: slot.variant, text: "", rows: [], series: [], badge: "",
+        items: kind === "bullets" ? [...items] : [],
+        cells: kind === "stats" ? items.map((l) => ({ head: "", tag: "", bullets: [l], note: "" })) : [],
       };
       if (slot.mode === "replace") {
         const old = g.blocks[slot.at];
         g.blocks[slot.at] = { ...block, ...(old.layout ? { layout: old.layout } : {}), ...(old.span ? { span: old.span } : {}) };
       } else {
         // 막대 앞에 넣는 글 블록은 막대와 같은 그릇(배치)에 — 같은 사다리 행이 되어 [글 | 막대]로 그려짐
-        const chartLayout = slot.chart ? layoutFields({ kind: slot.kind, layout: g.blocks[slot.at].layout }) : {};
+        const chartLayout = slot.chart ? layoutFields({ kind, layout: g.blocks[slot.at].layout }) : {};
         g.blocks.splice(slot.at, 0, { ...block, ...chartLayout });
       }
       if (slot.chart && lines.length) chartFilled += 1;
-      res.shapes.push({ kind: slot.kind, variant: slot.variant });
+      res.shapes.push({ kind, variant: slot.variant });
       res.keys.push(slot.key);
       res.lines += lines.length;
     }

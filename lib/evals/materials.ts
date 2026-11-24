@@ -14,7 +14,8 @@ import type { ReportFile, ReportSource } from "../reports/section.ts";
 import { fileNoteOf, isEvalDocType } from "./files.ts";
 import { type EvalGuides, guideBlocks } from "./guide.ts";
 import { type EvFile, evNumberEvidence, evPlanTarget } from "./known.ts";
-import { type EvLedger, type EvUnit, evBusiness, ledgerTag } from "./unit-card.ts";
+import type { MgItemPages } from "../reports/mg-draft.ts";
+import { type EvLedger, type EvUnit, evBusiness, evItemPages, ledgerTag } from "./unit-card.ts";
 
 /** 재료 조립 입력 — 파일은 이 지표 것 + 평가구분 공통 것만(다른 지표 파일이면 던짐), 원장은 확정 매칭만(confirmedLedgers) */
 export interface EvMaterialsInput {
@@ -69,6 +70,30 @@ function relationOf(p: PromptSet, f: EvFile, planSubject: boolean): string {
   return fillFrom(p, "request", note ? `files.note.${note}` : "files.relation.card");
 }
 
+/**
+ * 평가내용 하나에 재료가 있는가 — 「자료 필요」 판정 하나(자료 블록 묶음 머리 evMaterialsPrompt·구성안 분량 안내 evVolumeItems 공용, 2026-11-24 표본 SG-3).
+ * own = 이 지표 파일(평가구분 공통 파일은 안 셈). 사업 방식: 사업명이 있고 그 평가내용 번호의 파일이나 그 번호로만 확정한 원장(지표 공통 0 제외 — 묶음 0 몫)이 있음.
+ * 평가 기준 방식: 그 평가내용 번호나 지표 전체(0) 파일, 또는 그 번호나 지표 전체로 확정한 원장이 있음(평가 기준 방식은 자료 블록을 평가내용별로 나누지 않아 지표 전체 재료가 모든 평가내용 몫)
+ */
+export function evItemHasMaterial(unit: Pick<EvUnit, "itemMode" | "itemNotes" | "evals">, no: number, own: readonly EvFile[], ledgers: readonly EvLedger[]): boolean {
+  if (unit.itemMode === "project") {
+    if (!evBusiness(unit, no) || !unit.evals.some((e) => e.no === no)) return false;
+    return own.some((f) => (f.evalNo ?? 0) === no) || ledgers.some((l) => l.evalNos.includes(no) && !l.evalNos.includes(0));
+  }
+  return own.some((f) => [0, no].includes(f.evalNo ?? 0)) || ledgers.some((l) => !l.evalNos.length || l.evalNos.includes(0) || l.evalNos.includes(no));
+}
+
+/**
+ * 구성안 분량 안내의 평가내용별 쪽(엔진 engine.volume.items — evItemPages에 재료 없는 평가내용 표지 need, mg-draft.ts mgVolumePrompt가 그 쪽을 뺌).
+ * 재료 있는 평가내용이 하나도 없으면 표지를 달지 않음(지금 셈 — 배정 쪽 전체). files는 이 지표·공통 파일 모두 받아 이 지표 것만 셈
+ */
+export function evVolumeItems(unit: EvUnit, files: readonly EvFile[], ledgers: readonly EvLedger[]): MgItemPages[] {
+  const items = evItemPages(unit);
+  const own = files.filter((f) => f.unitId !== null);
+  const has = new Set(items.filter((it) => evItemHasMaterial(unit, it.no, own, ledgers)).map((it) => it.no));
+  return has.size ? items.map((it) => (has.has(it.no) ? it : { ...it, need: true })) : items;
+}
+
 /** 원장 목록 한 줄(코드가 만드는 자료 줄 — 출처 표지·과제명·부서) */
 const ledgerLine = (l: EvLedger, itemMode: EvUnit["itemMode"]) => `- ${ledgerTag(l, itemMode)} ${dataText(l.title)}${l.team ? ` · ${dataText(l.team)}` : ""}`;
 
@@ -116,14 +141,13 @@ export function evMaterialsPrompt(p: PromptSet, input: EvMaterialsInput, files?:
     for (const no of slots) {
       const fs = own.filter((f) => (f.evalNo ?? 0) === no);
       const ls = input.ledgers.filter((l) => (no === 0 ? !l.evalNos.length || l.evalNos.includes(0) : l.evalNos.includes(no) && !l.evalNos.includes(0)));
-      const has = fs.length > 0 || ls.length > 0;
       if (no === 0) {
-        if (has) section(r("items.group.common"), ...fileLines(fs), ...ls.map((l) => ledgerLine(l, unit.itemMode)));
+        if (fs.length > 0 || ls.length > 0) section(r("items.group.common"), ...fileLines(fs), ...ls.map((l) => ledgerLine(l, unit.itemMode)));
         continue;
       }
       const business = evBusiness(unit, no);
       const title = dataText(business ?? titles.get(no) ?? "평가내용 없음");
-      section(business && has && titles.has(no) ? r("items.group", { no, title }) : r("items.group.none", { no, title }), ...fileLines(fs), ...ls.map((l) => ledgerLine(l, unit.itemMode)));
+      section(evItemHasMaterial(unit, no, own, input.ledgers) ? r("items.group", { no, title }) : r("items.group.none", { no, title }), ...fileLines(fs), ...ls.map((l) => ledgerLine(l, unit.itemMode)));
     }
   }
   // ⑤ 지표 재료 카드(원장 줄) → PDCA 뼈대 → 전년 골격 → ⑥ 올해 실적 → 평가 관점(경영관리 자료 블록 그대로 — 전년 절 글·첨부는 위에서 넣어 빈 목록)

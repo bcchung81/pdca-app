@@ -62,8 +62,11 @@ export interface MgDraftContext {
   pageMm?: number | null;
   /** 평가구분 지표: 원장 줄 출처 표지 읽기(lib/evals/unit-card.ts readLedgerTag) — 추진성과 원장 보강이 그 평가내용 줄만 고르고 표지를 걷음(fillClosingOutcome tagOf). 없으면(경영관리) 지금 고르기 */
   ledgerTag?: LedgerTagReader;
-  /** 평가구분 지표: 전체 분량 경고의 목표(lib/evals/engine.ts evFillVolume — 절이 선 평가내용만, 분량 채움 보강 목표와 같은 셈). 없거나 null을 내면 배정 쪽 전체(mgVolumeWarning) */
-  volume?: (spec: ReportSectionSpec) => FillVolume | null;
+  /**
+   * 평가구분 지표: 전체 분량 경고의 목표(lib/evals/engine.ts evFillVolume — 절이 선 평가내용만, 분량 채움 보강 목표와 같은 셈). 없거나 null을 내면 배정 쪽 전체(mgVolumeWarning).
+   * itemOnly면 전체 경고를 내지 않음(쪽 있는 평가내용이 하나뿐이고 그 평가내용별 분량 경고가 같은 셈을 이미 냄 — 2026-11-24 표본 SG-9 중복)
+   */
+  volume?: (spec: ReportSectionSpec) => (FillVolume & { itemOnly?: boolean }) | null;
 }
 
 /**
@@ -294,6 +297,11 @@ export interface MgItemPages {
   no: number;
   title: string;
   pages: number;
+  /**
+   * 재료 없는 평가내용(「자료 필요」 — lib/evals/materials.ts evItemHasMaterial과 같은 판정, 2026-11-24 표본 SG-3): 구성안 분량 안내(mgVolumePrompt)의
+   * 쪽·높이·블록 수·절 수에서 이 쪽을 빼고 평가내용별 줄도 안 냄. 집필(mgPlanPrompt)은 이 표지 대신 승인된 구성안의 절로 가름. 없으면 지금 셈
+   */
+  need?: boolean;
 }
 
 /** 구성안 분량 글 선택값(평가구분 지표). 하나도 주지 않으면 지금 글 그대로 */
@@ -318,13 +326,24 @@ function itemPageLines(p: PromptSet, items: readonly MgItemPages[] | undefined, 
 }
 
 /**
+ * 분량 안내에 쓸 쪽(평가구분 지표 — 2026-11-24 표본 SG-3: 8쪽 중 재료 있는 평가내용 4쪽인데 8쪽 기준 블록 21개를 안내해 평가내용마다 약 3쪽이 됨):
+ * 배정 쪽 − 빠지는 평가내용 쪽 합(drop — 쪽이 0보다 큰 것만). 빠지는 것이 없거나 남는 쪽이 0 이하면 배정 쪽 그대로(지금 셈)
+ */
+function shareOf(pages: number | null | undefined, drop: readonly MgItemPages[]): number | null | undefined {
+  const n = targetPages(pages);
+  const minus = drop.reduce((s, x) => s + (x.pages > 0 ? x.pages : 0), 0);
+  return n && minus > 0 && n - minus > 0 ? n - minus : pages;
+}
+
+/**
  * 구성안 요청 「분량 목표」(report-outline-mg/request.md volume.* — 2026-10-12 D1): 배정 쪽 · 판면 높이 · 머리 높이 · 블록 수 감 · 절 수(쪽당 2~3절 언저리)별 블록 영역과 절당 분량.
  * 배정이 없으면 빈 글(분량 목표 없이). opts(평가구분 지표 — 없으면 지금 글): pageMm = 환산한 한 쪽 높이(mm 예산과 블록 수 감·절 수 — 배정 쪽·판면 높이 표시는 그대로),
  * limits = 절 상한, items = 평가내용별 쪽 목표 줄, min = 최소 짜임(절 수·블록 수 감을 그 값으로 + volume.min 줄).
  * 블록 수 감·절 수는 판면 기준 환산 쪽(배정 쪽 × pageMm ÷ 판면 높이)으로 셈(2026-11-24 표본 — 배정 6쪽 × 112mm를 6쪽으로 세어 블록 36개를 안내했음, 환산 약 2.6쪽이면 16개)
+ * items에 재료 없는 평가내용(need)이 있으면 쪽·높이·블록 수·절 수는 그 쪽을 뺀 몫(shareOf)으로 세고 그 평가내용 줄은 안 냄
  */
 export function mgVolumePrompt(p: PromptSet, pages: number | null | undefined, opts: MgVolumeOpts = {}): string {
-  const n = targetPages(pages);
+  const n = targetPages(shareOf(pages, (opts.items ?? []).filter((x) => x.need)));
   if (!n) return "";
   const pageMm = opts.pageMm ?? PAGE_MM.height;
   const limits = opts.limits ?? MG_LIMITS;
@@ -342,7 +361,7 @@ export function mgVolumePrompt(p: PromptSet, pages: number | null | undefined, o
     lines.push(fillFrom(p, "request", "volume.part", { parts: k, area, perPart: Math.round(area / k), perBlocks: Math.max(1, Math.round(cap / k)) }));
   }
   const ex = opts.extra ?? p;
-  lines.push(...itemPageLines(ex, opts.items, pageMm));
+  lines.push(...itemPageLines(ex, opts.items?.filter((x) => !x.need), pageMm));
   if (opts.min) lines.push(fillFrom(ex, "request", "volume.min", { pages: n, themes: opts.min.themes }));
   lines.push(fillFrom(p, "request", "volume.tail"));
   return lines.join("\n");
@@ -369,7 +388,8 @@ function mgLimitText(b: Composition["blocks"][number]): string {
 /**
  * 승인된 구성안 글(집필 요청 — 이 지표의 닫기 관례·분량 목표, 절마다 이야기 틀과 블록·글 한도). revise = 구성안 뒤 추가된 자료·담당자 요청(없으면 예전 글 그대로).
  * 값 충돌(구성안 mg.conflicts — 2026-10-30)이 있으면 머리 바로 뒤에 「쓰지 않을 값 → 쓸 값」 목록(plan.conflict.*), 없으면 예전 글 그대로.
- * 평가구분 지표: 한 쪽 높이는 ctx.pageMm → 구성안 mg.pageMm → 판면 높이 순(mm 예산만), items(평가내용별 쪽 목표)를 주면 분량 줄 뒤에 volume.items·volume.item 줄(집필 묶음 report-draft-ev). 없으면 지금 글
+ * 평가구분 지표: 한 쪽 높이는 ctx.pageMm → 구성안 mg.pageMm → 판면 높이 순(mm 예산만), items(평가내용별 쪽 목표)를 주면 분량 줄 뒤에 volume.items·volume.item 줄(집필 묶음 report-draft-ev). 없으면 지금 글.
+ * items를 주면 구성안에 절이 없는 평가내용(「자료 필요」)의 쪽은 분량 글의 쪽·높이·블록 영역에서 빼고 그 줄도 안 냄(shareOf — 구성안 mgVolumePrompt·보강 목표 evFillVolume과 같은 뜻)
  */
 export function mgPlanPrompt(p: PromptSet, c: Composition, ctx: Pick<MgDraftContext, "indicator" | "prior" | "pages" | "pageMm">, revise?: PlanRevise | null, items?: readonly MgItemPages[]): string {
   const r = (key: RequestKey, vars: Record<string, string | number> = {}) => fillFrom(p, "request", key, vars);
@@ -377,15 +397,16 @@ export function mgPlanPrompt(p: PromptSet, c: Composition, ctx: Pick<MgDraftCont
   const conflicts = c.mg?.conflicts ?? [];
   if (conflicts.length) lines.push(r("plan.conflict.head"), ...conflicts.map((x) => r("plan.conflict.item", { item: x.item, drop: x.drop, keep: x.keep, why: x.why || "—" })));
   lines.push(mgClosePrompt(p, ctx.prior, ctx.indicator));
-  const pages = targetPages(ctx.pages);
   const parts = c.mg?.parts ?? [];
+  const planned = new Set(parts.map((x) => x.evalNo));
+  const pages = targetPages(shareOf(ctx.pages, (items ?? []).filter((x) => !planned.has(x.no))));
   if (pages && parts.length) {
     const pageMm = ctx.pageMm || c.mg?.pageMm || PAGE_MM.height;
     const height = Math.round(pages * pageMm);
     const head = mgSpecHeight(headOnly(parts));
     const area = Math.max(0, Math.round(height - head));
     lines.push(r("volume.plan", { pages, parts: parts.length, blocks: c.blocks.length, height, headMm: Math.round(head), area, perPart: Math.round(area / parts.length), perBlock: c.blocks.length ? Math.round(area / c.blocks.length) : area, costs: costLines() }));
-    lines.push(...itemPageLines(p, items, pageMm));
+    lines.push(...itemPageLines(p, items?.filter((x) => planned.has(x.no)), pageMm));
   }
   let n = 0;
   for (const part of parts) {
@@ -509,7 +530,7 @@ function mgShapeWarnings(spec: ReportSectionSpec, volume?: MgDraftContext["volum
   const vol = volume?.(spec) ?? null;
   const mm = mgSpecHeight(spec);
   const page = spec.mg?.pageMm || PAGE_MM.height;
-  const warn = vol && vol.target && vol.target > 0 ? evVolumeWarning(mm, vol.target, page) : mgVolumeWarning(mm, spec.mg?.pages, spec.mg?.pageMm);
+  const warn = vol?.itemOnly ? null : vol && vol.target && vol.target > 0 ? evVolumeWarning(mm, vol.target, page) : mgVolumeWarning(mm, spec.mg?.pages, spec.mg?.pageMm);
   if (warn) out.push(warn);
   return out;
 }
