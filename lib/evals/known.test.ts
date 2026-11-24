@@ -4,7 +4,7 @@ import { knownNumbers } from "../reports/section.ts";
 import type { UnitKnownBuild } from "../reports/draft-recount-queries.ts";
 import { BIZ_ROW, UNIT_C, file } from "./fixtures/ev-dummy.ts";
 import { evBuild, evEngineKnown, evKnown, evNumberEvidence, evPlanTarget } from "./known.ts";
-import { confirmedLedgers } from "./unit-card.ts";
+import { confirmedLedgers, evCardJson } from "./unit-card.ts";
 
 const FILES = [
   file({ id: "f-act", text: "실적 집계 1,234건" }),
@@ -56,4 +56,21 @@ test("같은 입력이면 같은 값 · 만들 때 = 다시 셀 때(evBuild가 �
   assert.equal(recount.known, made.known);
   assert.deepEqual(recount.card, made.card);
   assert.throws(() => evBuild({ unit: null, files: [], ledgers: [] }));
+});
+
+test("원장 목표·기대 칸(결함 5): 계량지표 목표·예상 칸·추진성과 기대 수치 줄의 숫자는 숫자 근거 아님(인용 대조에만), 실적 칸은 근거 — 만들 때 = 다시 셀 때", () => {
+  const data = { ...(BIZ_ROW.data as Record<string, unknown>), kpi: { rows: [{ name: "더미 상담액", nameRaw: "더미 상담액", unit: "만불", prev: "10만불", target: "200만불", expected: "190만불" }] }, outcome: { quantitative: ["∙ ’26년 성과 공동구매 58억원 달성", "∙ 홍보 확대(’25년 13회 → ’26년 16회 목표)"], qualitative: [] } };
+  const row = { ...BIZ_ROW, data };
+  const ledgers = confirmedLedgers([{ card_id: "card-b1", eval_no: 0, status: "confirmed" }], [row]);
+  const k = evKnown({ files: [], ledgers, planSubject: false });
+  const engine = knownNumbers(evCardJson(UNIT_C, ledgers), evEngineKnown(k)); // 엔진 숫자 대조와 같은 모음(카드 숫자 + 근거 글)
+  // 숫자 대조 열쇠는 단위를 뗀 숫자(numberTokens — 한 자리 수는 원래 대조하지 않음)
+  for (const n of ["10", "58", "13", "412"]) assert.ok(engine.has(n), n);
+  for (const n of ["200", "190", "16"]) assert.ok(!engine.has(n), n);
+  for (const s of ["더미 상담액 200만불 190만불", "’26년 16회 목표"]) assert.ok(k.quoteOnly.includes(s), s);
+  const made = evBuild({ unit: UNIT_C, files: [], ledgers });
+  const again = evBuild({ unit: UNIT_C, files: [], ledgers: [{ id: "card-b1", uid: row.uid, taskNo: "1-가", title: row.title, teamName: "가나기획팀", data, dataRev: 3, evalNo: 0 }] });
+  assert.equal(again.known, made.known);
+  assert.deepEqual(again.card, made.card);
+  assert.ok(!knownNumbers(made.card, made.known).has("200"));
 });

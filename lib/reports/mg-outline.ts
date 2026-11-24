@@ -23,6 +23,7 @@ import { cleanConflicts, sameConflict } from "./mg-consistency.ts";
 import { cleanLine, clipLine, quoteFoundIn, sourceKey } from "./section.ts";
 import { cleanChip, matchAxis } from "./split-axes.ts";
 import type { LooseJson } from "../loose-json.ts";
+import { isEvalUnitId } from "../evals/kinds.ts";
 
 type Json = LooseJson;
 
@@ -420,7 +421,13 @@ export function cleanMgComposition(out: MgOutlineOutput, hayKey: string, known: 
   }
   const cut = unlinkedConflicts(cleanConflicts(out.conflicts, hayKey, known), files);
   const conflicts = cut.conflicts;
-  if (cut.dropped) warnings.push(`재료: 이 과제에 연결하지 않은 같은 보고서 자료의 값을 쓸 값으로 고른 값 충돌 ${cut.dropped}건을 뺐습니다 — 그 자료를 이 과제에 연결하면 근거로 씁니다.`);
+  // 평가구분 지표(첨부에 evRole)는 근거 아닌 지표 파일이라 「연결하면 근거」 안내가 틀림 — 문구만 다름(카드 경로 첨부에는 evRole이 없어 예전 문구)
+  if (cut.dropped)
+    warnings.push(
+      files.some((f) => f.evRole)
+        ? `재료: 숫자 근거가 아닌 자료의 값을 쓸 값으로 고른 값 충돌 ${cut.dropped}건을 뺐습니다 — 그 값은 실적 근거로 쓰지 않습니다.`
+        : `재료: 이 과제에 연결하지 않은 같은 보고서 자료의 값을 쓸 값으로 고른 값 충돌 ${cut.dropped}건을 뺐습니다 — 그 자료를 이 과제에 연결하면 근거로 씁니다.`,
+    );
   // 편람 항목 대응(B1): 항목표가 있을 때만 — AI 답 coverage 정리, 「자료 필요」 항목에 need 재료가 없으면 앱이 더함
   const coverage = ctx.items?.length ? cleanCoverage(out.coverage, ctx.items, keyAt, kept) : null;
   const added = coverage ? coverageNeeds(coverage, ctx.items!, materials) : [];
@@ -512,8 +519,9 @@ const planLike = (m: { kind: string; text: string; when: string }) => m.kind ===
 /**
  * 편람 항목 점검(B1 — 참고 경고, 결정론): ① 이 카드 추천 항목(evals)인데 절도 대응(coverage)도 없음 ② 신설 항목 절의 재료가 모두 자료 필요·계획(「억지 절」 — 실적이 없으면 절 대신 「자료 필요」)
  * ③ 추천 카드가 따로 있는 항목에 절을 두었고 그 카드 구성안(형제)도 같은 항목에 절이 있음(「나눔 확인」). 같은 열쇠·제목 겹침은 mgOverlapIssues가 맡음
+ * ④ 평가구분 지표(taskNo가 지표 id)에 설정 골격(prior)을 주면 대주제 더함·빠짐(mgThemeIssues) — 경영관리 카드는 prior를 줘도 보지 않음(카드 경로 출력 그대로)
  */
-export function mgItemIssues(c: Composition, items: readonly MgItem[], opts: { evals: readonly number[]; taskNo: string; siblings?: readonly MgSibling[] }): string[] {
+export function mgItemIssues(c: Composition, items: readonly MgItem[], opts: { evals: readonly number[]; taskNo: string; siblings?: readonly MgSibling[]; prior?: readonly MgPriorSection[] }): string[] {
   if (!items.length || !c.mg) return [];
   const out: string[] = [];
   const parts = c.mg.parts;
@@ -534,6 +542,32 @@ export function mgItemIssues(c: Composition, items: readonly MgItem[], opts: { e
     if (!it.cards.length || it.cards.includes(opts.taskNo) || !parts.some((p) => p.evalNo === it.no)) continue;
     const owners = (opts.siblings ?? []).filter((sb) => it.cards.includes(sb.taskNo) && sb.parts.some((x) => x.evalNo === it.no)).map((sb) => sb.taskNo);
     if (owners.length) out.push(`평가내용: ${name(it)}은 ${owners.join("·")} 카드 추천 항목이고 그 카드 구성안도 절을 두었습니다(나눔 확인) — 이 카드 근거가 그 항목 착안사항에 직접 답할 때만, 그 카드와 다른 대주제·절로 써 주세요.`);
+  }
+  if (opts.prior && isEvalUnitId(opts.taskNo)) out.push(...mgThemeIssues(parts, opts.prior));
+  return out;
+}
+
+/**
+ * 대주제 더함·빠짐(평가구분 지표 — 2026-11-24 표본: 설정 5개에 「전년도 평가결과·의견 반영」을 더해 6개, 사업 슬롯마다 「향후계획」이 빠져 3개).
+ * 설정 골격(prior — lib/evals/unit-card.ts evPrior: 평가내용 × 설정 대주제)과 구성안·초안의 절을 평가내용마다 대주제 번호로 견줌(구성안 정리 cleanMgComposition도 번호로 설정 대주제를 붙임).
+ * 절이 선 평가내용만 봄(절이 없는 평가내용은 「자료 필요」·대응 점검이 다룸). 설정에 대주제가 없는 평가내용은 견주지 않음(코드가 대주제를 지어내지 않음). 참고 경고 「대주제」(warning-levels.ts).
+ * 구성안은 mgItemIssues가, 초안은 spec.mg.parts로 부름
+ */
+export function mgThemeIssues(parts: readonly MgPart[], prior: readonly MgPriorSection[]): string[] {
+  const out: string[] = [];
+  for (const no of [...new Set(prior.map((s) => s.evalNo))].sort((a, b) => a - b)) {
+    const mine = parts.filter((p) => p.evalNo === no);
+    if (!mine.length) continue;
+    const want = new Map(prior.filter((s) => s.evalNo === no).map((s) => [s.themeNo, s.themeTitle] as const));
+    const have = new Map<number, string>();
+    for (const p of mine) if (!have.has(p.themeNo)) have.set(p.themeNo, p.themeTitle);
+    const byNo = (a: readonly [number, string], b: readonly [number, string]) => a[0] - b[0];
+    const extra = [...have].filter(([n]) => !want.has(n)).sort(byNo);
+    const lost = [...want].filter(([n]) => !have.has(n)).sort(byNo);
+    if (!extra.length && !lost.length) continue;
+    const list = (xs: Array<readonly [number, string]>) => xs.map(([n, t]) => `${n}${t.trim() ? `(${t.trim()})` : ""}`).join("·");
+    const what = [extra.length ? `더함 ${list(extra)}` : "", lost.length ? `빠짐 ${list(lost)}` : ""].filter(Boolean).join(" · ");
+    out.push(`대주제: 평가내용 ${no}의 대주제가 설정(${want.size}개)과 다릅니다 — ${what}. 설정의 대주제대로 쓰거나, 바꿀 까닭이 있으면 지표 설정의 대주제를 먼저 고쳐 주세요.`);
   }
   return out;
 }

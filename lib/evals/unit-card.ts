@@ -105,6 +105,85 @@ export function ledgerTag(l: Pick<EvLedger, "taskNo" | "evalNos">, itemMode: EvU
 /** 글머리 기호(있으면 표지를 그 뒤에 — 글머리 없는 줄은 앞 항목에 이어지는 줄이라는 원장 규칙을 지킴, actuals.ts·mg-close.ts) */
 const LEAD = /^(\s*[∙·•\-－–—○◦▪□■◆※*]+\s*)/;
 
+/**
+ * 목표·계획·기대 표시(원장 추진성과 칸의 기대 수치 줄 — actuals.ts PLAN_BAR(목표·계획·예상·전망) + 예정·기대).
+ * 이 표시가 든 수치 줄은 숫자 근거가 아님(실호출 표본 2026-11-24: 추진성과 칸의 목표와 같은 기대 수치를 초안이 실적처럼 씀) — evLedgerEvidence
+ */
+export const EV_TARGET_WORDS = /목표|계획|예상|전망|예정|기대/;
+const ARROW = /\s*(?:→|->)\s*/;
+
+/** 앞뒤 짝 없는 괄호 걷기(「(’26년 목표 A → ’26년 성과 B)」에서 목표 조각을 뺀 「’26년 성과 B)」 → 「’26년 성과 B」) */
+function tidyParens(s: string): string {
+  let t = s.trim();
+  const open = (x: string) => (x.match(/\(/g) ?? []).length;
+  const close = (x: string) => (x.match(/\)/g) ?? []).length;
+  if (t.endsWith(")") && close(t) > open(t)) t = t.slice(0, -1).trim();
+  if (t.startsWith("(") && open(t) > close(t)) t = t.slice(1).trim();
+  return t;
+}
+
+/**
+ * 추진성과 칸 줄 목록 → 숫자 근거로 쓰는 줄(actual)과 뺀 기대 수치 줄(target — 원문 그대로, 인용 대조에만).
+ * 수치가 있고 목표·계획·기대 표시(EV_TARGET_WORDS)가 든 줄만 봄: 「A → B」 조각 중 표시 없는 조각에 수치가 있으면 그 조각만 남기고(글머리는 지킴), 아니면 줄을 뺌.
+ * 뺀 줄이 항목 머리(글머리 줄)면 이어지는 줄(글머리 없는 줄 — 그 항목의 덧말)도 뺌. 표·그림 항목과 수치 없는 줄은 그대로
+ */
+export function splitOutcomeTargets(raw: unknown): { actual: Json[]; target: string[] } {
+  const actual: Json[] = [];
+  const target: string[] = [];
+  let dropping = false;
+  for (const x of Array.isArray(raw) ? raw : []) {
+    if (typeof x !== "string") {
+      actual.push(x);
+      dropping = false;
+      continue;
+    }
+    const head = LEAD.test(x);
+    if (!head && dropping) {
+      if (x.trim()) target.push(x);
+      continue;
+    }
+    dropping = false;
+    if (!/\d/.test(x) || !EV_TARGET_WORDS.test(x)) {
+      actual.push(x);
+      continue;
+    }
+    target.push(x);
+    const lead = LEAD.exec(x)?.[1] ?? "";
+    const kept = x.slice(lead.length).split(ARROW).filter((p) => !EV_TARGET_WORDS.test(p));
+    if (kept.some((p) => /\d/.test(p))) actual.push(`${lead}${tidyParens(kept.join(" → "))}`);
+    else dropping = head;
+  }
+  return { actual, target };
+}
+
+/**
+ * 원장 한 장의 숫자 근거 모양(결함 5, 2026-11-24): 계량지표의 목표·예상 칸(target·expected)을 비우고 추진성과 칸(정량·정성)의 기대 수치 줄을 뺀 사본 + 뺀 글.
+ * 경영관리 경로의 「올해 값이 근거에 없으면 전년·목표로 채우지 않음」과 같은 방향 — 목표·예상 값은 「올해 실적 재료」(evActuals — 원장 그대로)에 「목표」·「예상 칸」 표지로만 보임.
+ * 전년 실적 칸(prev)·월별 실적·PDCA 칸은 그대로. 원본은 바꾸지 않음
+ */
+export function evLedgerEvidence(data: Json): { data: Json; targets: string[] } {
+  const d: Json = data ?? {};
+  const targets: string[] = [];
+  const out: Json = { ...d };
+  if (Array.isArray(d.kpi?.rows)) {
+    out.kpi = {
+      ...d.kpi,
+      rows: d.kpi.rows.map((k: Json) => {
+        const t = [str(k?.target), str(k?.expected)].filter(Boolean);
+        if (t.length) targets.push(`${str(k?.nameRaw) || str(k?.name)} ${t.join(" ")}`);
+        return k && typeof k === "object" ? { ...k, target: "", expected: "" } : k;
+      }),
+    };
+  }
+  if (d.outcome && typeof d.outcome === "object") {
+    const q = splitOutcomeTargets(d.outcome.quantitative);
+    const l = splitOutcomeTargets(d.outcome.qualitative);
+    targets.push(...q.target, ...l.target);
+    out.outcome = { ...d.outcome, ...(Array.isArray(d.outcome.quantitative) ? { quantitative: q.actual } : {}), ...(Array.isArray(d.outcome.qualitative) ? { qualitative: l.actual } : {}) };
+  }
+  return { data: out, targets };
+}
+
 /** 줄 하나에 출처 표지(빈 줄은 그대로) */
 export function tagLine(line: string, tag: string): string {
   if (!line.trim()) return line;
@@ -131,7 +210,8 @@ export const EV_CARD_GROUP = "경영관리0";
 /**
  * 지표 재료 카드(엔진 card 자리 — 경영관리 카드 양식): 제목 = 지표 이름, 과제번호 칸 = 지표 id, 칸마다 확정 매칭 원장의 줄을 과제 순서대로 합치고 줄 앞에 출처 표지(ledgerTag).
  * 두 트랙 카드 양식을 받음 — 경영관리: 개요·전년 환류·지적 및 개선방안·추진내용·월별 실적·계량지표·추진성과 / 주요사업: 개요·경영평가 지적(→ 지적 행)·자체평가와 조치 및 개선방향(→ 환류 행)·추진내용과 성과점검(→ 추진내용, 점검 낱말 줄은 PDCA 뼈대가 C로)·월별 실적·계량지표·추진성과.
- * 개요 칸 첫 줄은 과제마다 「표지 과제명 · 부서」. 지표정의·평가기준은 넣지 않음(평가 관점 묶음 — 숫자 근거가 아니라서 카드 글에 두면 안 됨). 전략 연계 칸(주요사업)은 PDCA·성과가 아니라 뺌
+ * 개요 칸 첫 줄은 과제마다 「표지 과제명 · 부서」. 지표정의·평가기준은 넣지 않음(평가 관점 묶음 — 숫자 근거가 아니라서 카드 글에 두면 안 됨). 전략 연계 칸(주요사업)은 PDCA·성과가 아니라 뺌.
+ * 이 카드 글은 엔진의 숫자 근거(카드 숫자)이기도 해서 원장의 숫자 근거 모양(evLedgerEvidence)으로 만듦 — 계량지표는 이름·단위·전년 실적만, 추진성과는 기대 수치 줄을 뺀 줄
  */
 export function evCardJson(unit: Pick<EvUnit, "id" | "name" | "itemMode">, ledgers: readonly EvLedger[]): Json {
   const card = {
@@ -143,12 +223,12 @@ export function evCardJson(unit: Pick<EvUnit, "id" | "name" | "itemMode">, ledge
     feedback: { headers: { self: "과제 원장 전년 자체평가", plan: "과제 원장 개선방안" }, rows: [] as Json[] },
     findings: { headers: { finding: "과제 원장 경영평가 지적", plan: "과제 원장 개선방안" }, rows: [] as Json[] },
     do: { lines: [] as Json[], monthly: [] as Json[] },
-    kpi: { columns: ["name", "unit", "prev", "target", "expected"], headers: { prev: "전년 실적", target: "목표" }, rows: [] as Json[] },
+    kpi: { columns: ["name", "unit", "prev"], headers: { prev: "전년 실적" }, rows: [] as Json[] },
     outcome: { headers: { quantitative: "정량 성과", qualitative: "정성 성과" }, quantitative: [] as Json[], qualitative: [] as Json[] },
   };
   for (const l of ledgers) {
     const tag = ledgerTag(l, unit.itemMode);
-    const d: Json = l.data ?? {};
+    const d: Json = evLedgerEvidence(l.data ?? {}).data;
     card.overview.cells.push(`${tag} ${l.title}${l.team ? ` · ${l.team}` : ""}`);
     for (const c of Array.isArray(d.overview?.cells) ? d.overview.cells : []) if (typeof c === "string" && c.trim()) card.overview.cells.push(tagLine(c, tag));
     if (isMgmtCard(d)) {
@@ -168,7 +248,7 @@ export function evCardJson(unit: Pick<EvUnit, "id" | "name" | "itemMode">, ledge
     for (const k of Array.isArray(d.kpi?.rows) ? d.kpi.rows : []) {
       const name = str(k?.name);
       if (!name || /^[-–—·]+$/.test(name)) continue;
-      card.kpi.rows.push({ name: `${tag} ${name}`, nameRaw: `${tag} ${str(k?.nameRaw) || name}`, unit: str(k?.unit), prev: str(k?.prev), target: str(k?.target), expected: str(k?.expected), ...(str(k?.sub) ? { sub: str(k.sub) } : {}) });
+      card.kpi.rows.push({ name: `${tag} ${name}`, nameRaw: `${tag} ${str(k?.nameRaw) || name}`, unit: str(k?.unit), prev: str(k?.prev), ...(str(k?.sub) ? { sub: str(k.sub) } : {}) });
     }
     card.outcome.quantitative.push(...tagLines(d.outcome?.quantitative, tag));
     card.outcome.qualitative.push(...tagLines(d.outcome?.qualitative, tag));

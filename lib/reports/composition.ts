@@ -316,12 +316,14 @@ export function cleanAxes(raw: unknown, ids: Set<string>): PerfAxis[] {
 
 /**
  * 구성안 정리에 주는 첨부 — 요청 글 「[첨부 N]」 순서 그대로(app/(app)/reports/cards/draft-prepare.ts DraftFile). relation·numberEvidence는 material-match.ts fileRelation 결과
- * (same-report = 이 과제에 연결하지 않은 같은 보고서 자료, 숫자 근거 아님). 비우면 카드 전용 자료로 봄
+ * (same-report = 이 과제에 연결하지 않은 같은 보고서 자료, 숫자 근거 아님). 비우면 카드 전용 자료로 봄.
+ * evRole은 평가구분 지표 첨부에만(lib/evals/materials.ts evDraftFiles — 카드·경영관리 경로 첨부에는 열쇠가 없음): target = 계획 평가 지표의 계획 파일(목표 근거 — 「자료 필요」로 바꾸지 않음),
+ * reference = 숫자 근거가 아닌 지표 파일(지침·계획·전년 평가 결과·타 기관 사례·근거를 끈 파일 — 연결해 근거로 바꾸는 자료가 아님)
  */
-export type OutlineFile = Pick<ReportFile, "name" | "text" | "relation" | "numberEvidence">;
+export type OutlineFile = Pick<ReportFile, "name" | "text" | "relation" | "numberEvidence"> & { evRole?: "target" | "reference" };
 
-/** 숫자 근거가 아닌 첨부인지(연결하지 않은 같은 보고서 자료) */
-export const notNumberEvidence = (f: OutlineFile) => f.numberEvidence === false || f.relation === "same-report";
+/** 숫자 근거가 아닌 첨부인지(연결하지 않은 같은 보고서 자료 · 근거가 아닌 지표 파일 — 계획 평가 지표의 계획 파일(목표 근거)은 아님) */
+export const notNumberEvidence = (f: OutlineFile) => f.evRole !== "target" && (f.numberEvidence === false || f.relation === "same-report");
 
 /** 자료 이름(확장자 뺌 — 재료 출처·경고에 적는 이름) */
 const fileStem = (name: string) => name.normalize("NFC").trim().replace(/\.[A-Za-z0-9]{2,5}$/, "");
@@ -356,12 +358,15 @@ const maskValues = (s: string) => s.replace(/(?<![’'\d.,]|첨부\s*)\d[\d,]*(?
  * 출처가 숫자 근거가 아닌 첨부(연결하지 않은 같은 보고서 자료 — fileRelation same-report)를 가리키는 수치 재료 → 「자료 필요」(need).
  * 판정은 출처(source — 「첨부 N」·자료 이름)와 첨부 관계로만 함: 같은 값이 카드·공통 지식에 있어도 출처가 그 첨부면 바꿈(다른 출처를 함께 들어도 바꿈 — 값이 어디서 왔는지 코드가 가를 수 없음).
  * 출처가 카드·공통 지식·숫자 근거 첨부(card·matched)뿐이면 그대로. 바꾼 재료의 글은 값을 □로 가리고 「연결하면 근거로 씀」을 앞에 붙임(번호는 그대로 — 블록 배정 유지).
+ * 평가구분 지표 첨부(evRole): 계획 평가 지표의 계획 파일(target)은 목표 근거라 바꾸지 않고, 근거가 아닌 지표 파일(reference)만 가리키면 「숫자 근거가 아닌 자료」 안내로 바꿈(경고도 따로 — 연결 안내가 틀린 말이라서, 2026-11-24).
  * AI가 처음부터 need로 낸 재료도 출처나 글이 그 첨부를 가리키면 글의 값만 가림(need 글도 집필 요청 「승인된 구성안」에 그대로 들어감 — 실호출에서 「첨부 2에 … 값이 있으나 연결되지 않음」처럼 적혀 나옴)
  */
 export function unlinkedToNeed(materials: Material[], sources: ReadonlyMap<string, string>, files: readonly OutlineFile[]): { materials: Material[]; warning: string | null } {
   if (!files.some(notNumberEvidence)) return { materials, warning: null };
   const changed: string[] = [];
   const names = new Set<string>();
+  const refChanged: string[] = [];
+  const refNames = new Set<string>();
   const out = materials.map((m) => {
     if (m.kind !== "need" && !carriesFigure(m.kind, m.text)) return m;
     const source = sources.get(m.id) ?? m.source;
@@ -369,12 +374,19 @@ export function unlinkedToNeed(materials: Material[], sources: ReadonlyMap<strin
     if (!bad.length) return m;
     if (m.kind === "need") return { ...m, text: maskValues(m.text) };
     const label = bad.map((i) => `「${fileStem(files[i].name)}」`).join("·");
-    bad.forEach((i) => names.add(fileStem(files[i].name)));
-    changed.push(m.id);
-    return { ...m, kind: "need" as const, text: cleanLine(`${label} — 이 과제에 연결하면 근거로 씀(연결 전에는 이 값을 이 과제 실적으로 쓰지 않음): ${maskValues(m.text)}`, 200), when: "", quote: "", found: false };
+    // 평가구분 지표의 근거 아닌 파일만 가리키면 연결 안내 대신 「근거가 아닌 자료」 안내(evRole reference — 연결해도 근거가 되지 않음)
+    const ref = bad.every((i) => files[i].evRole === "reference");
+    bad.forEach((i) => (ref ? refNames : names).add(fileStem(files[i].name)));
+    (ref ? refChanged : changed).push(m.id);
+    const why = ref ? "숫자 근거가 아닌 자료라 이 값을 실적으로 쓰지 않음(실적은 근거 자료로 확인)" : "이 과제에 연결하면 근거로 씀(연결 전에는 이 값을 이 과제 실적으로 쓰지 않음)";
+    return { ...m, kind: "need" as const, text: cleanLine(`${label} — ${why}: ${maskValues(m.text)}`, 200), when: "", quote: "", found: false };
   });
-  if (!changed.length) return { materials: out, warning: null };
-  return { materials: out, warning: `재료: 이 과제에 연결하지 않은 같은 보고서 자료(${[...names].map((n) => `「${n}」`).join("·")})를 출처로 든 수치 재료 ${changed.length}개(${changed.join("·")})를 「자료 필요」로 바꿨습니다 — 그 자료를 이 과제에 연결하면 근거로 씁니다.` };
+  const quoted = (s: Set<string>) => [...s].map((n) => `「${n}」`).join("·");
+  const warning = [
+    changed.length ? `재료: 이 과제에 연결하지 않은 같은 보고서 자료(${quoted(names)})를 출처로 든 수치 재료 ${changed.length}개(${changed.join("·")})를 「자료 필요」로 바꿨습니다 — 그 자료를 이 과제에 연결하면 근거로 씁니다.` : "",
+    refChanged.length ? `재료: 숫자 근거가 아닌 자료(${quoted(refNames)} — 지침·계획·전년 평가 결과·참고)를 출처로 든 수치 재료 ${refChanged.length}개(${refChanged.join("·")})를 「자료 필요」로 바꿨습니다 — 그 값은 실적 근거로 쓰지 않으니 실적은 숫자 근거로 쓰는 자료(실적·전년 보고서·실사 답변 원본)로 확인해 주세요.` : "",
+  ].filter(Boolean);
+  return { materials: out, warning: warning.length ? warning.join(" ") : null };
 }
 
 /**

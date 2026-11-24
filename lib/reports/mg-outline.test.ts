@@ -2,9 +2,10 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type OutlineFile, editOf } from "./composition.ts";
+import { type Composition, type OutlineFile, editOf } from "./composition.ts";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
+import type { MgPart } from "./mg-types.ts";
 import { MgOutlineOut, type MgOutlineOutput, type MgPriorSection, applyMgCompositionEdit, cleanMgComposition, defaultEvals, isMgMainStory, isMgStory, mgCloseRule, mgClosePrompt, mgCompositionIssues, mgDiagramPrompt, isDataBlock, mgBundleIssues, mgBundlePrompt, mgFindingOpenIssue, mgOutcomeIssues, mgOutcomePrompt, mgOverlapIssues, mgPartPrompt, mgPartRedo, mgSiblingOf, mgSiblingsPrompt, replaceMgPart, skeletonLines, toMgPriorSection, unclosedPartKeys } from "./mg-outline.ts";
 import { reportDraftPromptsMg, reportOutlinePromptsMg } from "../prompts/sets.ts";
 import { fillFrom } from "../prompts/template.ts";
@@ -754,7 +755,7 @@ test("cleanMgComposition: 연결하지 않은 같은 보고서 자료를 출처�
 
 // ── '26 편람 번호·편람 항목 대응(2026-11-19 C1·B1 — 설계 .team/H3-design.md §2·§3·§5)
 import { type MgItem, mgItems } from "./mg-items.ts";
-import { cleanCoverage, coverageNeeds, mgItemIssues, mgItemsPrompt } from "./mg-outline.ts";
+import { cleanCoverage, coverageNeeds, mgItemIssues, mgItemsPrompt, mgThemeIssues } from "./mg-outline.ts";
 
 const OLD7 = { chunk_key: "plan-2607/handbook26/MG-7/k2", text: "세부평가내용: ① 상생 노력\n* 상생 착안\n② 옛 기부\n③ 시설 개방" };
 const REV7 = { chunk_key: "hb26r-2611/handbook26/MG-7/k2", text: "세부평가내용: ① 상생 노력\n* 상생 착안\n② 지역업체 발주\n* 발주 비중\n* 협력사 육성\n③ 기부·봉사, 지역인재 양성\n* 지역공부방\n④ 시설 개방\n* 주차장", meta: { revision: "2026.11.13" } };
@@ -861,6 +862,35 @@ test("편람 항목 점검(mgItemIssues): ① 추천 항목인데 절도 대응�
   assert.match(w[2], /^평가내용: 편람 항목 3\(기부·봉사·지역인재 양성\)은 7-4 카드 추천 항목이고 그 카드 구성안도 절을 두었습니다\(나눔 확인\)/);
   assert.deepEqual(mgItemIssues(c, MG7_ITEMS, { evals: [3], taskNo: "7-4", siblings: [] }).filter((x) => /나눔|추천 항목인데/.test(x)), [], "자기 추천 항목·형제 없음");
   assert.deepEqual(mgItemIssues(c, [], { evals: [1], taskNo: "7-3" }), []);
+});
+
+test("대주제 더함·빠짐(mgThemeIssues — 평가구분 지표만): 설정 골격과 평가내용마다 대주제 번호로 견줌 · 절 없는 평가내용·설정 대주제 없는 평가내용은 안 봄 · 경영관리 카드는 prior를 줘도 없음", () => {
+  const part = (evalNo: number, themeNo: number, themeTitle = `더미 대주제 ${themeNo}`): MgPart => ({ key: `${evalNo}.${themeNo}.0`, evalNo, evalTitle: `더미 평가내용 ${evalNo}`, themeNo, themeTitle, mark: "", title: "", story: "", why: "" });
+  const sec = (evalNo: number, themeNo: number, themeTitle: string): MgPriorSection => ({ key: `SG-9/${evalNo}/${themeNo}`, evalNo, evalTitle: `더미 평가내용 ${evalNo}`, themeNo, themeTitle, mark: "", title: "", markers: [], text: "", page: null });
+  const prior = [
+    ...[1, 2, 3, 4, 5].map((n) => sec(1, n, `더미 대주제 ${n}`)),
+    ...[1, 2, 3].map((n) => sec(2, n, `더미 대주제 ${n}`)),
+    sec(2, 4, "향후계획"),
+    ...[1, 2, 3, 4].map((n) => sec(3, n, `더미 대주제 ${n}`)),
+  ];
+  // 평가내용 1: 설정 5 + 「전년도 평가결과·의견 반영」 = 6 · 2: 「향후계획」 빠짐 · 3: 절 없음(자료 필요) · 4: 설정 대주제 없음
+  const parts = [...[1, 2, 3, 4, 5].map((n) => part(1, n)), part(1, 6, "전년도 평가결과·의견 반영"), part(1, 6, "전년도 평가결과·의견 반영"), ...[1, 2, 3].map((n) => part(2, n)), part(4, 1)];
+  const w = mgThemeIssues(parts, prior);
+  assert.deepEqual(w, [
+    "대주제: 평가내용 1의 대주제가 설정(5개)과 다릅니다 — 더함 6(전년도 평가결과·의견 반영). 설정의 대주제대로 쓰거나, 바꿀 까닭이 있으면 지표 설정의 대주제를 먼저 고쳐 주세요.",
+    "대주제: 평가내용 2의 대주제가 설정(4개)과 다릅니다 — 빠짐 4(향후계획). 설정의 대주제대로 쓰거나, 바꿀 까닭이 있으면 지표 설정의 대주제를 먼저 고쳐 주세요.",
+  ]);
+  assert.ok(w.every((x) => warningLevel(x) === "info"), "참고 등급");
+  assert.deepEqual(mgThemeIssues(parts.filter((p) => p.evalNo !== 1 || p.themeNo <= 5).concat(part(2, 4)), prior), [], "설정과 같으면 없음");
+  assert.deepEqual(mgThemeIssues(parts, []), [], "설정 골격이 없으면 없음");
+  // mgItemIssues: 지표 id(SG-n)에 prior를 줄 때만, 카드 과제번호는 prior를 줘도 그대로
+  const items: MgItem[] = [1, 2, 3, 4].map((no) => ({ no, title: `더미 평가내용 ${no}`, short: `더미 ${no}`, kind: "같음", points: [], cards: [], candidates: [], from2025: null, ref25: null, taken: [] }));
+  const comp = { materials: [], blocks: [], mg: { indicator: "더미 지표", parts, coverage: [] } } as unknown as Composition;
+  const themed = (taskNo: string, prior?: MgPriorSection[]) => mgItemIssues(comp, items, { evals: [1, 2, 3, 4], taskNo, ...(prior ? { prior } : {}) }).filter((x) => x.startsWith("대주제:"));
+  assert.deepEqual(themed("SG-9", prior), w);
+  assert.deepEqual(themed("SG-9"), [], "prior를 안 주면 지금과 같음");
+  assert.deepEqual(themed("7-3", prior), [], "경영관리 카드는 보지 않음");
+  assert.deepEqual(mgItemIssues(comp, items, { evals: [1, 2, 3, 4], taskNo: "7-3", prior }), mgItemIssues(comp, items, { evals: [1, 2, 3, 4], taskNo: "7-3" }), "카드 경로 출력 그대로");
 });
 
 test("구성안 요청 「'26 편람 평가 항목」: 항목 id·제목·표지·담당(이 카드 추천·추천 카드·후보)·다른 카드 절 수·2025 참고 절·착안사항 id, 항목표가 없으면 빈 글", () => {

@@ -68,7 +68,7 @@ export interface Picked {
 
 /** 초안·구성안이 함께 쓰는 근거와 맥락 */
 /** 초안에 넣는 자료 하나 — 읽은 글 + 이 과제와 맺는 관계·숫자 근거 인정 여부(참고자료 3단계) */
-export type DraftFile = MaterialDoc & Required<Pick<ReportFile, "relation" | "numberEvidence">>;
+export type DraftFile = MaterialDoc & Required<Pick<ReportFile, "relation" | "numberEvidence">> & { evRole?: "target" | "reference" };
 
 export interface Prepared {
   me: Awaited<ReturnType<typeof requireUser>>;

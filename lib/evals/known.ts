@@ -1,5 +1,5 @@
 // 평가구분 지표 초안의 숫자 근거(순수) — 만들 때(지표 준비 함수)와 저장 초안 다시 셀 때(draft-recount)가 같은 함수 하나로 근거 글을 만듭니다(핸드오프 §4.3).
-// 근거로 인정: 숫자 근거인 자료 파일(lib/evals/files.ts materialIsEvidence — 칸·종류·스캔·그림 설명 글) + 확정 매칭 원장 글.
+// 근거로 인정: 숫자 근거인 자료 파일(lib/evals/files.ts materialIsEvidence — 칸·종류·스캔·그림 설명 글) + 확정 매칭 원장 글(계량지표 목표·예상 칸과 추진성과 칸의 기대 수치 줄을 뺀 글 — unit-card.ts evLedgerEvidence, 뺀 글은 인용 대조에만).
 // 인용 대조에만: 근거가 아닌 파일(지침·계획·전년 평가 결과·타 기관 사례·근거를 끈 파일)과 평가 관점(지표정의·평가기준·전년 평가의견 — 의견 속 수치는 근거 아님).
 // 계획 평가 지표(planSubject — 결정 Q9)만: 계획 자료(종류 ③) 글은 「목표 근거」(planKnown) — 없는 숫자로 칠하지 않되, 완료형 문장에 쓰면 plan-check.ts가 경고.
 // 지침(평가구분 공통·지표)은 근거가 아니고 인용 대조에도 넣지 않음(lib/evals/guide.ts).
@@ -9,7 +9,7 @@ import { isDescribedText } from "../ai/describe.ts";
 import type { LooseJson } from "../loose-json.ts";
 import type { LensRef } from "../reports/lens.ts";
 import { materialIsEvidence } from "./files.ts";
-import { type EvUnit, evCardJson, evLedger } from "./unit-card.ts";
+import { type EvUnit, evCardJson, evLedger, evLedgerEvidence } from "./unit-card.ts";
 
 /** 자료 파일 한 건(eval_materials 행 + 요청 때 읽은 전체 글) */
 export interface EvFile {
@@ -37,23 +37,25 @@ export interface EvKnown {
   known: string;
   /** 목표 근거 글(planSubject 지표의 계획 파일만 — 아니면 빈 글) */
   planKnown: string;
-  /** 인용 대조에만 쓰는 글(근거 아닌 파일 + 평가 관점) */
+  /** 인용 대조에만 쓰는 글(근거 아닌 파일 + 평가 관점 + 원장의 목표·기대 수치 글) */
   quoteOnly: string;
 }
 
 /**
  * 숫자 근거 세 벌. ledgers는 확정 매칭 원장만 넘김(lib/evals/unit-card.ts confirmedLedgers) — 원장 글은 월간 점검이 카드를 푸는 글(inspectionCardText, 칸 전부)이라
- * 지표 재료 카드(evCardJson — 일부 칸만)보다 넓음. 평가 관점 중 실사 묶음(survey)은 경평 초안 규칙(draftEvidence)처럼 숫자 근거, 나머지는 인용 대조만
+ * 지표 재료 카드(evCardJson — 일부 칸만)보다 넓음. 단 원장의 목표·예상 칸·기대 수치 줄은 숫자 근거가 아니라 인용 대조에만(evLedgerEvidence — 지표 재료 카드와 같은 규칙).
+ * 평가 관점 중 실사 묶음(survey)은 경평 초안 규칙(draftEvidence)처럼 숫자 근거, 나머지는 인용 대조만
  */
 export function evKnown(input: { files: readonly EvFile[]; ledgers: ReadonlyArray<{ data: LooseJson }>; lens?: readonly LensRef[]; planSubject: boolean }): EvKnown {
   const lens = input.lens ?? [];
   const evidence = input.files.filter(evNumberEvidence);
   const plan = input.files.filter((f) => evPlanTarget(f, input.planSubject));
   const rest = input.files.filter((f) => !evNumberEvidence(f) && !evPlanTarget(f, input.planSubject));
+  const ledgers = input.ledgers.map((l) => evLedgerEvidence(l.data ?? {}));
   return {
-    known: [...evidence.map((f) => f.text), ...input.ledgers.map((l) => inspectionCardText(l.data ?? {})), ...lens.filter((x) => x.group === "survey").map((x) => x.text)].join("\n"),
+    known: [...evidence.map((f) => f.text), ...ledgers.map((l) => inspectionCardText(l.data)), ...lens.filter((x) => x.group === "survey").map((x) => x.text)].join("\n"),
     planKnown: plan.map((f) => f.text).join("\n"),
-    quoteOnly: [...rest.map((f) => f.text), ...lens.filter((x) => x.group !== "survey").map((x) => x.text)].join("\n"),
+    quoteOnly: [...rest.map((f) => f.text), ...lens.filter((x) => x.group !== "survey").map((x) => x.text), ...ledgers.flatMap((l) => l.targets)].join("\n"),
   };
 }
 

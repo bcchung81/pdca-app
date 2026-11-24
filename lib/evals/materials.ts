@@ -13,7 +13,7 @@ import { type MgDraftContext, mgMaterialsPrompt } from "../reports/mg-draft.ts";
 import type { ReportFile, ReportSource } from "../reports/section.ts";
 import { fileNoteOf, isEvalDocType } from "./files.ts";
 import { type EvalGuides, guideBlocks } from "./guide.ts";
-import { type EvFile, evNumberEvidence } from "./known.ts";
+import { type EvFile, evNumberEvidence, evPlanTarget } from "./known.ts";
 import { type EvLedger, type EvUnit, evBusiness, ledgerTag } from "./unit-card.ts";
 
 /** 재료 조립 입력 — 파일은 이 지표 것 + 평가구분 공통 것만(다른 지표 파일이면 던짐), 원장은 확정 매칭만(confirmedLedgers) */
@@ -42,9 +42,17 @@ export function evOrderFiles(files: readonly EvFile[], unitId: string): EvFile[]
   return [...common, ...own.map((x) => x.f)];
 }
 
-/** 엔진 files 자리(DraftFile 모양 — 요청 순서 그대로). 숫자 근거 여부는 evNumberEvidence, 관계는 「이 지표 자료」 하나(표지는 재료 글이 따로 붙임) */
-export function evDraftFiles(ordered: readonly EvFile[]): Array<{ id: string; kind: "eval"; name: string; text: string; relation: "card"; numberEvidence: boolean }> {
-  return ordered.map((f) => ({ id: f.id, kind: "eval", name: f.name, text: f.text, relation: "card", numberEvidence: evNumberEvidence(f) }));
+/**
+ * 엔진 files 자리(DraftFile 모양 — 요청 순서 그대로). 숫자 근거 여부는 evNumberEvidence, 관계는 「이 지표 자료」 하나(표지는 재료 글이 따로 붙임).
+ * 숫자 근거가 아닌 파일엔 근거 갈래(evRole — 구성안 정리 lib/reports/composition.ts unlinkedToNeed가 읽음): 계획 평가 지표(planSubject)의 계획 파일은 target(목표 근거 — 「자료 필요」로 가리지 않음),
+ * 나머지는 reference(「연결하면 근거로 씀」이 아니라 「숫자 근거가 아닌 자료」 안내). 근거 파일엔 열쇠가 없음
+ */
+export function evDraftFiles(ordered: readonly EvFile[], planSubject = false): Array<{ id: string; kind: "eval"; name: string; text: string; relation: "card"; numberEvidence: boolean; evRole?: "target" | "reference" }> {
+  return ordered.map((f) => {
+    const numberEvidence = evNumberEvidence(f);
+    const base = { id: f.id, kind: "eval" as const, name: f.name, text: f.text, relation: "card" as const, numberEvidence };
+    return numberEvidence ? base : { ...base, evRole: evPlanTarget(f, planSubject) ? "target" : "reference" };
+  });
 }
 
 /** 초안 근거 목록(spec.sources — 확정본이면 DB가 이 파일 지우기를 막음, M5 eval_material_locked). 요청에 넣은 파일 전부 */

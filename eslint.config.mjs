@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // git 밖 기관 자료·1회용 도구(.gitignore /data/)
+    "data/**",
     // 저장소 밖 작업물: 에이전트 작업 공간(git worktree)·git 밖 기관 원본과 파생 결과(일회성 스크립트 포함)
     ".claude/**",
     "resources/knowledge/**",

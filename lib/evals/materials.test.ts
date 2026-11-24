@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { reportDraftPromptsEv } from "../prompts/sets.ts";
+import { cleanMaterials } from "../reports/composition.ts";
 import { BIZ_ROW, MG_ROW, UNIT_C, UNIT_P, file } from "./fixtures/ev-dummy.ts";
 import { type EvMaterialsInput, evDraftFiles, evMaterialChars, evMaterials, evMaterialsPrompt, evOrderFiles, evSourceIds, evSources } from "./materials.ts";
 import { confirmedLedgers, evActuals, evCardJson, evContext } from "./unit-card.ts";
@@ -74,4 +75,34 @@ test("엔진 자리: 파일 순서·근거 여부·근거 목록 id, 엔진이 �
   assert.throws(() => fn([...docs].reverse(), [1]), /순서/);
   assert.throws(() => evOrderFiles([file({ id: "x", unitId: "SG-1", text: "x" })], "SG-91"), /다른 지표/);
   assert.equal(evMaterialChars(p, inp), evMaterialsPrompt(p, inp).length);
+});
+
+test("근거 아닌 지표 파일(결함 3): 첨부 근거 갈래 — 근거 파일은 열쇠 없음, 계획 평가 지표의 계획 파일은 target, 나머지 근거 아닌 파일은 reference", () => {
+  const files = evOrderFiles([file({ id: "act", text: "실적 412개사" }), file({ id: "plan", docType: 3, isEvidence: false, text: "추진계획 목표 777억원" }), file({ id: "guide", unitId: null, docType: 2, isEvidence: false, text: "지침 배점 15점" })], UNIT_C.id);
+  assert.deepEqual(evDraftFiles(files).map((d) => [d.id, d.numberEvidence, d.evRole ?? null]), [["guide", false, "reference"], ["act", true, null], ["plan", false, "reference"]]);
+  assert.ok(!("evRole" in evDraftFiles(files)[1]), "근거 파일엔 열쇠 자체가 없음");
+  assert.deepEqual(evDraftFiles(files, true).map((d) => d.evRole ?? null), ["reference", null, "target"]);
+});
+
+test("근거 아닌 지표 파일(결함 3): 구성안 재료 — reference 출처 수치는 「숫자 근거가 아닌 자료」 안내로 자료 필요(연결 안내 없음), 계획 평가 지표의 계획 파일 출처는 그대로, 카드 경로(같은 보고서 자료)는 예전 문구", () => {
+  const files = evOrderFiles([file({ id: "act", text: "실적 412개사" }), file({ id: "plan", docType: 3, isEvidence: false, text: "추진계획 목표 777억원" }), file({ id: "guide", unitId: null, docType: 2, isEvidence: false, text: "지침 배점 15점" })], UNIT_C.id);
+  const raw: Parameters<typeof cleanMaterials>[0] = [
+    { id: "m1", kind: "figure", text: "공동구매 777억원 목표", when: "", source: "첨부 3", quote: "" },
+    { id: "m2", kind: "figure", text: "배점 15점", when: "", source: "첨부 1", quote: "" },
+    { id: "m3", kind: "figure", text: "참여 412개사", when: "", source: "첨부 2", quote: "" },
+  ];
+  const plain = cleanMaterials(raw, "", new Set(), 20, evDraftFiles(files));
+  assert.deepEqual(plain.materials.map((m) => [m.id, m.kind]), [["m1", "need"], ["m2", "need"], ["m3", "figure"]]);
+  assert.equal(plain.materials[0].text, "「plan」 — 숫자 근거가 아닌 자료라 이 값을 실적으로 쓰지 않음(실적은 근거 자료로 확인): 공동구매 □억원 목표");
+  const w = plain.warnings.filter((x) => x.includes("「자료 필요」로 바꿨습니다"));
+  assert.equal(w.length, 1);
+  assert.match(w[0], /^재료: 숫자 근거가 아닌 자료\(「plan」·「guide」 — 지침·계획·전년 평가 결과·참고\)를 출처로 든 수치 재료 2개\(m1·m2\)/);
+  assert.ok(!plain.materials.some((m) => m.text.includes("연결")) && !w[0].includes("연결"), "근거 아닌 지표 파일엔 「연결하면 근거로 씀」이 없음");
+  // 계획 평가 지표: 계획 파일(목표 근거)을 출처로 든 수치 재료는 그대로
+  const ps = cleanMaterials(raw, "", new Set(), 20, evDraftFiles(files, true));
+  assert.deepEqual(ps.materials.map((m) => [m.id, m.kind]), [["m1", "figure"], ["m2", "need"], ["m3", "figure"]]);
+  // 카드 경로(evRole 없음 — 연결하지 않은 같은 보고서 자료)는 예전 문구 그대로
+  const card = cleanMaterials(raw, "", new Set(), 20, [{ name: "guide.pdf", text: "", relation: "card", numberEvidence: true }, { name: "act.pdf", text: "", relation: "card", numberEvidence: true }, { name: "plan.pdf", text: "", relation: "same-report", numberEvidence: false }]);
+  assert.equal(card.materials[0].text, "「plan」 — 이 과제에 연결하면 근거로 씀(연결 전에는 이 값을 이 과제 실적으로 쓰지 않음): 공동구매 □억원 목표");
+  assert.ok(card.warnings.some((x) => x === "재료: 이 과제에 연결하지 않은 같은 보고서 자료(「plan」)를 출처로 든 수치 재료 1개(m1)를 「자료 필요」로 바꿨습니다 — 그 자료를 이 과제에 연결하면 근거로 씁니다."));
 });

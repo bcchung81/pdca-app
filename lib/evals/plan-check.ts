@@ -1,6 +1,7 @@
 // 평가구분 지표 초안의 결정론 점검 두 가지(순수, 참고 등급 — lib/reports/warning-levels.ts). 글을 바꾸지 않고 알리기만 함.
 // ① 계획 수치 완료형(결정 Q9, 계획 §4.4): 계획 평가 지표(planSubject)에서 목표 근거(planKnown)에만 있는 숫자가 완료형으로 끝나는 문장에 나옴 — 목표를 달성한 실적처럼 씀.
 //    완료형 낱말은 경영관리 「제목 완료형」 점검의 것을 그대로(lib/reports/mg-consistency.ts doneClaims).
+//    계획서 안의 지난 실적(전년·’25 실적·추진 경과·의견 수렴 결과 줄)은 「계획 목표」로 보지 않음(planTargetText — 2026-11-24 실호출 표본 오탐: 계획서 「수렴 방법」 칸의 간담회 참여 기업 수).
 // ② 다른 사업의 숫자(계획 §4.3): 사업 방식 지표(평가내용 = 사업 한 건)에서 어떤 절의 숫자가 그 평가내용 묶음 재료에는 없고 다른 평가내용 묶음 재료에만 있음.
 //    숫자 근거는 지표 한 목록이라(knownNumbers 하나) 다른 사업 숫자를 써도 「없는 숫자」가 아니어서 따로 봄.
 
@@ -11,6 +12,7 @@ import { blockNumberTexts } from "../reports/blocks.ts";
 import { doneClaims } from "../reports/mg-consistency.ts";
 import { mgSpecText } from "../reports/mg-draft.ts";
 import { type ReportSectionSpec, knownNumbers, numberTokens, styleTail } from "../reports/section.ts";
+import { EVAL_YEAR } from "./kinds.ts";
 import type { EvFile, EvKnown } from "./known.ts";
 import type { EvLedger, EvUnit } from "./unit-card.ts";
 
@@ -46,15 +48,62 @@ function planNear(sentence: string, tok: string): boolean {
   return PLAN_BAR.test(sentence.slice(Math.max(0, at - 8), at)) || PLAN_BAR.test(sentence.slice(at + tok.length, at + tok.length + 6));
 }
 
+/** 계획서 안 지난 실적 문맥 낱말(결정론 — 조각에 이 낱말이 있고 올해·목표 표시가 없으면 그 조각의 숫자는 계획 목표가 아님) */
+export const PLAN_PAST_WORDS: readonly string[] = ["전년", "작년", "지난해", "실적", "추진 경과", "추진경과", "결과", "수렴 방법"];
+/** 올해·목표 표시(같은 조각에 있으면 지난 실적 낱말이 있어도 계획 쪽 — 「’25년 83건 → ’26년 92건(전년 대비 …)」의 뒤 조각) */
+const PLAN_NOW_WORDS = /목표|계획|예정|예상|전망/;
+/** 연도 표기(’25·‘24·2025년 — 두 자리로 견줌) */
+const YEAR_MARK = /[’'‘`]\s?(\d{2})(?!\d)|20(\d{2})\s*년/g;
+/** 비교 기준 표시(「’25년 대비 30% 증가」·「전년 대비」 — 지난 시점이 기준일 뿐 숫자는 올해 목표라 문맥 판정에서 걷음) */
+const BASELINE = /(?:[’'‘`]\s?\d{2}\s*년?도?|20\d{2}\s*년도?|전년도?|작년|지난해)\s*대비/g;
+/** 칸 머리 기호(표 칸 안 「◦ 수렴 방법」처럼 아래 줄들의 문맥을 정하는 줄) */
+const CELL_HEAD = /^\s*[□■◦○ㅇ∎◆⬥]/;
+
+type PlanCtx = "past" | "now" | null;
+
+/** 조각 하나의 문맥(비교 기준 표시는 걷고 봄): 올해 이후 연도·목표 표시 → now, 지난 연도·지난 실적 낱말 → past, 둘 다 없으면 null(앞 문맥을 이음) */
+function ctxOf(raw: string): PlanCtx {
+  const s = raw.replace(BASELINE, " ");
+  const years = [...s.matchAll(YEAR_MARK)].map((m) => Number(m[1] ?? m[2]));
+  const yy = EVAL_YEAR % 100;
+  if (years.some((y) => y >= yy) || PLAN_NOW_WORDS.test(s)) return "now";
+  if (years.some((y) => y < yy) || PLAN_PAST_WORDS.some((w) => s.includes(w))) return "past";
+  return null;
+}
+
+/**
+ * 계획 파일 글에서 계획 목표로 보는 글(지난 실적 조각을 뺀 글 — 숫자 모음용). 줄 → 표 칸(HTML td·th, 마크다운 |) → 칸 안 줄(<br>) → 「A → B」 조각으로 나눠
+ * 조각마다 문맥(ctxOf)을 정함: 제 문맥이 없으면 앞 조각, 칸 안 첫 조각이면 그 칸의 머리 줄(CELL_HEAD) 문맥을 이음. past 조각만 뺌(나머지는 지금처럼 계획 목표)
+ */
+export function planTargetText(text: string): string {
+  const kept: string[] = [];
+  for (const line of String(text ?? "").split("\n")) {
+    for (const cell of line.split(/<\/?(?:table|tr|td|th)\b[^>]*>|\|/)) {
+      let head: PlanCtx = null;
+      for (const seg of cell.split(/<br\s*\/?>/)) {
+        const own = ctxOf(seg);
+        if (CELL_HEAD.test(seg)) head = own;
+        let prev: PlanCtx = head;
+        for (const piece of seg.split(/→|->/)) {
+          const c = ctxOf(piece) ?? prev;
+          prev = c;
+          if (c !== "past") kept.push(piece);
+        }
+      }
+    }
+  }
+  return kept.join("\n");
+}
+
 const clip = (s: string, n = 40) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 /**
- * ① 계획 수치 완료형: 초안 글(절 제목 포함, 【확인】 자리표시는 걷음)의 문장 중 완료형으로 끝나고, 목표 근거(planKnown)에는 있지만 실적 근거(지표 재료 카드 + known)에는 없는 숫자가
+ * ① 계획 수치 완료형: 초안 글(절 제목 포함, 【확인】 자리표시는 걷음)의 문장 중 완료형으로 끝나고, 목표 근거(planKnown — 지난 실적 조각을 뺀 planTargetText)에는 있지만 실적 근거(지표 재료 카드 + known)에는 없는 숫자가
  * 목표·계획 표시 없이 든 문장. planKnown이 비면(계획 평가 지표가 아님) 빈 목록. 경고는 한 줄(곳 3개까지)
  */
 export function planDoneWarnings(spec: ReportSectionSpec, card: LooseJson, k: EvKnown): string[] {
   if (!k.planKnown.trim()) return [];
-  const plan = numbersOf(k.planKnown);
+  const plan = numbersOf(planTargetText(k.planKnown));
   const actual = knownNumbers(card, k.known);
   const hits: Array<{ s: string; figs: string[] }> = [];
   for (const line of stripNeeds(mgSpecText(spec, true)).split("\n")) {

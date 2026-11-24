@@ -7,7 +7,7 @@ import { mgPdcaSkeleton } from "../reports/mg-pdca.ts";
 import { mgCloseRule } from "../reports/mg-outline.ts";
 import { cleanLine } from "../reports/section.ts";
 import { BIZ_ROW, MG_ROW, UNIT_C, UNIT_P } from "./fixtures/ev-dummy.ts";
-import { confirmedLedgers, evActuals, evCardJson, evContext, evItemPages, evItems, evLedger, evPrior, evThemeCount, ledgerTag, missingLedgers, tagLine } from "./unit-card.ts";
+import { confirmedLedgers, evActuals, evCardJson, evContext, evItemPages, evItems, evLedger, evLedgerEvidence, evPrior, evThemeCount, ledgerTag, missingLedgers, splitOutcomeTargets, tagLine } from "./unit-card.ts";
 
 const MATCHES = [
   { card_id: "card-m1", eval_no: 0, status: "confirmed" },
@@ -96,4 +96,36 @@ test("원장 모양 맞춤: 다시 세기 재료(teamName·evalNo 하나)와 확
   const again = evLedger({ id: "card-b1", uid: BIZ_ROW.uid, taskNo: "1-가", title: BIZ_ROW.title, teamName: "가나기획팀", data: BIZ_ROW.data, dataRev: 3, updatedAt: "2026-10-01T09:00:00Z", evalNo: 0 });
   assert.deepEqual(again, made);
   assert.deepEqual(evLedger(made), made);
+});
+
+test("추진성과 칸 기대 수치 줄(결함 5): 목표·계획·예상·예정·기대 표시가 든 수치 줄은 빼고, 「A → B」 중 표시 없는 조각은 남김 — 머리 줄을 빼면 이어지는 줄도", () => {
+  const s = splitOutcomeTargets([
+    "∙ ’26년 성과 공동구매 58억원 달성",
+    "∙ 수출상담액 200만불 달성 예상",
+    "(전년 대비 크게 늘어날 전망)",
+    "∙ 홍보 확대(’25년 3회 → ’26년 6회 목표)",
+    "∙ (’26년 목표 2.2일 → ’26년 성과 2.0일)",
+    "∙ 기관 목표 달성을 위한 협업 체계",
+    { table: { rows: [] } },
+  ]);
+  assert.deepEqual(s.actual, ["∙ ’26년 성과 공동구매 58억원 달성", "∙ 홍보 확대(’25년 3회", "∙ ’26년 성과 2.0일", "∙ 기관 목표 달성을 위한 협업 체계", { table: { rows: [] } }]);
+  assert.deepEqual(s.target, ["∙ 수출상담액 200만불 달성 예상", "(전년 대비 크게 늘어날 전망)", "∙ 홍보 확대(’25년 3회 → ’26년 6회 목표)", "∙ (’26년 목표 2.2일 → ’26년 성과 2.0일)"]);
+  assert.deepEqual(splitOutcomeTargets(undefined), { actual: [], target: [] });
+});
+
+test("원장 숫자 근거 모양(결함 5): 계량지표 목표·예상 칸을 비우고 추진성과 기대 수치 줄을 뺀 사본 + 뺀 글, 원본은 그대로 · 지표 재료 카드도 같은 모양(전년 실적·실적 줄은 남음)", () => {
+  const data = { ...(BIZ_ROW.data as Record<string, unknown>), kpi: { rows: [{ name: "더미 지표 건수", nameRaw: "더미 지표 건수", unit: "건", prev: "120", target: "150", expected: "160" }] }, outcome: { quantitative: ["∙ ’26년 성과 공동구매 58억원 달성", "∙ 수출상담액 200만불 달성 예상"], qualitative: ["∙ 정성 성과 줄"] } };
+  const before = JSON.stringify(data);
+  const e = evLedgerEvidence(data);
+  assert.equal(JSON.stringify(data), before, "원본 원장은 바꾸지 않음");
+  assert.deepEqual([e.data.kpi.rows[0].prev, e.data.kpi.rows[0].target, e.data.kpi.rows[0].expected], ["120", "", ""]);
+  assert.deepEqual(e.data.outcome.quantitative, ["∙ ’26년 성과 공동구매 58억원 달성"]);
+  assert.deepEqual(e.targets, ["더미 지표 건수 150 160", "∙ 수출상담액 200만불 달성 예상"]);
+  const card = evCardJson(UNIT_C, confirmedLedgers([{ card_id: "card-b1", eval_no: 0, status: "confirmed" }], [{ ...BIZ_ROW, data }]));
+  const text = cardOutline(card);
+  for (const s of ["120", "58억원", "[1-가] 더미 지표 건수"]) assert.ok(text.includes(s), s);
+  for (const s of ["150", "160", "200만불"]) assert.ok(!text.includes(s), s);
+  // 올해 실적 재료는 원장 그대로 — 목표·예상 값은 「목표」·「예상 칸」 표지로만 보임
+  const a = evActuals(confirmedLedgers([{ card_id: "card-b1", eval_no: 0, status: "confirmed" }], [{ ...BIZ_ROW, data }]), "2026-11-24", "criteria");
+  assert.deepEqual([a.kpi[0].target, a.kpi[0].expected], ["150", "160"]);
 });

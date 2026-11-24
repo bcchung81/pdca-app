@@ -103,7 +103,7 @@ export interface FillSentence {
 export interface MgFillReasons {
   /** 어림 높이(mm — mgSpecHeight, 사업 조판과 같은 셈) */
   height: number;
-  /** 분량 목표(mm) = 배정 쪽(spec.mg.pages) × 한 쪽 높이(spec.mg.pageMm — 평가구분 판형 환산, 없으면 판면 높이). 배정이 없으면 null(① 사유 없음·여유를 셈하지 않음) */
+  /** 분량 목표(mm) = 배정 쪽(spec.mg.pages) × 한 쪽 높이(spec.mg.pageMm — 평가구분 판형 환산, 없으면 판면 높이). 배정이 없으면 null(① 사유 없음·여유를 셈하지 않음). 평가구분 지표는 FillVolume.target */
   target: number | null;
   /** ① 분량 부족: 어림 < 목표 × MG_FILL.low */
   short: boolean;
@@ -119,6 +119,17 @@ export interface MgFillReasons {
   sentences: FillSentence[];
   /** ⑥ 값 충돌 — 버린 값이 남은 블록과 그 충돌(mg-consistency.ts conflictHits 순, 블록·충돌 짝마다 한 번) */
   conflicts: Array<{ index: number; conflict: MgConflict }>;
+  /** 보태지 않을 절 열쇠(평가구분 지표 — 쪽 근거가 「규정」인데 이미 넘은 평가내용의 절, FillVolume.hold). 분량 함수(MgFillInput.volume)를 줄 때만 열쇠가 있음 */
+  hold?: string[];
+}
+
+/**
+ * 평가구분 지표의 분량(lib/evals/engine.ts evFillVolume이 만듦 — 보강 라운드마다 지금 초안으로 다시 잼): target = 보강 목표(mm, 내용이 있는 평가내용 쪽으로 셈),
+ * hold = 보태지 않을 절 열쇠(규정을 넘은 평가내용). 함수가 null을 내면 지금 셈(배정 쪽 spec.mg.pages × 한 쪽 높이)
+ */
+export interface FillVolume {
+  target: number | null;
+  hold: string[];
 }
 
 export const hasFillReason = (r: MgFillReasons) => r.short || r.hollow.length > 0 || r.facts.length > 0 || r.repeats.length > 0 || r.sentences.length > 0 || r.conflicts.length > 0;
@@ -257,10 +268,12 @@ export function sentencesOf(spec: ReportSectionSpec): FillSentence[] {
 /**
  * 초안의 보강 사유(결정론)와 보탤 재료. plan = 반복 수치 남길 자리의 성과 배정(없으면 블록 순), refs = 연결 근거 조각(없으면 원장 사실만).
  * 보탤 사실(원장·연결 근거) 중 값 충돌의 버린 값을 쓴 줄(conflictLine)은 뺌 — 카드 원장이 구판이면 원장 사실이 바로 그 버린 값일 수 있음(2026-10-30)
+ * volume = 평가구분 지표의 분량 함수(MgFillInput.volume — 목표·보태지 않을 절). 없거나 null을 내면 배정 쪽 전체가 목표(경영관리 카드와 같음)
  */
-export function mgFillReasons(spec: ReportSectionSpec, card: Json, plan?: FillPlan, refs: readonly FillRef[] = []): MgFillReasons {
+export function mgFillReasons(spec: ReportSectionSpec, card: Json, plan?: FillPlan, refs: readonly FillRef[] = [], volume?: MgFillInput["volume"]): MgFillReasons {
   const height = Math.round(mgSpecHeight(spec));
-  const target = targetOf(spec);
+  const vol = volume?.(spec) ?? null;
+  const target = vol ? vol.target : targetOf(spec);
   const dropped = spec.mg?.conflicts ?? [];
   const clean = (t: string) => !dropped.some((c) => conflictLine(t, c));
   const facts = unusedLedgerFacts(spec, card).filter(clean);
@@ -269,7 +282,7 @@ export function mgFillReasons(spec: ReportSectionSpec, card: Json, plan?: FillPl
     const id = `${h.index}\u0001${h.conflict.item}\u0001${h.conflict.drop}`;
     return !seen.has(id) && Boolean(seen.add(id));
   }).map(({ index, conflict }) => ({ index, conflict }));
-  return { height, target, short: target !== null && height < target * MG_FILL.low, hollow: hollowByBlock(spec), facts, refFacts: linkedFacts(spec, refs, facts).filter((x) => clean(x.text)), repeats: repeatsOf(spec, plan), sentences: sentencesOf(spec), conflicts };
+  return { height, target, short: target !== null && height < target * MG_FILL.low, hollow: hollowByBlock(spec), facts, refFacts: linkedFacts(spec, refs, facts).filter((x) => clean(x.text)), repeats: repeatsOf(spec, plan), sentences: sentencesOf(spec), conflicts, ...(vol ? { hold: vol.hold } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -477,6 +490,8 @@ export function pickFillTargets(spec: ReportSectionSpec, reasons: MgFillReasons,
   const shut = new Set(closed);
   const blocks = spec.blocks ?? [];
   const ok = (i: number) => fillable(spec, i, shut);
+  const held = new Set(reasons.hold ?? []);
+  const grows = (i: number) => !held.has(spec.mg?.at[i] ?? "");
   const room = reasons.target === null ? null : Math.max(0, reasons.target - reasons.height);
   const deficit = (bs: HollowBox[]) => bs.reduce((n, x) => n + x.most - x.used, 0);
   const make = (index: number, why: FillTarget["why"], more: Partial<FillTarget> = {}): FillTarget => ({ index, why, boxes: [], share: null, facts: [], refFacts: [], repeats: [], sentences: [], conflicts: [], ...more });
@@ -501,10 +516,10 @@ export function pickFillTargets(spec: ReportSectionSpec, reasons: MgFillReasons,
     const parts = [...partVolumes(spec, reasons.target)].filter(([, v]) => v.short > 0).sort((a, b) => b[1].short - a[1].short);
     for (const [key, v] of parts)
       blocks.forEach((_, i) => {
-        if (at[i] === key && !has(i) && ok(i)) picked.push(make(i, "short", { part: v }));
+        if (at[i] === key && !has(i) && ok(i) && grows(i)) picked.push(make(i, "short", { part: v }));
       });
     if (opts.all && reasons.short) blocks.forEach((_, i) => {
-      if (!has(i) && ok(i)) picked.push(make(i, "short"));
+      if (!has(i) && ok(i) && grows(i)) picked.push(make(i, "short"));
     });
   }
   for (const t of picked) {
@@ -517,7 +532,7 @@ export function pickFillTargets(spec: ReportSectionSpec, reasons: MgFillReasons,
     const grow = opts.repeat
       ? []
       : picked
-          .filter((t) => t.why !== "hollow")
+          .filter((t) => t.why !== "hollow" && grows(t.index))
           .map((t, k) => ({ t, k, lines: blockRoom(spec, t.index)?.now ?? 0 }))
           .sort((a, b) => a.lines - b.lines || a.k - b.k);
     const n = Math.min(grow.length, Math.max(1, Math.floor(room / MG_FILL.shareMin)));
@@ -689,6 +704,8 @@ export interface MgFillInput {
   refs?: readonly FillRef[];
   /** 보강 라운드 상한(평가구분 1쪽 이하 지표의 최소 짜임은 1 — lib/evals/engine.ts evMinShape). 없으면 MG_FILL.rounds */
   rounds?: number;
+  /** 평가구분 지표의 분량(lib/evals/engine.ts evFillVolume — 보강 목표·보태지 않을 절). 없으면 배정 쪽 전체(spec.mg.pages)가 목표 */
+  volume?: (spec: ReportSectionSpec) => FillVolume | null;
 }
 
 export interface FillResult {
@@ -779,6 +796,7 @@ export function acceptFill(cur: ReportSectionSpec, index: number, out: BlockOutp
   const h1 = mgSpecHeight(next);
   if (h1 < h0) return { ok: false, reason: `높이가 줄어듦(${Math.round(h1 - h0)}mm)` };
   if (target !== null && h1 > h0 && h1 > target * (1 + MG_VOLUME_BAND)) return { ok: false, reason: `분량이 배정의 ${Math.round((1 + MG_VOLUME_BAND) * 100)}%를 넘음` };
+  if (h1 > h0 && input.volume?.(cur)?.hold.includes(cur.mg?.at[index] ?? "")) return { ok: false, reason: "규정 분량을 이미 넘은 평가내용이라 늘리지 않음" };
   const mm = Math.round(h1 - h0);
   const made = newRepeats(cur, next, repeats.length > 0 || sentences.length > 0);
   if (made) return { ok: false, reason: made };
@@ -914,7 +932,7 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
   const found = (q: string) => quoteFoundIn(hay, q);
   const evidence = { card: outline, extra: input.promptKnown ?? input.known };
   const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
-  const first = mgFillReasons(spec, input.card, input.plan, input.refs);
+  const first = mgFillReasons(spec, input.card, input.plan, input.refs, input.volume);
   const rounds: FillRound[] = [];
   let cur = spec;
   let last = deps.firstMs;
@@ -1000,7 +1018,7 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
     return { round, ...(cleanup ? { cleanup } : {}), reasons, targets, results, skipped, before, after: Math.round(mgSpecHeight(cur)), ms: now() - start };
   };
   for (let round = 1; !timeUp && round <= (input.rounds ?? MG_FILL.rounds); round++) {
-    const reasons = round === 1 && cur === spec ? first : mgFillReasons(cur, input.card, input.plan, input.refs);
+    const reasons = round === 1 && cur === spec ? first : mgFillReasons(cur, input.card, input.plan, input.refs, input.volume);
     if (round > 1 && !reasons.short) break;
     const targets = pickFillTargets(cur, reasons, input.closed, { all: round > 1 });
     if (!targets.length) break;
@@ -1010,7 +1028,7 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
   }
   // 반복 정리(2026-10-29 저녁): 보강 라운드 뒤 반복 수치·문장(2026-10-30 — 값 충돌도)이 남았고 시간이 있으면 그 블록만 한 라운드 더(몫 0 — 늘리지 않고 바꿈)
   if (!timeUp) {
-    const reasons = mgFillReasons(cur, input.card, input.plan, input.refs);
+    const reasons = mgFillReasons(cur, input.card, input.plan, input.refs, input.volume);
     const targets = reasons.repeats.length || reasons.sentences.length || reasons.conflicts.length ? pickFillTargets(cur, reasons, input.closed, { repeat: true }) : [];
     if (targets.length) rounds.push(await runRound(rounds.length + 1, reasons, targets, true));
   }

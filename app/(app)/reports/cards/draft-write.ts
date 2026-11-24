@@ -15,6 +15,8 @@ import { mgPartLabel } from "../../../../lib/reports/mg-outline.ts";
 import type { PlanRevise } from "../../../../lib/reports/draft-sources.ts";
 import type { JobKind } from "../../../../lib/ai/jobs.ts";
 import { type Prepared, type ReportDraftState, type ReportJob, beginAi, beginJob, launchReportJob, logAiError, mgAiFiles } from "./draft-prepare.ts";
+import { evFillVolume } from "../../../../lib/evals/engine.ts";
+import { evItemPages } from "../../../../lib/evals/unit-card.ts";
 import { type UnitJob, type UnitPrepared, beginUnitAi, beginUnitJob, launchUnitJob, saveUnitFirstThenFill, unitSpecSources, unitWarnings } from "../../evals/prepare-unit.ts";
 
 /** 호출 기록 mode 꼬리(구성안 뒤 추가된 자료 수·담당자 요청 있음) */
@@ -262,8 +264,8 @@ async function writeUnitDraftWork(r: UnitJob, plan: Composition & { mg: NonNulla
       ev: p.unit.meta,
     };
     const row: Record<string, unknown> = { spec, warnings, unknown_numbers: v.unknownNumbers, model: modelLabel(call), created_by: me.id, outline: plan, outline_status: "approved", outline_approved_by: me.id, outline_approved_at: new Date().toISOString() };
-    // 보탤 재료는 원장 사실만(공통 지식 조각 없음), 1쪽 이하 지표는 보강 라운드 상한(evMinShape)
-    const fillIn: MgFillInput = { card: card.data, known, quoteOnly, year, today: actuals.today, closed: v.closed, plan, dropped: v.droppedShapes, refs: [], ...(p.unit.min ? { rounds: p.unit.min.fillRounds } : {}) };
+    // 보탤 재료는 원장 사실만(공통 지식 조각 없음), 목표는 절이 선 평가내용 쪽만·규정을 넘은 평가내용은 안 보탬(evFillVolume), 1쪽 이하 지표는 보강 라운드 상한(evMinShape)
+    const fillIn: MgFillInput = { card: card.data, known, quoteOnly, year, today: actuals.today, closed: v.closed, plan, dropped: v.droppedShapes, refs: [], volume: evFillVolume(evItemPages(p.unit.view), p.unit.view.pagesBasis), ...(p.unit.min ? { rounds: p.unit.min.fillRounds } : {}) };
     const saved = await saveUnitFirstThenFill<MgFillRun>(supabase, p.unit.id, year, row, p.base, async () => {
       const run = await runMgFill(spec, fillIn, { prompts: p.unit.engine.sets.block.prompts, call: unitFillCall(p), t0, firstMs, deadlineMs: fixDeadlineMs() });
       if (!run) return null;

@@ -52,6 +52,7 @@ const has = (o: object | undefined) => !!o && Object.values(o).some((v) => v !==
 /**
  * 판형 → 개조식 원고 덮어쓰기. 값이 하나도 없으면 undefined(= KCA_GONGMUN 그대로).
  * 여백은 KCA_GONGMUN과 같은 셈: 머리말 배너를 옮기지 않으므로 위 = 위 여백 + 머리말, 아래 = 아래 여백 + 꼬리말(kca-profile.ts 주석).
+ * 이 값을 받은 개조식 원고는 쪽 정의의 머리말·꼬리말을 0으로 둬(generate.ts withoutHeaderFooter — kordoc이 넣는 12.7mm를 또 더하지 않음) 본문 시작 = 위 여백 + 머리말.
  * 판형에 없는 변은 KCA_GONGMUN 값을 씀(kordoc 옵션은 네 변을 다 받음)
  */
 export function gongmunOverride(fmt: PageFormat): GongmunOverride | undefined {
@@ -83,24 +84,33 @@ export function pageDefOf(fmt: PageFormat): PageMm | undefined {
   return { width: p.widthMm, height: p.heightMm, inside: m.left, outside: m.right, top: m.top, bottom: m.bottom, header: m.header ?? 0, footer: m.footer ?? 0, gutter: 0 };
 }
 
+/**
+ * 개조식 원고 한 쪽의 본문 크기(mm) = 용지 − 위·아래·좌우 여백(gongmunOverride와 같은 셈 — 머리말·꼬리말 몫 포함, 생성 HWPX의 머리말·꼬리말은 0).
+ * 판형에 없는 값은 개조식 원고가 실제로 쓰는 값: 용지 A4(kordoc 보고서 양식 — 계획 §4.2), 여백은 KCA_GONGMUN. volumeScale과 생성 HWPX 왕복 시험이 같은 값을 씀
+ */
+export function gongmunBodyMm(fmt: PageFormat): { width: number; height: number } {
+  const paper = fmt.paper ?? PAPER_MM.A4;
+  const mg = gongmunOverride(fmt)?.margins ?? KCA_GONGMUN.margins;
+  return { width: paper.widthMm - mg.left - mg.right, height: paper.heightMm - mg.top - mg.bottom };
+}
+
 /** 한 쪽에 들어가는 글의 양(상대값) = 줄 수 × 한 줄 글자 수 ∝ (높이 ÷ 줄 높이) × (폭 ÷ 글자 크기) */
 const capacity = (heightMm: number, widthMm: number, pt: number, lineMul: number) => (heightMm / (pt * lineMul)) * (widthMm / pt);
 
 /**
  * 분량 환산: 판형 1쪽에 드는 글 ÷ 엔진(화면 양식) 1쪽에 드는 글. 할당 쪽 × 이 값 = 엔진 쪽.
  * 명시값(volumeScale)이 앞섬. 판형 칸(용지·여백·본문)이 하나도 없으면 1.
- * 판형에 없는 값은 개조식 원고가 실제로 쓰는 값으로 채움: 용지 A4(kordoc 보고서 양식 — 계획 §4.2), 여백·본문 pt·줄간격은 KCA_GONGMUN(gongmunOverride와 같은 셈).
+ * 판형에 없는 값은 개조식 원고가 실제로 쓰는 값으로 채움: 본문 크기는 gongmunBodyMm(생성 HWPX 본문과 같음), 본문 pt·줄간격은 KCA_GONGMUN(gongmunOverride와 같은 셈).
  * 소수 셋째 자리에서 반올림(같은 판형이면 늘 같은 값)
  */
 export function volumeScale(fmt: PageFormat): number {
   if (fmt.volumeScale !== undefined) return fmt.volumeScale;
   if (!fmt.paper && !has(fmt.margins) && !has(fmt.body)) return 1;
-  const paper = fmt.paper ?? PAPER_MM.A4;
   const o = gongmunOverride(fmt);
-  const mg = o?.margins ?? KCA_GONGMUN.margins;
+  const body = gongmunBodyMm(fmt);
   const pt = o?.bodyPt ?? KCA_GONGMUN.bodyPt;
   const ls = (o?.lineSpacing ?? KCA_GONGMUN.lineSpacing) / 100;
-  const page = capacity(paper.heightMm - mg.top - mg.bottom, paper.widthMm - mg.left - mg.right, pt, ls);
+  const page = capacity(body.height, body.width, pt, ls);
   const engine = capacity(PAGE_MM.height, PAGE_MM.width, REPORT_STYLE.pt.body, REPORT_STYLE.lineHeight);
   return Math.round((page / engine) * 1000) / 1000;
 }

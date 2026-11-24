@@ -540,3 +540,9 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `app/(app)/evals/settings/match-model.test.ts`(추가) | 추천 연결: `recommendCards` 결과가 슬롯·순위·겹친 낱말로 옮겨지고, 사업 방식에서 사업명이 빈 슬롯은 추천 없음 |
 | `scripts/e2e/eval-plan.test.ts` | 평가구분 e2e 기대값 표(보기 규칙·권한 표 §4.6)가 앱의 `canReadEval`·`canManageEval`과 어긋남, 카드 화면 가드 목록(안내 12·404 3·일괄 액션 4)이 앱 가드와 어긋나 새 가드가 e2e에서 빠짐, 시험 데이터를 만드는 표와 지우는 표가 일대일이 아니거나 FK 순서가 틀림, 평가구분 e2e·캡처가 `guardProduction` 앞에서 DB에 닿음, 캡처 계획(`--evals`·`opts.track`·`evalmgr`) 검증·미리보기 |
 | `lib/db/migrations.test.ts` 「PostgREST 다대다 방지」(원본 없이 늘 돎) | 한 표가 `cards`·`eval_units`를 둘 다 외래키로 잇고 그 열들이 PK·unique에 함께 들면 PostgREST 묶어 읽기가 모호해져 /my·/cards·/dashboard 등이 깨짐(2026-11-23 운영 장애) — 모든 공개 표 대상, 매칭 표의 과제 참조는 트리거(`20261123150000`) |
+| `lib/evals/engine.test.ts` 「보강 목표(evFillVolume)」 | 지표 초안 보강 목표가 「자료 필요」 평가내용 몫까지 잡혀 규정을 넘은 절을 더 늘리던 회귀(2026-11-24 표본 SG-3) — 목표 = 절 있는 평가내용 쪽 합, 규정 넘은 평가내용은 hold |
+| `lib/evals/page-format.test.ts` 「판형(위 15·머리말 15) → 개조식 원고 → 다시 읽기」 | kordoc 머리말 12.7mm 이중 계산(본문 42.7mm 시작) 회귀 · 본문 = `gongmunBodyMm` = `volumeScale` 가정 |
+| `lib/reports/mg-outline.test.ts` 「대주제 더함·빠짐(mgThemeIssues)」 | 평가구분 지표 구성안·초안이 설정 대주제를 더하거나 빠뜨려도 경고 없던 회귀 · 카드 경로 불변 |
+| `lib/evals/materials.test.ts`(evRole) | 근거 아닌 지표 파일 출처 수치에 「연결하면 근거」 안내가 붙던 회귀, planSubject 계획 파일은 「자료 필요」로 가리지 않음, 카드 경로 문구 불변 |
+| `lib/evals/plan-check.test.ts`(지난 실적) | 계획서 안 지난 실적(전년·’25·수렴 방법 칸) 숫자가 「계획 수치 완료형」 경고를 내던 오탐 |
+| `lib/evals/unit-card.test.ts`·`known.test.ts`(기대 수치) | 원장 계량지표 목표·예상 칸과 추진성과 기대 수치 줄이 숫자 근거로 통과해 실적처럼 쓰이던 회귀(표본 SG-3 200만불·SG-9 6회) — 인용 대조에만, 만들 때 = 다시 셀 때 |

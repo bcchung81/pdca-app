@@ -13,7 +13,9 @@ import { MG_LIMITS } from "../reports/mg-outline.ts";
 import type { MgPart } from "../reports/mg-types.ts";
 import type { ReportSectionSpec } from "../reports/section.ts";
 import { warningLevel } from "../reports/warning-levels.ts";
-import { EV_MIN_PAGES, evItemVolumeWarnings, evLimits, evMinShape, evPageMm } from "./engine.ts";
+import type { BlockOutput } from "../reports/blocks.ts";
+import { type MgFillInput, acceptFill, mgFillReasons, pickFillTargets } from "../reports/mg-fill.ts";
+import { EV_MIN_PAGES, evFillVolume, evItemVolumeWarnings, evLimits, evMinShape, evPageMm } from "./engine.ts";
 import { volumeScale } from "./page-format.ts";
 
 const part = (evalNo: number, themeNo: number): MgPart => ({ key: `${evalNo}.${themeNo}.0`, evalNo, evalTitle: `평가내용 ${evalNo}`, themeNo, themeTitle: `대주제 ${themeNo}`, mark: "", title: "", story: "", why: "" });
@@ -102,4 +104,62 @@ test("-ev 묶음 분량 글: 구성안은 평가내용별 쪽 줄·넓힌 절 �
   assert.match(text, /이 지표에 배정된 4쪽\(규정 — 앱이 화면 양식 높이로 환산한 약 468mm\)/);
   assert.match(text, /평가내용 2\. 더미 사업 2: 2쪽\(약 234mm\)/);
   assert.doesNotMatch(mgPlanPrompt(dp, plan, ctx), /평가내용별 쪽 목표\(규정/, "목록을 안 주면 평가내용별 줄 없음");
+});
+
+test("보강 목표(evFillVolume — 2026-11-24 SG-3 결함): 절이 선 평가내용 쪽만 셈 · 규정을 넘은 평가내용은 hold(고르기·받기에서 안 보탬) · 쪽이 없으면 null(지금 셈)", () => {
+  // 블록마다 글이 다름(같은 글이면 반복 문장 사유·받기의 새 반복 판정이 끼어듦)
+  const lines = (n: number, f: (c: string) => string) => Array.from({ length: n }, (_, i) => f("가나다라마바사아"[i]));
+  const s0 = draft();
+  const blocks = [
+    { ...bullets(0), items: lines(8, (c) => `${c} 과제 — 협력기업 간담회를 열어 애로를 듣고 제도 개선안을 만듦`) },
+    { ...bullets(0), items: lines(8, (c) => `${c} 지원 — 판로 상담회를 운영해 납품 기회를 넓히고 후속 계약을 이어감`) },
+    { ...bullets(0), items: ["기금 출연으로 창업기업 실증을 돕고 시제품 검증 기간을 줄임"] },
+  ];
+  const s: ReportSectionSpec = { ...s0, blocks, mg: { ...s0.mg!, pages: 8 } };
+  const page = PAGE_MM.height;
+  const h = mgSpecHeight(s);
+  const mm1 = mgSpecHeight(only(s, 1));
+  const mm2 = mgSpecHeight(only(s, 2));
+  // 평가내용 1은 규정을 넘고(0.8배), 2는 모자라고(2배), 3·4는 「자료 필요」로 절이 없음(배정 8쪽 중 4쪽)
+  const items = [
+    { no: 1, title: "가", pages: (mm1 / page) * 0.8 },
+    { no: 2, title: "나", pages: (mm2 / page) * 2 },
+    { no: 3, title: "다", pages: 2 },
+    { no: 4, title: "라", pages: 2 },
+  ];
+  const v = evFillVolume(items, "규정")(s)!;
+  assert.deepEqual(v.hold, ["1.1.0", "1.2.0"], "규정을 넘은 평가내용 1의 절");
+  assert.equal(v.target, Math.round(h + mm2), "목표 = 지금 어림 + 평가내용 2의 모자람(배정 − 어림) — 절 없는 3·4의 몫은 안 셈");
+  assert.ok(v.target! < 8 * page);
+  const card = { outcome: { quantitative: [], qualitative: [] }, do: { lines: [], monthly: [] }, kpi: { rows: [] } };
+  assert.equal(mgFillReasons(s, card).target, Math.round(8 * page), "분량 함수가 없으면 배정 쪽 전체(카드 경로 그대로)");
+  assert.ok(!("hold" in mgFillReasons(s, card)), "카드 경로 사유에는 hold 열쇠가 없음");
+  const vol = evFillVolume(items, "규정");
+  const r = mgFillReasons(s, card, undefined, [], vol);
+  assert.equal(r.target, v.target);
+  assert.deepEqual(r.hold, v.hold);
+  const ts = pickFillTargets(s, r);
+  assert.ok((ts.find((t) => t.index === 2)?.share ?? 0) > 0, "평가내용 2 블록이 늘릴 몫을 받음");
+  assert.ok(ts.every((t) => t.index === 2), "평가내용 1 블록은 고르지 않음(늘릴 몫 없음)");
+  // 받기: hold 절 블록이 늘면 거절, 다른 평가내용은 받음
+  const grow = (i: number): BlockOutput => ({ ...s.blocks![i], items: s.blocks![i].items.map((t, k) => (k === 0 ? `${t}, 이어서 지역 거점별 설명회로 참여 문턱을 낮춤` : t)), evidence: "", figures: [] }) as BlockOutput;
+  const input: MgFillInput = { card, known: "", quoteOnly: "", year: 2026, today: "2026-11-24", volume: vol };
+  const held = acceptFill(s, 0, grow(0), input, () => true, r.target);
+  assert.deepEqual(held, { ok: false, reason: "규정 분량을 이미 넘은 평가내용이라 늘리지 않음" });
+  assert.equal(acceptFill(s, 2, grow(2), input, () => true, r.target).ok, true);
+  assert.equal(acceptFill(s, 0, grow(0), { ...input, volume: undefined }, () => true, Math.round(8 * page)).ok, true, "분량 함수가 없으면 지금 받기 그대로");
+  // 규정이 아니면 hold 없음 — 넘은 만큼이 목표를 줄임
+  const soft = evFillVolume(items, "내부 배정")(s)!;
+  assert.deepEqual(soft.hold, []);
+  assert.equal(soft.target, Math.round(h + (items[0].pages * page - mm1) + mm2));
+  // 절이 선 평가내용이 모두 규정을 넘으면 목표 = 지금 어림(분량 부족 아님)
+  const allOver = [{ ...items[0] }, { ...items[1], pages: (mm2 / page) * 0.5 }];
+  const ro = mgFillReasons(s, card, undefined, [], evFillVolume(allOver, "규정"));
+  assert.equal(ro.target, Math.round(h));
+  assert.equal(ro.short, false);
+  assert.ok(pickFillTargets(s, ro).every((t) => t.why !== "short" && t.share === 0));
+  // 쪽 있는 평가내용이 없거나 그 평가내용에 절이 없으면 null(지금 셈)
+  assert.equal(evFillVolume([], "규정")(s), null);
+  assert.equal(evFillVolume([items[2], items[3]], "규정")(s), null);
+  assert.equal(mgFillReasons(s, card, undefined, [], evFillVolume([], "규정")).target, Math.round(8 * page));
 });

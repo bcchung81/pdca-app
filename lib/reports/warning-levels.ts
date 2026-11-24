@@ -55,6 +55,7 @@ export const WARNING_HEADS: Readonly<Record<string, WarningLevel>> = {
   "재료 없는 블록": "info",
   겹침: "info",
   평가내용: "info",
+  대주제: "info", // 평가구분 지표: 구성안·초안의 대주제가 지표 설정의 대주제보다 많거나 빠짐(lib/reports/mg-outline.ts mgThemeIssues, 2026-11-24)
   구성: "info", // 구성안 정리가 블록·절을 뺌
   "목적 없는 블록": "info",
   "목소리–해법": "info",

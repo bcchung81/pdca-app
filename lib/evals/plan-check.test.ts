@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ReportSectionSpec } from "../reports/section.ts";
+import { type ReportSectionSpec, numberTokens } from "../reports/section.ts";
 import { headOnly } from "../reports/mg-draft.ts";
 import type { MgPart } from "../reports/mg-types.ts";
 import { warningLevel } from "../reports/warning-levels.ts";
 import { BIZ_ROW, MG_ROW, UNIT_C, UNIT_P, file } from "./fixtures/ev-dummy.ts";
 import { evKnown } from "./known.ts";
-import { endsDone, otherItemNumberWarnings, planDoneWarnings } from "./plan-check.ts";
+import { endsDone, otherItemNumberWarnings, planDoneWarnings, planTargetText } from "./plan-check.ts";
 import { confirmedLedgers, evCardJson } from "./unit-card.ts";
 
 const part = (evalNo: number, mark: string, title: string): MgPart => ({ key: `${evalNo}.1.${mark}`, evalNo, evalTitle: "", themeNo: 1, themeTitle: "대주제", mark, title, story: "", why: "" });
@@ -55,4 +55,32 @@ test("다른 사업의 숫자: 사업 방식에서 그 평가내용 재료엔 �
   assert.equal(warningLevel(w[0]), "info");
   // 평가 기준 방식 지표는 보지 않음
   assert.deepEqual(otherItemNumberWarnings(bad, UNIT_C, files, ledgers), []);
+});
+
+/** 계획서 더미(공개 저장소 — 실제 계획서 글 아님): 지난 실적 → 올해 목표 줄, 의견 수렴 칸(지난 실적)과 반영 칸(계획), 사업참여 실적 줄 */
+const PLAN_DUMMY = [
+  "· 더미 계약 체결 : ‘25년 83건 → ’26년 92건(전년 대비 10.84% ↑)",
+  "<table><tr><td>협력기업 의견</td><td>◦ 수렴 방법<br>① (간담회) 총 11회 개최(총 81개사)<br>- 입주기업 2회(가 지역 13개사)<br>◦ 주요 의견<br>- 판로 지원 요청</td><td>◦ 반영 내용<br>- 1:1 구매상담회(연 16회) 운영</td></tr></table>",
+  "(사업참여 실적) ’25년 매출액 886억원, 인증 ’24년 17개사 → ‘25년 12개사 → 26개",
+  "- 상담회 64회 운영으로 판로 지원",
+  "· 결제 이용 증가율 : ‘25년 대비 거래기업 30% 이상 증가율 달성",
+].join("\n");
+
+test("계획서 안 지난 실적(결함 4): 전년·’25 실적·수렴 방법 칸의 숫자는 계획 목표에서 빠지고, 올해·목표 조각과 표시 없는 계획 줄은 남음", () => {
+  const nums = new Set(numberTokens(planTargetText(PLAN_DUMMY)));
+  for (const n of ["92", "10.84%", "16", "64", "30%"]) assert.ok(nums.has(n), `계획 목표: ${n}`);
+  for (const n of ["83", "11", "81", "13", "886", "17", "12", "26"]) assert.ok(!nums.has(n), `지난 실적: ${n}`);
+});
+
+test("계획 수치 완료형(결함 4): 계획서 안 지난 실적을 완료형으로 써도 경고 없음, 올해 목표 숫자는 그대로 경고", () => {
+  const files = [file({ id: "plan", docType: 3, isEvidence: false, unitId: null, text: PLAN_DUMMY })];
+  const ledgers = confirmedLedgers([{ card_id: "card-b1", eval_no: 0, status: "confirmed" }], [BIZ_ROW]);
+  const card = evCardJson(UNIT_C, ledgers);
+  const k = evKnown({ files, ledgers, planSubject: true });
+  const past = spec([[part(1, "가", "더미 절"), ["협력기업 간담회 11회·81개사 의견 수렴 완료함", "’25년 계약 83건 달성", "’25년 매출액 886억원 달성"]]]);
+  assert.deepEqual(planDoneWarnings(past, card, k), []);
+  const now = spec([[part(1, "가", "더미 절"), ["계약 92건 달성", "1:1 구매상담회 16회 운영 완료함"]]]);
+  const w = planDoneWarnings(now, card, k);
+  assert.equal(w.length, 1);
+  assert.match(w[0], /^계획 수치 완료형: 「계약 92건 달성」\(92\) \/ 「1:1 구매상담회 16회 운영 완료함」\(16\) — /);
 });

@@ -168,7 +168,7 @@ async function runReportOutlineMgWork(p: Prepared & { mg: MgDraftContext }, ai: 
       head: "all",
       sources: sourcesOf(p),
     };
-    const saved = await saveOutlineRow(supabase, card.id, year, composition, [...cleaned.warnings, ...data.notes, ...mgOverlapIssues(composition, p.mgSiblings), ...mgItemIssues(composition, p.mg.items ?? [], { evals: p.mg.evals, taskNo: p.mg.taskNo, siblings: p.mgSiblings }), ...mgCompositionIssues(composition, mgPdcaSkeleton(card.data))], modelLabel(oc), p.base);
+    const saved = await saveOutlineRow(supabase, card.id, year, composition, [...cleaned.warnings, ...data.notes, ...mgOverlapIssues(composition, p.mgSiblings), ...mgItemIssues(composition, p.mg.items ?? [], { evals: p.mg.evals, taskNo: p.mg.taskNo, siblings: p.mgSiblings, prior: p.mg.prior }), ...mgCompositionIssues(composition, mgPdcaSkeleton(card.data))], modelLabel(oc), p.base);
     if (!saved.ok) {
       if (!saved.conflict) console.error("runReportOutlineMg save", saved.message);
       return { ok: false, message: saved.conflict ? saved.message : "구성안을 저장하지 못했습니다(권한을 확인해 주세요)." };
@@ -681,7 +681,7 @@ async function runUnitReportOutline(unitId: string, sources: DraftSources | unde
       const cleaned = cleanMgComposition(oc.output, hayKey, numbers, { indicator: jp.mg.indicator, prior: jp.mg.prior, outcomes: ledgerOutcomeItems(jp.card.data, cleanLine, Infinity), files: jp.files, items: jp.mg.items, ...(jp.mg.pageMm ? { pageMm: jp.mg.pageMm } : {}) }, limits);
       const data = addMgDataBlocks(cleaned.composition, jp.mg.pages, undefined, jp.mg.pageMm ?? undefined, limits);
       const composition: Composition = { ...data.composition, memo: (memo ?? "").slice(0, 500), module: 1, head: "all", sources: unitCompositionSources(jp) };
-      const warnings = [...cleaned.warnings, ...data.notes, ...mgItemIssues(composition, jp.mg.items ?? [], { evals: jp.mg.evals, taskNo: jp.mg.taskNo }), ...mgCompositionIssues(composition, mgPdcaSkeleton(jp.card.data))];
+      const warnings = [...cleaned.warnings, ...data.notes, ...mgItemIssues(composition, jp.mg.items ?? [], { evals: jp.mg.evals, taskNo: jp.mg.taskNo, prior: jp.mg.prior }), ...mgCompositionIssues(composition, mgPdcaSkeleton(jp.card.data))];
       const saved = await saveUnitOutlineRow(jp.supabase, unitId, jp.year, composition, warnings, modelLabel(oc), jp.base);
       if (!saved.ok) {
         if (!saved.conflict) console.error("runUnitReportOutline save", saved.message);

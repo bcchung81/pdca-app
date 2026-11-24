@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import JSZip from "jszip";
+import { draftToKcaHwpx } from "../hwpx/generate.ts";
 import { KCA_GONGMUN } from "../hwpx/kca-profile.ts";
-import { gongmunOverride, pageDefOf, readPageFormat, volumeScale } from "./page-format.ts";
+import { gongmunBodyMm, gongmunOverride, pageDefOf, readPageFormat, volumeScale } from "./page-format.ts";
 
 test("판형 {}·null: 개조식 원고 덮어쓰기 없음 · 쪽 정의 없음 · 분량 환산 1", () => {
   for (const fmt of [readPageFormat({}), readPageFormat(null), readPageFormat(undefined)]) {
@@ -71,4 +73,28 @@ test("화면 그대로 쪽 정의: 용지 + 네 변 여백이 다 있을 때만"
   assert.equal(pageDefOf({ paper: { widthMm: 210, heightMm: 297 } }), undefined);
   assert.equal(pageDefOf({ paper: { widthMm: 210, heightMm: 297 }, margins: { top: 15, bottom: 15, left: 20 } }), undefined);
   assert.equal(pageDefOf({ margins: { top: 15, bottom: 15, left: 20, right: 20 } }), undefined);
+});
+
+/** 만든 HWPX 첫 구역 쪽 정의(mm, 소수 첫째 자리) — 한글은 본문을 위 + 머리말에서 시작함 */
+async function pageMarginsMm(bytes: Uint8Array): Promise<Record<string, number>> {
+  const xml = await (await JSZip.loadAsync(bytes)).file("Contents/section0.xml")!.async("string");
+  const attrs = /<hp:pagePr\b[^>]*height="(\d+)"[^>]*>\s*<hp:margin ([^>]*)\/>/.exec(xml)!;
+  const hu = (k: string) => Number(new RegExp(`\\b${k}="(\\d+)"`).exec(attrs[2])![1]);
+  const mm = (v: number) => Math.round((v * 254) / 7200) / 10;
+  return { height: mm(Number(attrs[1])), top: mm(hu("top")), header: mm(hu("header")), bottom: mm(hu("bottom")), footer: mm(hu("footer")) };
+}
+
+test("판형(위 15·머리말 15) → 개조식 원고 → 다시 읽기: 본문 시작 30mm·끝 30mm(머리말·꼬리말을 두 번 더하지 않음), 본문 높이 = gongmunBodyMm = volumeScale이 쓰는 값", async () => {
+  const fmt = readPageFormat({ paper: { name: "A4", widthMm: 210, heightMm: 297 }, margins: { top: 15, bottom: 15, left: 20, right: 20, header: 15, footer: 15 }, body: { pt: 15, lineSpacingPct: 160 } });
+  const { bytes } = await draftToKcaHwpx("# 더미 제목\n\n□ 더미 항목\n\n ㅇ 더미 사업을 운영함\n", gongmunOverride(fmt));
+  const m = await pageMarginsMm(bytes);
+  assert.equal(m.top + m.header, 30, JSON.stringify(m));
+  assert.equal(m.bottom + m.footer, 30, JSON.stringify(m));
+  assert.equal(m.height - (m.top + m.header) - (m.bottom + m.footer), gongmunBodyMm(fmt).height);
+  assert.deepEqual(gongmunBodyMm(fmt), { width: 170, height: 237 });
+  // 본문 값만 있는 판형도 KCA 여백(머리말 몫 포함)으로 본문이 잡힘 — volumeScale이 쓰는 본문과 같음
+  const bodyOnly = await draftToKcaHwpx("□ 더미 항목\n", gongmunOverride({ body: { pt: 14 } }));
+  const b = await pageMarginsMm(bodyOnly.bytes);
+  assert.equal(b.top + b.header, KCA_GONGMUN.margins.top);
+  assert.equal(b.height - (b.top + b.header) - (b.bottom + b.footer), gongmunBodyMm({ body: { pt: 14 } }).height);
 });

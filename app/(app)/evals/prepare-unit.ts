@@ -45,7 +45,7 @@ import { DRAFT_SAVE_HEADER, type DraftSaveKind } from "../../../lib/reports/draf
 import { LENS_LABEL } from "../../../lib/reports/lens.ts";
 import type { MgDraftContext } from "../../../lib/reports/mg-draft.ts";
 import { recheckMgSection } from "../../../lib/reports/mg-draft.ts";
-import type { MgLimits } from "../../../lib/reports/mg-outline.ts";
+import { type MgLimits, mgThemeIssues } from "../../../lib/reports/mg-outline.ts";
 import { type ReportSectionSpec, type ReportSource, evidenceOf, readSection, sectionContext } from "../../../lib/reports/section.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import type { DraftFile, DraftSources, Prepared, ReportDraftState } from "../reports/cards/draft-prepare.ts";
@@ -229,7 +229,7 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
     guides: { kind: guideHash(kindView?.guide), unit: guideHash(view.guide) },
   };
   // 엔진 첨부(요청 「[첨부 N]」 순서 = 재료 글 순서). kind는 AI 호출 글에 안 쓰여 card로 둠(draft-prepare.ts mgAiFiles와 같음) — 초안 근거 목록은 sources(eval)
-  const draftFiles: DraftFile[] = evDraftFiles(files).map((f) => ({ ...f, kind: "card" as const }));
+  const draftFiles: DraftFile[] = evDraftFiles(files, view.planSubject).map((f) => ({ ...f, kind: "card" as const }));
   const mode = `ev${files.length ? `+${files.length}f` : ""}+${ledgers.length}led${lens.length ? `+${lens.length}lens` : ""}`;
   return {
     ok: true,
@@ -279,7 +279,7 @@ export const fileStamp = (parserVersion: string | null, chars: number | null) =>
 /** 지표 초안 경고(엔진 점검 뒤에 붙임 — 평가내용별 분량·계획 수치 완료형·다른 사업의 숫자). 다시 점검(블록 고치기 등)도 같은 것 */
 export function unitWarnings(spec: ReportSectionSpec, p: UnitPrepared): string[] {
   const u = p.unit;
-  return [...evItemVolumeWarnings(spec, evItemPages(u.view), u.view.pagesBasis), ...planDoneWarnings(spec, p.card.data as LooseJson, u.k), ...otherItemNumberWarnings(spec, u.view, u.files, u.ledgers)];
+  return [...evItemVolumeWarnings(spec, evItemPages(u.view), u.view.pagesBasis), ...planDoneWarnings(spec, p.card.data as LooseJson, u.k), ...otherItemNumberWarnings(spec, u.view, u.files, u.ledgers), ...mgThemeIssues(spec.mg?.parts ?? [], p.mg?.prior ?? [])];
 }
 
 /** 다시 점검(숫자 대조 — 경영관리 recheckMgSection과 같은 근거) + 지표 경고 */
