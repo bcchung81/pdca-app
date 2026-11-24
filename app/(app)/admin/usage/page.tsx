@@ -345,16 +345,16 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
             <Empty title={loadError ? "AI 호출 기록을 읽지 못했습니다." : list.length === 0 ? `${periodLabel(period)} AI 호출이 없습니다.` : "조건에 맞는 AI 호출이 없습니다."} />
           ) : (
             <div className="min-w-0 overflow-x-auto">
-              <table className={`${T.table} min-w-[1230px]`}>
+              <table className={`${T.table} min-w-[1110px]`}>
                 <colgroup>
-                  <col className="w-[112px]" />
-                  <col className="w-[130px]" />
+                  <col className="w-[104px]" />
+                  <col className="w-[104px]" />
                   <col />
+                  <col className="w-[140px]" />
                   <col className="w-[150px]" />
-                  <col className="w-[170px]" />
-                  <col className="w-[250px]" />
-                  <col className="w-[96px]" />
-                  <col className="w-[96px]" />
+                  <col className="w-[230px]" />
+                  <col className="w-[84px]" />
+                  <col className="w-[80px]" />
                 </colgroup>
                 <thead>
                   <tr className={T.headRow}>
