@@ -19,10 +19,10 @@ import type { MgEngineInput, MgEngineSets } from "../../../lib/ai/run.ts";
 import type { CurrentUser } from "../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../lib/evals/access.ts";
 import { changedLines, type UnitNow } from "../../../lib/evals/changed.ts";
-import { type EvMinShape, evFillVolume, evItemVolumeWarnings, evLimits, evMinShape, evMinTableWarnings } from "../../../lib/evals/engine.ts";
+import { type EvMinShape, evFillVolume, evItemVolumeWarnings, evLimits, evMinShape, evMinTableWarnings, evTitleTimingWarnings } from "../../../lib/evals/engine.ts";
 import { guideHash } from "../../../lib/evals/guide.ts";
 import { EVAL_YEAR, type EvalKind, evalKindOfUnit } from "../../../lib/evals/kinds.ts";
-import { type EvFile, type EvKnown, evBuild, evKnown } from "../../../lib/evals/known.ts";
+import { type EvFile, type EvKnown, evBuild, evKnown, evYearSources } from "../../../lib/evals/known.ts";
 import { evalLens } from "../../../lib/evals/lens.ts";
 import type { EvalLedgerRow } from "../../../lib/evals/match.ts";
 import { evDraftFiles, evMaterials, evOrderFiles, evVolumeItems } from "../../../lib/evals/materials.ts";
@@ -278,10 +278,10 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
 /** 자료 파일의 읽은 판(spec.sources stamp — 판 + 읽은 글자 수, 「집필 뒤 재료가 바뀜」이 지금 행과 대조) */
 export const fileStamp = (parserVersion: string | null, chars: number | null) => `${parserVersion ?? ""}#${chars ?? ""}`;
 
-/** 지표 초안 경고(엔진 점검 뒤에 붙임 — 평가내용별 분량·최소 짜임 표(1쪽 이하 지표)·계획 수치 완료형(계획 파일·원장 목표)·다른 사업의 숫자). 다시 점검(블록 고치기 등)도 같은 것 */
+/** 지표 초안 경고(엔진 점검 뒤에 붙임 — 평가내용별 분량·최소 짜임 표(1쪽 이하 지표)·계획 수치 완료형(계획 파일·원장 목표)·다른 사업의 숫자·제목 수치 시점). 다시 점검(블록 고치기 등)도 같은 것 */
 export function unitWarnings(spec: ReportSectionSpec, p: UnitPrepared): string[] {
   const u = p.unit;
-  return [...evItemVolumeWarnings(spec, evItemPages(u.view), u.view.pagesBasis), ...(u.min ? evMinTableWarnings(spec) : []), ...planDoneWarnings(spec, p.card.data as LooseJson, u.k), ...ledgerTargetDoneWarnings(spec, u.k), ...otherItemNumberWarnings(spec, u.view, u.files, u.ledgers), ...mgThemeIssues(spec.mg?.parts ?? [], p.mg?.prior ?? [])];
+  return [...evItemVolumeWarnings(spec, evItemPages(u.view), u.view.pagesBasis), ...(u.min ? evMinTableWarnings(spec) : []), ...planDoneWarnings(spec, p.card.data as LooseJson, u.k), ...ledgerTargetDoneWarnings(spec, u.k), ...otherItemNumberWarnings(spec, u.view, u.files, u.ledgers), ...mgThemeIssues(spec.mg?.parts ?? [], p.mg?.prior ?? []), ...evTitleTimingWarnings(spec, evYearSources({ files: u.files, ledgers: u.ledgers }), p.card.data as LooseJson)];
 }
 
 /** 다시 점검(숫자 대조 — 경영관리 recheckMgSection과 같은 근거) + 지표 경고 */

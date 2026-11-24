@@ -78,10 +78,10 @@ test("화면 그대로 쪽 정의: 용지 + 네 변 여백이 다 있을 때만"
 /** 만든 HWPX 첫 구역 쪽 정의(mm, 소수 첫째 자리) — 한글은 본문을 위 + 머리말에서 시작함 */
 async function pageMarginsMm(bytes: Uint8Array): Promise<Record<string, number>> {
   const xml = await (await JSZip.loadAsync(bytes)).file("Contents/section0.xml")!.async("string");
-  const attrs = /<hp:pagePr\b[^>]*height="(\d+)"[^>]*>\s*<hp:margin ([^>]*)\/>/.exec(xml)!;
-  const hu = (k: string) => Number(new RegExp(`\\b${k}="(\\d+)"`).exec(attrs[2])![1]);
+  const attrs = /<hp:pagePr\b[^>]*width="(\d+)"[^>]*height="(\d+)"[^>]*>\s*<hp:margin ([^>]*)\/>/.exec(xml)!;
+  const hu = (k: string) => Number(new RegExp(`\\b${k}="(\\d+)"`).exec(attrs[3])![1]);
   const mm = (v: number) => Math.round((v * 254) / 7200) / 10;
-  return { height: mm(Number(attrs[1])), top: mm(hu("top")), header: mm(hu("header")), bottom: mm(hu("bottom")), footer: mm(hu("footer")) };
+  return { width: mm(Number(attrs[1])), height: mm(Number(attrs[2])), top: mm(hu("top")), header: mm(hu("header")), bottom: mm(hu("bottom")), footer: mm(hu("footer")), left: mm(hu("left")), right: mm(hu("right")) };
 }
 
 test("판형(위 15·머리말 15) → 개조식 원고 → 다시 읽기: 본문 시작 30mm·끝 30mm(머리말·꼬리말을 두 번 더하지 않음), 본문 높이 = gongmunBodyMm = volumeScale이 쓰는 값", async () => {
@@ -97,4 +97,29 @@ test("판형(위 15·머리말 15) → 개조식 원고 → 다시 읽기: 본�
   const b = await pageMarginsMm(bodyOnly.bytes);
   assert.equal(b.top + b.header, KCA_GONGMUN.margins.top);
   assert.equal(b.height - (b.top + b.header) - (b.bottom + b.footer), gongmunBodyMm({ body: { pt: 14 } }).height);
+});
+
+test("판형 용지 216×303 → 개조식 원고 → 다시 읽기: 용지 216×303mm(kordoc은 늘 A4), 본문 폭·높이 = gongmunBodyMm(2026-11-24 기관장평가 표본)", async () => {
+  const fmt = readPageFormat({ paper: { name: "216×303", widthMm: 216, heightMm: 303 }, margins: { top: 11, bottom: 11, left: 22, right: 22, header: 14, footer: 10 } });
+  assert.deepEqual(gongmunOverride(fmt)?.paper, { widthMm: 216, heightMm: 303 });
+  const { bytes } = await draftToKcaHwpx("# 더미 제목\n\n□ 더미 항목\n\n ㅇ 더미 사업을 운영함\n", gongmunOverride(fmt));
+  const m = await pageMarginsMm(bytes);
+  assert.equal(m.width, 216, JSON.stringify(m));
+  assert.equal(m.height, 303, JSON.stringify(m));
+  const body = gongmunBodyMm(fmt);
+  assert.deepEqual(body, { width: 172, height: 257 }); // 2025 제출본 판면 어림 172×257mm와 같음
+  assert.equal(Math.round((m.width - m.left - m.right) * 10) / 10, body.width);
+  assert.equal(Math.round((m.height - (m.top + m.header) - (m.bottom + m.footer)) * 10) / 10, body.height);
+  // 용지만 있는 판형도 용지를 고침(여백·글자는 KCA 양식 그대로)
+  const only = await pageMarginsMm((await draftToKcaHwpx("□ 더미 항목\n", gongmunOverride({ paper: { widthMm: 216, heightMm: 303 } }))).bytes);
+  assert.deepEqual([only.width, only.height, only.top + only.header], [216, 303, KCA_GONGMUN.margins.top]);
+});
+
+test("판형 용지가 없거나 A4면 개조식 원고 바이트가 지금과 같음(경영관리·주요사업 기본 경로·A4 판형)", async () => {
+  const md = "# 더미 제목\n\n□ 더미 항목\n\n ㅇ 더미 사업을 운영함\n";
+  const base = (await draftToKcaHwpx(md)).bytes;
+  assert.deepEqual((await draftToKcaHwpx(md, gongmunOverride({}))).bytes, base);
+  assert.deepEqual((await draftToKcaHwpx(md, gongmunOverride({ paper: { name: "A4", widthMm: 210, heightMm: 297 } }))).bytes, base);
+  const withBody = { margins: { top: 15, bottom: 15, left: 20, right: 20 }, body: { pt: 14 } };
+  assert.deepEqual((await draftToKcaHwpx(md, gongmunOverride({ ...withBody, paper: { widthMm: 210, heightMm: 297 } }))).bytes, (await draftToKcaHwpx(md, gongmunOverride(withBody))).bytes);
 });

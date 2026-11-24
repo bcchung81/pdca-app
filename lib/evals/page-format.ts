@@ -39,8 +39,9 @@ export function readPageFormat(json: unknown): PageFormat {
 /** 용지 이름 → 크기(mm). 회신 「판형」 칸이 「A4」로 시작할 때만 씀(reply-xlsx.ts) */
 export const PAPER_MM = { A4: { widthMm: 210, heightMm: 297 } } as const;
 
-/** 개조식 원고(draftToKcaHwpx)에 덮을 값 — 키 이름은 KCA_GONGMUN과 같음(refPt만 새 칸: 참고 글자 크기) */
+/** 개조식 원고(draftToKcaHwpx)에 덮을 값 — 키 이름은 KCA_GONGMUN과 같음(refPt만 새 칸: 참고 글자 크기, paper만 새 칸: 용지 — kordoc 옵션에 없어 생성 뒤 쪽 정의를 고침) */
 export interface GongmunOverride {
+  paper?: { widthMm: number; heightMm: number };
   margins?: { top: number; bottom: number; left: number; right: number };
   bodyPt?: number;
   lineSpacing?: number;
@@ -53,10 +54,12 @@ const has = (o: object | undefined) => !!o && Object.values(o).some((v) => v !==
  * 판형 → 개조식 원고 덮어쓰기. 값이 하나도 없으면 undefined(= KCA_GONGMUN 그대로).
  * 여백은 KCA_GONGMUN과 같은 셈: 머리말 배너를 옮기지 않으므로 위 = 위 여백 + 머리말, 아래 = 아래 여백 + 꼬리말(kca-profile.ts 주석).
  * 이 값을 받은 개조식 원고는 쪽 정의의 머리말·꼬리말을 0으로 둬(generate.ts withoutHeaderFooter — kordoc이 넣는 12.7mm를 또 더하지 않음) 본문 시작 = 위 여백 + 머리말.
- * 판형에 없는 변은 KCA_GONGMUN 값을 씀(kordoc 옵션은 네 변을 다 받음)
+ * 판형에 없는 변은 KCA_GONGMUN 값을 씀(kordoc 옵션은 네 변을 다 받음).
+ * 용지(paper)는 kordoc 옵션에 칸이 없어(늘 A4) 생성 뒤 쪽 정의의 폭·높이를 고침(generate.ts — 2026-11-24 표본: 216×303 판형이 A4로 나왔음). gongmunBodyMm과 같은 용지
  */
 export function gongmunOverride(fmt: PageFormat): GongmunOverride | undefined {
   const out: GongmunOverride = {};
+  if (fmt.paper) out.paper = { widthMm: fmt.paper.widthMm, heightMm: fmt.paper.heightMm };
   const m = fmt.margins;
   if (m && [m.top, m.bottom, m.left, m.right].some((v) => v !== undefined)) {
     const k = KCA_GONGMUN.margins;

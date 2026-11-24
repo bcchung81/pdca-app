@@ -555,7 +555,7 @@ test("평가구분 지표 초안(-ev, 2026-11-23): 경영관리 절 전부 + 평
       assert.doesNotMatch(own, /KCA|동반성장|기관장평가|과제번호/, `${feature}/${name}`);
     }
   // 새 판(평가구분 폴더 또는 끼운 경영관리·공용 조각을 고치면 바뀜 — 기존 판 고정 시험은 그대로)
-  assert.equal(dr.version, "report-draft-ev@14d3630f");
-  assert.equal(reportOutlinePromptsEv().prompts.version, "report-outline-ev@ee24aff2");
+  assert.equal(dr.version, "report-draft-ev@42cbea7d");
+  assert.equal(reportOutlinePromptsEv().prompts.version, "report-outline-ev@01d6c976");
   assert.equal(reportBlockPromptsEv().prompts.version, "report-block-ev@2e508727");
 });

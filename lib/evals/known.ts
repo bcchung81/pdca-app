@@ -78,6 +78,20 @@ export function evBuild(x: {
   return { known: evEngineKnown(evKnown({ files: x.files, ledgers, planSubject: x.unit.planSubject })), card: evCardJson(x.unit, ledgers) };
 }
 
+/** 전년 자료 종류(④ 전년 보고서 ⑤ 전년 평가 결과 ⑥ 실사 질의응답 — 실사는 지난 평가 때 답변이라 그 값은 전년 이전 시점). 근거 칸과 관계없이 시점만 가름 */
+export const EV_PRIOR_DOC_TYPES: readonly number[] = [4, 5, 6];
+
+/**
+ * 숫자의 시점 출처 두 벌(제목 수치 시점 경고 — engine.ts evTitleTimingWarnings): prior = 전년 자료 종류(EV_PRIOR_DOC_TYPES) 파일 글,
+ * other = 그 밖의 파일 글(실적·계획·지침·타 기관 — 근거 여부와 관계없이) + 확정 매칭 원장 글 전부(목표·기대성과 칸 포함 — inspectionCardText).
+ * other에도 있는 숫자는 출처를 가를 수 없어 경고하지 않음(오탐 줄이기). 지표 재료 카드는 부르는 쪽이 따로 넘김
+ */
+export function evYearSources(x: { files: readonly EvFile[]; ledgers: ReadonlyArray<{ data: LooseJson }> }): { prior: string; other: string } {
+  const prior = x.files.filter((f) => EV_PRIOR_DOC_TYPES.includes(f.docType));
+  const other = x.files.filter((f) => !EV_PRIOR_DOC_TYPES.includes(f.docType));
+  return { prior: prior.map((f) => f.text).join("\n"), other: [...other.map((f) => f.text), ...x.ledgers.map((l) => inspectionCardText(l.data ?? {}))].join("\n") };
+}
+
 /**
  * 엔진 숫자 대조에 넘기는 근거 글(Prepared.known 자리) = 근거 + 목표 근거 — 계획 평가 지표의 목표 숫자를 「없는 숫자」로 칠하지 않음(대신 plan-check.ts가 완료형을 봄).
  * 원장 목표 근거(ledgerTargets)는 넣지 않음 — 지표 재료 카드(evCardJson)에 표지 줄로 있어 엔진이 카드 숫자로 셈(만들 때·다시 셀 때 모두 evBuild의 card)

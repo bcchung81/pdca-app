@@ -63,6 +63,7 @@ export const WARNING_HEADS: Readonly<Record<string, WarningLevel>> = {
   "번호 일치": "info", // ⑰ 개요 칸 번호·키워드 ↔ 뒤 갈래 행, ④ 말풍선 ↔ 해법 행, ① 단계 이름 ↔ 세부 실적 이름(lib/reports/branch-checks.ts numberLinkWarnings, 2026-11-09 P2 C1)
   "갈래 수": "info", // ⑱ 원인 칸 수·조치 표 행 수·추진성과 갈래 수가 다름(lib/reports/branch-checks.ts branchCountWarning, 2026-11-09 P2 C2)
   "제목 수치": "info", // 소항목·블록 제목의 수치가 본문·추진성과에 한 번도 안 나옴(lib/reports/writing-checks.ts titleFigureWarning, 2026-11-09 P6 C4)
+  "제목 수치 시점": "info", // 평가구분 지표: 대주제·절·블록 제목의 숫자가 전년 자료에만 있는데 시점 표기가 없음(lib/evals/engine.ts evTitleTimingWarnings, 2026-11-24)
   "비교 기준": "info", // 수치는 있는데 비교 기준(전년·기존·목표·대비·→ 등)이 없는 추진성과 줄이 둘 이상(lib/reports/writing-checks.ts compareBaseWarning, 2026-11-09 P6 C5)
   "과장 낱말": "info", // 최초·최고·역대·유일·근절·제로·무재해·전무가 근거 글에 없음(lib/reports/writing-checks.ts hypeWordWarning, 2026-11-09 P6 C7)
   "AI 기준선": "info", // AI 성과 줄(AX 전환형이면 수치 있는 추진성과 줄 전부)에 기준선이 없음(lib/reports/writing-checks.ts aiBaselineWarning, 2026-11-09 P6 C8)

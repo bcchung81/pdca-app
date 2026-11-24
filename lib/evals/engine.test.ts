@@ -15,7 +15,8 @@ import type { ReportSectionSpec } from "../reports/section.ts";
 import { warningLevel } from "../reports/warning-levels.ts";
 import type { BlockOutput } from "../reports/blocks.ts";
 import { type MgFillInput, acceptFill, mgFillReasons, pickFillTargets } from "../reports/mg-fill.ts";
-import { EV_MIN_PAGES, evFillVolume, evItemVolumeWarnings, evLimits, evMinShape, evMinTableWarnings, evPageMm } from "./engine.ts";
+import { EV_MIN_PAGES, evFillVolume, evItemVolumeWarnings, evLimits, evMinShape, evMinTableWarnings, evPageMm, evTitleTimingWarnings } from "./engine.ts";
+import { evYearSources } from "./known.ts";
 import { volumeScale } from "./page-format.ts";
 
 const part = (evalNo: number, themeNo: number): MgPart => ({ key: `${evalNo}.${themeNo}.0`, evalNo, evalTitle: `평가내용 ${evalNo}`, themeNo, themeTitle: `대주제 ${themeNo}`, mark: "", title: "", story: "", why: "" });
@@ -294,4 +295,33 @@ test("전체 분량 경고 중복(2026-11-24 표본 SG-9): 쪽 있는 평가내�
   const left = vol(recheckMgSection(s, card, "", undefined, undefined, { volume: evFillVolume(under, "규정") }).warnings);
   assert.equal(left.length, 1);
   assert.match(left[0], /근거가 있으면 블록·칸을 보태 주세요/);
+});
+
+/** 대주제 1개 + 절 「가.」 하나(절 제목·블록 제목을 받음) */
+function titled(themeTitle: string, title: string, blockTitle = ""): ReportSectionSpec {
+  const p: MgPart = { ...part(1, 1), key: "1.1.가", themeTitle, mark: "가", title };
+  return { ...headOnly([p]), blocks: [{ ...bullets(1), title: blockTitle }], mg: { indicator: "더미 지표", parts: [p], at: [p.key] } };
+}
+const file = (docType: number, text: string) => ({ id: `f${docType}`, name: "더미.hwpx", text, docType, isEvidence: true, scanned: false, unitId: "SG-1" });
+
+test("제목 수치 시점(2026-11-24 기관장평가 표본 CE-2): 전년 자료에만 있는 숫자가 시점 없는 제목에 들면 참고 경고 — 시점·목표 표시가 있거나 출처를 가를 수 없으면 없음", () => {
+  const src = evYearSources({ files: [file(4, "더미 영업이익 △30.3억원 적자에서 5.3억원 흑자 전환"), file(6, "더미 답변: 제언 33건 중 35건 · 참여 128명 · 실적 41건"), file(1, "’26년 더미 실적 41건")], ledgers: [{ data: { title: "더미 과제 참여 128명" } }] });
+  // 전년 보고서 값 → 경고(절 제목)
+  const w = evTitleTimingWarnings(titled("더미 대주제", "비상경영으로 영업이익 △30.3억원 적자에서 5.3억원 흑자 전환"), src, {});
+  assert.equal(w.length, 1, JSON.stringify(w));
+  assert.match(w[0], /^제목 수치 시점: \[절\] 「가\. 비상경영으로 .*」의 30\.3·5\.3 — /);
+  assert.equal(warningLevel(w[0]), "info");
+  // 대주제·블록 제목도 봄, 실사 답변(⑥)도 전년 자료
+  const w2 = evTitleTimingWarnings(titled("더미 제언 35건 반영", "더미 운영", "제언 33건 처리"), src, {});
+  assert.match(w2[0], /\[대주제\] 「더미 제언 35건 반영」의 35 \/ \[블록\] 「제언 33건 처리」의 33/);
+  // 시점 표기(’25년·2025년·전년)나 목표 표시가 있으면 없음
+  for (const t of ["’25년 영업이익 5.3억원 흑자 전환", "2025년 영업이익 5.3억원 흑자 전환", "전년 영업이익 5.3억원 흑자 전환", "영업이익 5.3억원 흑자 목표"]) assert.deepEqual(evTitleTimingWarnings(titled("더미 대주제", t), src, {}), [], t);
+  // 출처를 가를 수 없으면 없음: 올해 실적 파일·원장에도 있음 / 어느 자료에도 없음 / 지표 재료 카드에 있음 / 전년 자료가 없음
+  const both = evYearSources({ files: [file(4, "더미 5.3억원"), file(1, "’26.8 더미 5.3억원")], ledgers: [] });
+  assert.deepEqual(evTitleTimingWarnings(titled("더미 대주제", "더미 5.3억원 흑자"), both, {}), []);
+  assert.deepEqual(evTitleTimingWarnings(titled("더미 대주제", "참여 128명·실적 41건·더미 77건"), src, {}), [], "원장·올해 파일에 있거나 어디에도 없는 숫자");
+  assert.deepEqual(evTitleTimingWarnings(titled("더미 대주제", "더미 5.3억원 흑자"), src, { title: "더미 재료 5.3억원" }), [], "재료 카드에 있음");
+  assert.deepEqual(evTitleTimingWarnings(titled("더미 대주제", "더미 5.3억원 흑자"), evYearSources({ files: [file(1, "더미 5.3억원")], ledgers: [] }), {}), []);
+  // 【확인】 자리표시 속 숫자는 안 봄
+  assert.deepEqual(evTitleTimingWarnings(titled("더미 대주제", "더미 흑자 【확인: 5.3억원】"), src, {}), []);
 });

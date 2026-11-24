@@ -4,7 +4,7 @@ import { knownNumbers } from "../reports/section.ts";
 import { headOnly, recheckMgSection } from "../reports/mg-draft.ts";
 import type { UnitKnownBuild } from "../reports/draft-recount-queries.ts";
 import { BIZ_ROW, UNIT_C, file } from "./fixtures/ev-dummy.ts";
-import { evBuild, evEngineKnown, evKnown, evNumberEvidence, evPlanTarget } from "./known.ts";
+import { EV_PRIOR_DOC_TYPES, evBuild, evEngineKnown, evKnown, evNumberEvidence, evPlanTarget, evYearSources } from "./known.ts";
 import { confirmedLedgers, evCardJson } from "./unit-card.ts";
 
 const FILES = [
@@ -91,4 +91,12 @@ test("목표 자리에 쓴 원장 목표값은 없는 숫자 아님(2026-11-24 �
   const unknown = recheckMgSection(spec, made.card, made.known).unknownNumbers;
   assert.deepEqual(unknown, ["777"]);
   assert.deepEqual(recheckMgSection(spec, again.card, again.known).unknownNumbers, unknown);
+});
+
+test("숫자 시점 출처(evYearSources — 제목 수치 시점 경고, 2026-11-24): ④ 전년 보고서·⑤ 전년 평가 결과·⑥ 실사 질의응답은 근거 칸과 관계없이 전년, 나머지 파일·원장 글 전부는 그 밖", () => {
+  assert.deepEqual(EV_PRIOR_DOC_TYPES, [4, 5, 6]);
+  const f = (docType: number, text: string, isEvidence = true) => ({ id: `f${docType}`, name: "더미", text, docType, isEvidence, scanned: false, unitId: null });
+  const s = evYearSources({ files: [f(1, "실적 11"), f(2, "지침 22", false), f(3, "계획 33", false), f(4, "전년 44"), f(5, "평가 55", false), f(6, "실사 66", false), f(7, "타 기관 77", false)], ledgers: [{ data: { title: "원장 88" } }] });
+  for (const t of ["전년 44", "평가 55", "실사 66"]) assert.ok(s.prior.includes(t), t);
+  for (const t of ["실적 11", "지침 22", "계획 33", "타 기관 77", "원장 88"]) assert.ok(s.other.includes(t) && !s.prior.includes(t), t);
 });

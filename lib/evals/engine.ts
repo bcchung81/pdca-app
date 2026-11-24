@@ -2,13 +2,15 @@
 // 경영관리 상수(MG_LIMITS·MG_FILL·MG_VOLUME·LENS_LIMITS)는 그대로 두고 평가구분 값만 여기 둡니다 — 엔진 함수는 이 값을 맨 뒤 인자로 받고, 안 주면 지금 동작.
 // 계획 docs/plan/동반성장-비계량-구현계획-2026-11-23.md §4.2(분량 환산)·§4.7(P3 상한·B19① 평가내용별 쪽)·§4.8(1쪽 최소 짜임).
 
+import type { LooseJson } from "../loose-json.ts";
+import { stripNeeds } from "../reports/actuals.ts";
 import { type Block, isGridTable, isLadderTable, resultHeads } from "../reports/blocks.ts";
 import { mgSpecHeight } from "../reports/business-layout.ts";
 import { PAGE_MM, blockRooms, bodyLayout, figuresWidth, slotOf, tableColsMm } from "../reports/fit.ts";
 import { MG_VOLUME_BAND } from "../reports/mg-draft.ts";
 import type { FillVolume } from "../reports/mg-fill.ts";
 import { MG_LIMITS, type MgLimits } from "../reports/mg-outline.ts";
-import type { ReportSectionSpec } from "../reports/section.ts";
+import { type ReportSectionSpec, knownNumbers, numberTokens } from "../reports/section.ts";
 import { type PageFormat, volumeScale } from "./page-format.ts";
 
 /**
@@ -166,4 +168,44 @@ export function evMinTableWarnings(spec: ReportSectionSpec): string[] {
     if (why) out.push(`최소 짜임 표: ${b.label ? `[${b.label}] ` : ""}${why} — 1쪽 이하 지표는 표를 ${EV_MIN_TABLE_COLS}열까지, 칸 글을 한 줄 안팎으로 둡니다. 열이나 칸 글을 줄여 주세요(불릿 블록으로 바꿔도 됨).`);
   });
   return out;
+}
+
+/** 제목이 숫자의 시점을 밝혔나: 연도 표기(’25·‘24년 上·2025년·2025.)·전년·작년·지난해 또는 목표·계획·예상·전망 표시(목표로 밝힌 숫자) */
+const TITLE_TIME = /[’'‘`]\s?\d{2}(?!\d)|20\d{2}\s*(?:년|\.)|전년|작년|지난해|목표|계획|예상|전망/;
+/** 제목 수치 시점 경고 하나에 보이는 곳 수 */
+const TITLE_TIME_SHOWN = 3;
+
+const numKey = (t: string) => t.replace(/,/g, "").replace(/\s+/g, "").replace(/퍼센트/, "%");
+/** 숫자 모음(knownNumbers — 끝 %·배를 뗀 꼴도 들어 있음)에 이 숫자가 있나 */
+const hasNum = (s: Set<string>, t: string) => s.has(numKey(t)) || s.has(numKey(t).replace(/(%|배)$/, ""));
+const clipTitle = (s: string, n = 36) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+/**
+ * 제목 수치 시점(평가구분 지표만, 2026-11-24 기관장평가 표본 CE-2 「영업이익 △30.3억원 적자에서 5.3억원 흑자 전환」 — 전년 보고서 값이 올해 성과처럼 보였음):
+ * 대주제·절·블록 제목의 숫자 중 전년 자료(src.prior — known.ts evYearSources)에만 있고 그 밖의 재료(src.other·지표 재료 카드)에는 없는 숫자가
+ * 시점 표기(TITLE_TIME) 없는 제목에 들면 한 줄(곳 3개까지). 어느 쪽에도 없거나 둘 다에 있는 숫자는 출처를 가를 수 없어 경고하지 않음. 경고만(글을 바꾸지 않음)
+ */
+export function evTitleTimingWarnings(spec: ReportSectionSpec, src: { prior: string; other: string }, card: LooseJson): string[] {
+  if (!src.prior.trim()) return [];
+  const prior = knownNumbers({}, src.prior);
+  const other = knownNumbers(card, src.other);
+  const titles: Array<{ where: string; text: string }> = [];
+  const themes = new Set<string>();
+  for (const p of spec.mg?.parts ?? []) {
+    const theme = `${p.evalNo}.${p.themeNo}`;
+    if (!themes.has(theme) && p.themeTitle.trim()) titles.push({ where: "대주제", text: p.themeTitle });
+    themes.add(theme);
+    if (p.mark && p.title.trim()) titles.push({ where: "절", text: `${p.mark}. ${p.title}` });
+  }
+  for (const b of spec.blocks ?? []) if (b.title.trim()) titles.push({ where: "블록", text: b.title });
+  const hits: string[] = [];
+  for (const t of titles) {
+    const text = stripNeeds(t.text);
+    if (TITLE_TIME.test(text)) continue;
+    const figs = [...new Set(numberTokens(text).filter((n) => hasNum(prior, n) && !hasNum(other, n)))];
+    if (figs.length) hits.push(`[${t.where}] 「${clipTitle(t.text.trim())}」의 ${figs.join("·")}`);
+  }
+  if (!hits.length) return [];
+  const more = hits.length > TITLE_TIME_SHOWN ? ` 외 ${hits.length - TITLE_TIME_SHOWN}곳` : "";
+  return [`제목 수치 시점: ${hits.slice(0, TITLE_TIME_SHOWN).join(" / ")}${more} — 전년 자료(전년 보고서·평가 결과·실사 답변)에만 있는 값입니다 — 전년 값이면 시점(’25년 등)을 붙이거나 제목에서 빼 주세요.`];
 }
