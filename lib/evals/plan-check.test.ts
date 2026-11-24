@@ -6,7 +6,7 @@ import type { MgPart } from "../reports/mg-types.ts";
 import { warningLevel } from "../reports/warning-levels.ts";
 import { BIZ_ROW, MG_ROW, UNIT_C, UNIT_P, file } from "./fixtures/ev-dummy.ts";
 import { evKnown } from "./known.ts";
-import { endsDone, otherItemNumberWarnings, planDoneWarnings, planTargetText } from "./plan-check.ts";
+import { endsDone, ledgerTargetDoneWarnings, otherItemNumberWarnings, planDoneWarnings, planTargetText } from "./plan-check.ts";
 import { confirmedLedgers, evCardJson } from "./unit-card.ts";
 
 const part = (evalNo: number, mark: string, title: string): MgPart => ({ key: `${evalNo}.1.${mark}`, evalNo, evalTitle: "", themeNo: 1, themeTitle: "대주제", mark, title, story: "", why: "" });
@@ -83,4 +83,22 @@ test("계획 수치 완료형(결함 4): 계획서 안 지난 실적을 완료�
   const w = planDoneWarnings(now, card, k);
   assert.equal(w.length, 1);
   assert.match(w[0], /^계획 수치 완료형: 「계약 92건 달성」\(92\) \/ 「1:1 구매상담회 16회 운영 완료함」\(16\) — /);
+});
+
+test("원장 목표 완료형(2026-11-24 결정): 모든 지표에서 원장 목표(추진성과 정량 칸·계량지표 목표 칸)에만 있는 숫자를 완료형으로 쓰면 「계획 수치 완료형」 참고 경고 — 목표로 밝히거나 실적 자료에 있으면 없음", () => {
+  const data = { ...(BIZ_ROW.data as Record<string, unknown>), kpi: { rows: [{ name: "더미 신규고용", nameRaw: "더미 신규고용", unit: "명", prev: "210명", target: "229명" }] }, outcome: { quantitative: ["∙ 더미 평균 매출액 22억원(2%↑)", "∙ 더미 상담액 200만불"], qualitative: [] } };
+  const ledgers = confirmedLedgers([{ card_id: "card-b1", eval_no: 0, status: "confirmed" }], [{ ...BIZ_ROW, data }]);
+  const card = evCardJson(UNIT_C, ledgers);
+  const k = evKnown({ files: [file({ id: "act", text: "실적 집계 상담액 200만불" })], ledgers, planSubject: false });
+  assert.equal(UNIT_C.planSubject, false, "계획 평가 지표가 아니어도 봄");
+  const good = spec([[part(1, "가", "더미 절"), ["’26년 평균 매출액 22억원을 목표로 설정", "신규고용 목표 229명 대비 추진", "상담액 200만불 달성", "전년 신규고용 210명 달성"]]]);
+  assert.deepEqual(ledgerTargetDoneWarnings(good, k), []);
+  const bad = spec([[part(1, "가", "더미 절"), ["평균 매출액 22억원 달성", "신규고용 229명으로 증가"]]]);
+  const w = ledgerTargetDoneWarnings(bad, k);
+  assert.equal(w.length, 1);
+  assert.match(w[0], /^계획 수치 완료형: 「평균 매출액 22억원 달성」\(22\) \/ 「신규고용 229명으로 증가」\(229\) — 과제 원장 추진성과/);
+  assert.equal(warningLevel(w[0]), "info");
+  // 계획 파일 점검은 그대로 planSubject만(원장 목표는 지표 재료 카드 숫자라 계획 파일 점검의 실적 모음에 들어 있음)
+  assert.deepEqual(planDoneWarnings(bad, card, k), []);
+  assert.deepEqual(ledgerTargetDoneWarnings(bad, { known: "", ledgerTargets: "" }), [], "원장 목표가 없으면 빈 목록");
 });

@@ -19,7 +19,7 @@ import type { MgEngineInput, MgEngineSets } from "../../../lib/ai/run.ts";
 import type { CurrentUser } from "../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../lib/evals/access.ts";
 import { changedLines, type UnitNow } from "../../../lib/evals/changed.ts";
-import { type EvMinShape, evItemVolumeWarnings, evLimits, evMinShape } from "../../../lib/evals/engine.ts";
+import { type EvMinShape, evFillVolume, evItemVolumeWarnings, evLimits, evMinShape } from "../../../lib/evals/engine.ts";
 import { guideHash } from "../../../lib/evals/guide.ts";
 import { EVAL_YEAR, type EvalKind, evalKindOfUnit } from "../../../lib/evals/kinds.ts";
 import { type EvFile, type EvKnown, evBuild, evKnown } from "../../../lib/evals/known.ts";
@@ -27,10 +27,10 @@ import { evalLens } from "../../../lib/evals/lens.ts";
 import type { EvalLedgerRow } from "../../../lib/evals/match.ts";
 import { evDraftFiles, evMaterials, evOrderFiles } from "../../../lib/evals/materials.ts";
 import type { PageFormat } from "../../../lib/evals/page-format.ts";
-import { otherItemNumberWarnings, planDoneWarnings } from "../../../lib/evals/plan-check.ts";
+import { ledgerTargetDoneWarnings, otherItemNumberWarnings, planDoneWarnings } from "../../../lib/evals/plan-check.ts";
 import { type KindSettingsDbRow, type UnitSettingsDbRow, type UnitSettingsView, toKindView, toUnitView } from "../../../lib/evals/settings.ts";
 import { subjectOf, unitModePattern, unitMode } from "../../../lib/evals/subject.ts";
-import { type EvLedger, type EvalMatchRow, confirmedLedgers, evActuals, evCardJson, evContext, evItemPages, evThemeCount, missingLedgers } from "../../../lib/evals/unit-card.ts";
+import { type EvLedger, type EvalMatchRow, confirmedLedgers, evActuals, evCardJson, evContext, evItemPages, evThemeCount, missingLedgers, readLedgerTag } from "../../../lib/evals/unit-card.ts";
 import { isoDay } from "../../../lib/format.ts";
 import type { KnowledgeBundle } from "../../../lib/knowledge/bundle.ts";
 import type { LooseJson } from "../../../lib/loose-json.ts";
@@ -209,7 +209,8 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
   // 엔진 입력(lib/evals/unit-card.ts·lens.ts·materials.ts·engine.ts — 회차 3 창 C 순서)
   const made = evBuild({ unit: view, files, ledgers });
   const card = made.card;
-  const mg = evContext({ unit: view, ledgers, format });
+  // 추진성과 원장 보강은 그 평가내용 줄만·표지 걷기(readLedgerTag), 전체 분량 경고는 보강 목표와 같은 셈(evFillVolume — 절이 선 평가내용만)
+  const mg: MgDraftContext = { ...evContext({ unit: view, ledgers, format }), ledgerTag: readLedgerTag, volume: evFillVolume(evItemPages(view), view.pagesBasis) };
   const actuals = evActuals(ledgers, isoDay(), view.itemMode);
   const lens = evalLens({ ...view, findings: row.findings }, { findings: (kindRow?.meta as { findings?: unknown } | null)?.findings });
   const k = evKnown({ files, ledgers, lens, planSubject: view.planSubject });
@@ -276,15 +277,15 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
 /** 자료 파일의 읽은 판(spec.sources stamp — 판 + 읽은 글자 수, 「집필 뒤 재료가 바뀜」이 지금 행과 대조) */
 export const fileStamp = (parserVersion: string | null, chars: number | null) => `${parserVersion ?? ""}#${chars ?? ""}`;
 
-/** 지표 초안 경고(엔진 점검 뒤에 붙임 — 평가내용별 분량·계획 수치 완료형·다른 사업의 숫자). 다시 점검(블록 고치기 등)도 같은 것 */
+/** 지표 초안 경고(엔진 점검 뒤에 붙임 — 평가내용별 분량·계획 수치 완료형(계획 파일·원장 목표)·다른 사업의 숫자). 다시 점검(블록 고치기 등)도 같은 것 */
 export function unitWarnings(spec: ReportSectionSpec, p: UnitPrepared): string[] {
   const u = p.unit;
-  return [...evItemVolumeWarnings(spec, evItemPages(u.view), u.view.pagesBasis), ...planDoneWarnings(spec, p.card.data as LooseJson, u.k), ...otherItemNumberWarnings(spec, u.view, u.files, u.ledgers), ...mgThemeIssues(spec.mg?.parts ?? [], p.mg?.prior ?? [])];
+  return [...evItemVolumeWarnings(spec, evItemPages(u.view), u.view.pagesBasis), ...planDoneWarnings(spec, p.card.data as LooseJson, u.k), ...ledgerTargetDoneWarnings(spec, u.k), ...otherItemNumberWarnings(spec, u.view, u.files, u.ledgers), ...mgThemeIssues(spec.mg?.parts ?? [], p.mg?.prior ?? [])];
 }
 
 /** 다시 점검(숫자 대조 — 경영관리 recheckMgSection과 같은 근거) + 지표 경고 */
 export function unitRecheck(p: UnitPrepared, spec: ReportSectionSpec): { spec: ReportSectionSpec; unknownNumbers: string[]; warnings: string[] } {
-  const r = recheckMgSection(spec, p.card.data as LooseJson, p.known, p.year, p.actuals.today);
+  const r = recheckMgSection(spec, p.card.data as LooseJson, p.known, p.year, p.actuals.today, { volume: p.mg.volume });
   return { ...r, warnings: [...r.warnings, ...unitWarnings(r.spec, p)] };
 }
 

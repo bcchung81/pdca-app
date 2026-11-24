@@ -2,7 +2,7 @@
 // → KCA 후처리(postprocess.ts). 판단이 끼지 않는 결정론 변환입니다(같은 초안 → 같은 문서).
 
 import { type GongmunOptions, markdownToHwpx } from "kordoc";
-import { KCA_GONGMUN, type KcaProfile, kcaGongmun } from "./kca-profile.ts";
+import { type KcaProfile, kcaGongmun } from "./kca-profile.ts";
 import { breakLineEndRuns, toKordocInput } from "./kordoc-input.ts";
 import { type PostSummary, postprocessKca, readHwpxFiles, writeHwpxPackage } from "./postprocess.ts";
 
@@ -28,7 +28,8 @@ const XML_BAD = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
 /**
  * kordoc 보고서 양식(preset 「보고서」)은 쪽 정의에 머리말·꼬리말 12.7mm(3600)를 늘 넣고 옵션으로 바꿀 수 없음 — 한글은 본문을 위 여백 + 머리말에서 시작함.
  * 판형 부분값의 위·아래 여백은 이미 머리말·꼬리말 몫을 더한 값이라(page-format.ts gongmunOverride·kca-profile.ts KcaProfile) 그대로 두면 12.7mm가 두 번 들어감(2026-11-24 표본: 위 30 + 12.7 = 42.7mm, 2025 제출본은 30mm).
- * 그래서 판형 경로에서만 쪽 정의의 머리말·꼬리말을 0으로 둬 본문 시작·끝 = 위·아래 여백이 되게 함. KCA 기본 경로(부분값 없음)는 지금 출력 그대로(바이트 불변 — 같은 이중 계산이 있음, 보고만)
+ * 그래서 쪽 정의의 머리말·꼬리말을 0으로 둬 본문 시작·끝 = 위·아래 여백이 되게 함. KCA 기본 경로(부분값 없음 — 경영관리·주요사업 개조식 원고)도 같음(2026-11-24 사용자 결정:
+ * 한컴 뷰어에서 본문이 약 38mm에서 시작했음 — 의도는 위 10 + 머리말 15 = 25mm, KCA_GONGMUN.margins.top)
  */
 async function withoutHeaderFooter(raw: Uint8Array): Promise<Uint8Array> {
   const files = await readHwpxFiles(raw);
@@ -40,14 +41,14 @@ async function withoutHeaderFooter(raw: Uint8Array): Promise<Uint8Array> {
 }
 
 /**
- * profile = 판형 부분값(평가구분 지표의 개조식 원고 — 여백·본문 pt·줄간격·참고 pt, kca-profile.ts kcaGongmun). 없으면 KCA_GONGMUN 그대로(지금과 같은 문서).
- * 후처리의 문단 글자 크기도 같은 값을 따름(kordoc이 sizes를 따르지 않아 후처리가 되돌리므로). 부분값이 있으면 쪽 정의의 머리말·꼬리말은 0(withoutHeaderFooter)
+ * profile = 판형 부분값(평가구분 지표의 개조식 원고 — 여백·본문 pt·줄간격·참고 pt, kca-profile.ts kcaGongmun). 없으면 KCA_GONGMUN 그대로.
+ * 후처리의 문단 글자 크기도 같은 값을 따름(kordoc이 sizes를 따르지 않아 후처리가 되돌리므로). 쪽 정의의 머리말·꼬리말은 늘 0(withoutHeaderFooter — 위·아래 여백에 몫을 더해 둠)
  */
 export async function draftToKcaHwpx(input: string, profile?: KcaProfile): Promise<{ bytes: Uint8Array; warnings: string[]; summary: PostSummary }> {
   const draft = input.replace(XML_BAD, "");
   const warnings: string[] = [];
   const { gongmun, sizes } = kcaGongmun(profile);
   const raw = new Uint8Array(await markdownToHwpx(breakLineEndRuns(toKordocInput(draft)), { gongmun: gongmun as GongmunOptions, warnings }));
-  const { bytes, summary } = await postprocessKca(gongmun === KCA_GONGMUN ? raw : await withoutHeaderFooter(raw), starLinesOf(draft), sizes);
+  const { bytes, summary } = await postprocessKca(await withoutHeaderFooter(raw), starLinesOf(draft), sizes);
   return { bytes, warnings, summary };
 }

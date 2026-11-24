@@ -274,8 +274,8 @@ test("지표 갈래: 확정 아닌 매칭(auto)은 재료·숫자 근거에 없�
   assert.equal(p.ok, true);
   assert.deepEqual(log.filter((l) => l.startsWith("rpc ")), ["rpc eval_card_ledgers"]);
   assert.deepEqual(p.unit.ledgers.map((l) => l.id), [BIZ_ROW.id]);
-  assert.ok(p.known.includes("58억원"), "확정 과제 원장 글은 숫자 근거");
-  assert.ok(!p.known.includes("4.2일"), "auto 매칭 과제 원장은 근거 아님");
+  assert.ok(p.known.includes("412개사"), "확정 과제 원장 실적 칸은 숫자 근거(추진성과 정량 칸은 기대성과라 근거 아님 — 2026-11-24 결정)");
+  assert.ok(!p.known.includes("86명"), "auto 매칭 과제 원장은 근거 아님");
   assert.ok(!JSON.stringify(p.card.data).includes("더미 경영관리 과제"), "auto 매칭 과제는 지표 재료 카드에도 없음");
 });
 

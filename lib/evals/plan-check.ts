@@ -1,5 +1,6 @@
 // 평가구분 지표 초안의 결정론 점검 두 가지(순수, 참고 등급 — lib/reports/warning-levels.ts). 글을 바꾸지 않고 알리기만 함.
 // ① 계획 수치 완료형(결정 Q9, 계획 §4.4): 계획 평가 지표(planSubject)에서 목표 근거(planKnown)에만 있는 숫자가 완료형으로 끝나는 문장에 나옴 — 목표를 달성한 실적처럼 씀.
+//    원장 목표(2026-11-24 사용자 결정): 모든 평가구분 지표에서 원장 목표 근거(ledgerTargets — 계량지표 목표·예상 칸·추진성과 정량 칸 전체)에만 있는 숫자도 같은 앞머리로 알림(ledgerTargetDoneWarnings).
 //    완료형 낱말은 경영관리 「제목 완료형」 점검의 것을 그대로(lib/reports/mg-consistency.ts doneClaims).
 //    계획서 안의 지난 실적(전년·’25 실적·추진 경과·의견 수렴 결과 줄)은 「계획 목표」로 보지 않음(planTargetText — 2026-11-24 실호출 표본 오탐: 계획서 「수렴 방법」 칸의 간담회 참여 기업 수).
 // ② 다른 사업의 숫자(계획 §4.3): 사업 방식 지표(평가내용 = 사업 한 건)에서 어떤 절의 숫자가 그 평가내용 묶음 재료에는 없고 다른 평가내용 묶음 재료에만 있음.
@@ -98,25 +99,40 @@ export function planTargetText(text: string): string {
 const clip = (s: string, n = 40) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 /**
- * ① 계획 수치 완료형: 초안 글(절 제목 포함, 【확인】 자리표시는 걷음)의 문장 중 완료형으로 끝나고, 목표 근거(planKnown — 지난 실적 조각을 뺀 planTargetText)에는 있지만 실적 근거(지표 재료 카드 + known)에는 없는 숫자가
- * 목표·계획 표시 없이 든 문장. planKnown이 비면(계획 평가 지표가 아님) 빈 목록. 경고는 한 줄(곳 3개까지)
+ * 완료형 문장 속 목표 숫자(①의 본체 — 계획 파일·원장 목표 공용): 초안 글(절 제목 포함, 【확인】 자리표시는 걷음)의 문장 중 완료형으로 끝나고,
+ * 목표 숫자 모음(target)에는 있지만 실적 숫자 모음(actual)에는 없는 숫자가 목표·계획 표시 없이 든 문장. 경고 앞머리 줄(곳 3개까지) 또는 빈 목록
  */
-export function planDoneWarnings(spec: ReportSectionSpec, card: LooseJson, k: EvKnown): string[] {
-  if (!k.planKnown.trim()) return [];
-  const plan = numbersOf(planTargetText(k.planKnown));
-  const actual = knownNumbers(card, k.known);
+function doneWithTargets(spec: ReportSectionSpec, target: Set<string>, actual: Set<string>, tail: string): string[] {
   const hits: Array<{ s: string; figs: string[] }> = [];
   for (const line of stripNeeds(mgSpecText(spec, true)).split("\n")) {
     for (const s of line.split(/(?<=[.!?])\s+/)) {
       if (!s.trim() || !endsDone(s)) continue;
-      const figs = [...new Set(numberTokens(s).filter((t) => has(plan, t) && !has(actual, t) && !planNear(s, t)))];
+      const figs = [...new Set(numberTokens(s).filter((t) => has(target, t) && !has(actual, t) && !planNear(s, t)))];
       if (figs.length) hits.push({ s: s.trim(), figs });
     }
   }
   if (!hits.length) return [];
   const shown = hits.slice(0, SHOWN).map((h) => `「${clip(h.s)}」(${h.figs.join("·")})`);
   const more = hits.length > SHOWN ? ` 외 ${hits.length - SHOWN}곳` : "";
-  return [`계획 수치 완료형: ${shown.join(" / ")}${more} — 계획(목표)에만 있는 숫자를 완료형 문장에 썼습니다 — 실적 근거가 없으면 「…을 목표로 설정」처럼 계획으로 씁니다`];
+  return [`계획 수치 완료형: ${shown.join(" / ")}${more} — ${tail}`];
+}
+
+/**
+ * ① 계획 수치 완료형: 완료형 문장에 목표 근거(planKnown — 지난 실적 조각을 뺀 planTargetText)에는 있지만 실적 근거(지표 재료 카드 + known)에는 없는 숫자(doneWithTargets).
+ * planKnown이 비면(계획 평가 지표가 아님) 빈 목록. 경고는 한 줄(곳 3개까지)
+ */
+export function planDoneWarnings(spec: ReportSectionSpec, card: LooseJson, k: EvKnown): string[] {
+  if (!k.planKnown.trim()) return [];
+  return doneWithTargets(spec, numbersOf(planTargetText(k.planKnown)), knownNumbers(card, k.known), "계획(목표)에만 있는 숫자를 완료형 문장에 썼습니다 — 실적 근거가 없으면 「…을 목표로 설정」처럼 계획으로 씁니다");
+}
+
+/**
+ * ① 원장 목표 완료형(모든 평가구분 지표 — 2026-11-24 사용자 결정): 완료형 문장에 원장 목표 근거(ledgerTargets — 계량지표 목표·예상 칸·추진성과 정량 칸 전체·정성 칸 기대 수치 줄)에는 있지만
+ * 실적 근거(known — 근거 파일·원장 실적 칸·실사 답변)에는 없는 숫자. 지표 재료 카드는 목표 표지 줄을 담아 실적 모음에 넣지 않음. 원장 목표가 없으면 빈 목록
+ */
+export function ledgerTargetDoneWarnings(spec: ReportSectionSpec, k: Pick<EvKnown, "known" | "ledgerTargets">): string[] {
+  if (!k.ledgerTargets.trim()) return [];
+  return doneWithTargets(spec, numbersOf(k.ledgerTargets), knownNumbers({}, k.known), "과제 원장 추진성과(기대성과)·계량지표 목표에만 있는 숫자를 완료형 문장에 썼습니다 — 실적 자료(실적 파일·원장 월별 실적)에 없으면 「…을 목표로 설정」처럼 목표로 씁니다");
 }
 
 /** 평가내용 묶음별 재료 글(사업 방식): 지표 파일(그 평가내용 번호) + 그 평가내용에 확정한 원장 글. 0 = 지표 공통(번호 0 파일·원장 + 평가구분 공통 파일) */

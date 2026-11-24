@@ -623,6 +623,25 @@ test("성과 배정 점검: 두 절의 추진성과가 같은 성과 재료를 �
   assert.ok(mgCompositionIssues(old).some((w) => w.startsWith("성과 배정:")));
 });
 
+test("성과 배정 점검(평가구분 지표 — 2026-11-24 SG-3): 성과 재료에 평가내용 표지가 있으면 그 절 평가내용·지표 공통 재료만 권하고 표지를 걷어 보임", () => {
+  const E2a = { text: "[평가내용 2･2-가] 납품 계약 12건 체결", from: "qualitative" as const, figure: true };
+  const E2b = { text: "[평가내용 2･2-가] 판로 상담 45개사 참여", from: "qualitative" as const, figure: true };
+  const C = { text: "[지표 공통･3-가] 협력기업 만족도 4.6점", from: "qualitative" as const, figure: true };
+  const parts = [
+    { key: "1.1.0", evalNo: 1, evalTitle: "", themeNo: 1, themeTitle: "대주제", mark: "", title: "", story: "", why: "" },
+    { key: "2.1.0", evalNo: 2, evalTitle: "", themeNo: 1, themeTitle: "대주제", mark: "", title: "", story: "", why: "" },
+  ];
+  const plan = (outcomes: (typeof E2a)[], close2: string) =>
+    ({ version: 1, message: "", points: [], story: "", storyWhy: "", alternative: "", results: "", resultShape: "bullets", memo: "", materials: [om("a", E2a.text), om("b", E2b.text), om("c", C.text), om("f", "체계 개편", "fact")], blocks: [ob("1.1.0", "추진성과", ["f"]), ob("2.1.0", "추진성과", [close2])], mg: { indicator: "더미 지표", parts, outcomes } }) as unknown as Parameters<typeof mgOutcomeIssues>[0];
+  assert.deepEqual(mgOutcomeIssues(plan([E2a, E2b], "a")), [], "평가내용 1 절에 평가내용 2 재료로 닫으라고 권하지 않음");
+  const common = mgOutcomeIssues(plan([E2a, E2b, C], "a"));
+  assert.equal(common.length, 1, common.join("\n"));
+  assert.match(common[0], /^성과 배정: 평가내용 1 · 대주제 1 대주제의 추진성과 재료에 수치가 없는데 어느 절 추진성과에도 배정되지 않은 수치 성과 재료 1개가 남았습니다\(「협력기업 만족도 4\.6점」\)/, "지표 공통 재료만, 표지 걷음");
+  const own = mgOutcomeIssues(plan([E2a, E2b], "f"));
+  assert.match(own[0], /^성과 배정: 평가내용 2 · 대주제 1 대주제의 .*재료 2개가 남았습니다\(「납품 계약 12건 체결」 · 「판로 상담 45개사 참여」\)/, "그 평가내용 절에만 권함");
+  assert.ok(!own[0].includes("평가내용 1 ·"), own[0]);
+});
+
 test("구성안 요청 「절 성과 재료」: 원장 성과 재료와 수치 유무, 절별 다시 짜기는 지금 재료 번호·그 재료로 닫는 다른 절, 재료가 없으면 빈 글 · 구성안에 남김", () => {
   const op = reportOutlinePromptsMg().prompts;
   const text = mgOutcomePrompt(op, OUTCOMES);

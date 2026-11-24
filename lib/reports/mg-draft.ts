@@ -13,7 +13,8 @@ import { KB_MG_SECTIONS, KB_SECTIONS } from "../knowledge/kb-sections.ts";
 import { type Descriptions, type PromptSet, type PromptSpec, described, fillFrom } from "../prompts/template.ts";
 import { NEEDS_MAX, type YearActuals, stripNeeds, yearIssues } from "./actuals.ts";
 import { BLOCK_OUT_FIELDS, type Block, FIGURE_LABEL, blockOutSchema, blockTexts, cleanBlocks, isGridTable } from "./blocks.ts";
-import { fillClosingOutcome } from "./mg-close.ts";
+import { type LedgerTagReader, fillClosingOutcome } from "./mg-close.ts";
+import type { FillVolume } from "./mg-fill.ts";
 import { mgSpecHeight } from "./business-layout.ts";
 import { type Composition, MATERIAL_LABEL, applyPlanLayout, blockPerLine, planBlockCap, planLayoutText, planReviseText, sideBySide } from "./composition.ts";
 import type { PlanRevise } from "./draft-sources.ts";
@@ -59,6 +60,10 @@ export interface MgDraftContext {
   cardAsOf?: string;
   /** 한 쪽 높이(mm — 평가구분 지표의 판형 환산, MgDraftMeta.pageMm). 분량 mm 예산에만 씀. 없으면 판면 높이(PAGE_MM.height) — 경영관리는 늘 없음 */
   pageMm?: number | null;
+  /** 평가구분 지표: 원장 줄 출처 표지 읽기(lib/evals/unit-card.ts readLedgerTag) — 추진성과 원장 보강이 그 평가내용 줄만 고르고 표지를 걷음(fillClosingOutcome tagOf). 없으면(경영관리) 지금 고르기 */
+  ledgerTag?: LedgerTagReader;
+  /** 평가구분 지표: 전체 분량 경고의 목표(lib/evals/engine.ts evFillVolume — 절이 선 평가내용만, 분량 채움 보강 목표와 같은 셈). 없거나 null을 내면 배정 쪽 전체(mgVolumeWarning) */
+  volume?: (spec: ReportSectionSpec) => FillVolume | null;
 }
 
 /**
@@ -293,7 +298,7 @@ export interface MgItemPages {
 
 /** 구성안 분량 글 선택값(평가구분 지표). 하나도 주지 않으면 지금 글 그대로 */
 export interface MgVolumeOpts {
-  /** 한 쪽 높이(mm — 판형 환산, MgOutlineMeta.pageMm과 같은 값). mm 예산(height·블록 영역)에만 씀. 없으면 판면 높이 */
+  /** 한 쪽 높이(mm — 판형 환산, MgOutlineMeta.pageMm과 같은 값). mm 예산(height·블록 영역)과 블록 수 감·절 수(환산 쪽 = 배정 쪽 × pageMm ÷ 판면 높이)에 씀. 없으면 판면 높이 */
   pageMm?: number;
   /** 절 상한(lib/evals/engine.ts evLimits). 없으면 MG_LIMITS */
   limits?: MgLimits;
@@ -314,8 +319,9 @@ function itemPageLines(p: PromptSet, items: readonly MgItemPages[] | undefined, 
 
 /**
  * 구성안 요청 「분량 목표」(report-outline-mg/request.md volume.* — 2026-10-12 D1): 배정 쪽 · 판면 높이 · 머리 높이 · 블록 수 감 · 절 수(쪽당 2~3절 언저리)별 블록 영역과 절당 분량.
- * 배정이 없으면 빈 글(분량 목표 없이). opts(평가구분 지표 — 없으면 지금 글): pageMm = 환산한 한 쪽 높이(mm 예산만 — 배정 쪽·판면 높이 표시는 그대로),
- * limits = 절 상한, items = 평가내용별 쪽 목표 줄, min = 최소 짜임(절 수·블록 수 감을 그 값으로 + volume.min 줄)
+ * 배정이 없으면 빈 글(분량 목표 없이). opts(평가구분 지표 — 없으면 지금 글): pageMm = 환산한 한 쪽 높이(mm 예산과 블록 수 감·절 수 — 배정 쪽·판면 높이 표시는 그대로),
+ * limits = 절 상한, items = 평가내용별 쪽 목표 줄, min = 최소 짜임(절 수·블록 수 감을 그 값으로 + volume.min 줄).
+ * 블록 수 감·절 수는 판면 기준 환산 쪽(배정 쪽 × pageMm ÷ 판면 높이)으로 셈(2026-11-24 표본 — 배정 6쪽 × 112mm를 6쪽으로 세어 블록 36개를 안내했음, 환산 약 2.6쪽이면 16개)
  */
 export function mgVolumePrompt(p: PromptSet, pages: number | null | undefined, opts: MgVolumeOpts = {}): string {
   const n = targetPages(pages);
@@ -323,9 +329,10 @@ export function mgVolumePrompt(p: PromptSet, pages: number | null | undefined, o
   const pageMm = opts.pageMm ?? PAGE_MM.height;
   const limits = opts.limits ?? MG_LIMITS;
   const height = Math.round(n * pageMm);
-  const cap = opts.min ? opts.min.blocks : planBlockCap(n);
-  const lo = opts.min ? opts.min.themes : Math.min(limits.parts, Math.max(1, Math.floor(n * 2)));
-  const hi = opts.min ? opts.min.themes : Math.min(limits.parts, Math.max(lo, Math.ceil(n * 3)));
+  const eq = opts.pageMm && opts.pageMm !== PAGE_MM.height ? (n * opts.pageMm) / PAGE_MM.height : n;
+  const cap = opts.min ? opts.min.blocks : planBlockCap(eq);
+  const lo = opts.min ? opts.min.themes : Math.min(limits.parts, Math.max(1, Math.floor(eq * 2)));
+  const hi = opts.min ? opts.min.themes : Math.min(limits.parts, Math.max(lo, Math.ceil(eq * 3)));
   const marks = "가나다라마바사아";
   const lines = [fillFrom(p, "request", "volume.head", { pages: n, pageMm: PAGE_MM.height, height, blocks: cap, evalMm: HEAD_PART_MM.biz, themeMm: HEAD_PART_MM.task, titleMm: titleMm("", []).toFixed(1), costs: costLines() })];
   for (let k = lo; k <= hi; k++) {
@@ -452,10 +459,21 @@ export function mgVolumeWarning(mm: number, pages: number | null | undefined, pa
 }
 
 /**
+ * 평가구분 지표의 전체 분량 경고(2026-11-24 표본 SG-3 — 「자료 필요」로 절이 없는 평가내용 몫까지 세어 평가내용별 「규정 분량 초과」와 부딪혔음):
+ * 목표 = 분량 채움 보강 목표(FillVolume.target — 절이 선 평가내용의 배정 + 규정을 넘은 평가내용은 그 어림). 폭·문구는 mgVolumeWarning과 같고 배정 글만 「자료가 있는 평가내용 몫」
+ */
+function evVolumeWarning(mm: number, target: number, pageMm: number): string | null {
+  const ratio = (mm - target) / target;
+  if (Math.abs(ratio) <= MG_VOLUME_BAND) return null;
+  const pct = Math.round(ratio * 100);
+  return `분량: 어림 ${Math.round(mm)}mm(약 ${(mm / pageMm).toFixed(1)}쪽) — 자료가 있는 평가내용 몫 약 ${(target / pageMm).toFixed(1)}쪽 대비 ${pct > 0 ? "+" : ""}${pct}% — ${ratio > 0 ? "블록·칸 글을 줄이거나 구성안에서 블록을 빼 주세요." : "근거가 있으면 블록·칸을 보태 주세요."}`;
+}
+
+/**
  * 집필 점검 보강(2026-10-12 — 경고만, 집필·다시 점검 공용): 표의 빈 값 칸·수치 띠의 빈 큰 수치(자리표시 없이 빈 칸), 초안 전체 그림 자리 0
  * (report-draft-mg/blocks.md 그림 자리 — 2025 경영관리 보고서는 절마다 사진·삽화 1~3장), 같은 절 안 같은 도식 반복(주요사업 repeatedKinds — 경영관리는 표도 예외), 분량
  */
-function mgShapeWarnings(spec: ReportSectionSpec): string[] {
+function mgShapeWarnings(spec: ReportSectionSpec, volume?: MgDraftContext["volume"]): string[] {
   const out: string[] = [];
   const blocks = spec.blocks ?? [];
   for (const b of blocks) {
@@ -487,8 +505,12 @@ function mgShapeWarnings(spec: ReportSectionSpec): string[] {
   // 빈 상자 칸(2026-10-15 후속 5 — 주요사업과 같은 셈·문구, 경고만)
   const hollow = hollowWarning(hollowBoxes(blocks, at));
   if (hollow) out.push(hollow);
-  const volume = mgVolumeWarning(mgSpecHeight(spec), spec.mg?.pages, spec.mg?.pageMm);
-  if (volume) out.push(volume);
+  // 평가구분 지표는 절이 선 평가내용 몫과 견줌(volume — 함수가 null·목표 없음을 내면 배정 쪽 전체)
+  const vol = volume?.(spec) ?? null;
+  const mm = mgSpecHeight(spec);
+  const page = spec.mg?.pageMm || PAGE_MM.height;
+  const warn = vol && vol.target && vol.target > 0 ? evVolumeWarning(mm, vol.target, page) : mgVolumeWarning(mm, spec.mg?.pages, spec.mg?.pageMm);
+  if (warn) out.push(warn);
   return out;
 }
 
@@ -532,7 +554,7 @@ export function verifyMgDraft(out: MgDraftOutput, card: Json, plan: Composition,
     got.set(key, { title: cleanLine(op.title, 80).replace(/^[가-하]\.\s*/, ""), blocks: c.blocks });
   }
   // 닫는 추진성과 원장 보강(집필이 빼거나 비운 추진성과 — 카드 원장 줄만, mg-close.ts)
-  const closed = fillClosingOutcome(plan, got, card, cleanLine);
+  const closed = fillClosingOutcome(plan, got, card, cleanLine, ctx.ledgerTag);
   // 앱이 정리하며 뺐다고 센 블록을 보강으로 되살렸으면 뺀 셈에서 덜어냄(구성안 따름 셈이 어긋나지 않게)
   for (const sh of closed.shapes) {
     const i = droppedShapes.findIndex((d) => d.kind === sh.kind && d.variant === sh.variant);
@@ -581,7 +603,7 @@ export function verifyMgDraft(out: MgDraftOutput, card: Json, plan: Composition,
   const open = unclosedParts(used, blocks, at, strict);
   if (open.length) warnings.push(closeWarning(open, strict));
   // 블록 제목 화살표·표기 없는 상자(참고 — 두 트랙 공용, lib/reports/title-checks.ts, 2026-10-28)
-  warnings.push(...guardFigures(blocks, at), ...dropped, ...closed.warnings, ...mgShapeWarnings(spec), ...styleWarnings(spec), ...arrowTitleWarnings(blocks), ...bareBoxWarnings(blocks), ...textShapeWarnings(blocks));
+  warnings.push(...guardFigures(blocks, at), ...dropped, ...closed.warnings, ...mgShapeWarnings(spec, ctx.volume), ...styleWarnings(spec), ...arrowTitleWarnings(blocks), ...bareBoxWarnings(blocks), ...textShapeWarnings(blocks));
   if (year) warnings.push(...yearIssues(blocks, [], text, year, needsCap(used.length)).map((x) => `올해 실적: ${x}`));
   const where = extraText.trim() ? "카드·근거 자료" : "카드";
   if (unknownNumbers.length) warnings.push(`${where}에 없는 숫자 ${unknownNumbers.length}개 — 원자료로 확인하거나 지워 주세요: ${unknownNumbers.slice(0, 8).join(", ")}`);
@@ -605,8 +627,8 @@ function consistencyWarnings(spec: ReportSectionSpec, today?: string): string[] 
   return [...conflictWarnings(spec), ...(title ? [title] : [])];
 }
 
-/** 사람이 고친 경영관리 초안 다시 점검(블록 고치기·직접 고치기·되돌리기 뒤): 숫자 대조·값 충돌·제목 완료형(spec.mg.conflicts — 구성안 없이)·문체·올해 실적·문장·근거 약함·추진성과로 닫기·빈 칸·그림 자리·도식 반복·분량(spec.mg.pages). 판면 맞추기 없음 */
-export function recheckMgSection(spec: ReportSectionSpec, card: Json, extraText = "", year?: number, today?: string): { spec: ReportSectionSpec; unknownNumbers: string[]; warnings: string[] } {
+/** 사람이 고친 경영관리 초안 다시 점검(블록 고치기·직접 고치기·되돌리기 뒤): 숫자 대조·값 충돌·제목 완료형(spec.mg.conflicts — 구성안 없이)·문체·올해 실적·문장·근거 약함·추진성과로 닫기·빈 칸·그림 자리·도식 반복·분량(spec.mg.pages — 평가구분 지표는 opts.volume, verifyMgDraft ctx.volume과 같은 셈). 판면 맞추기 없음 */
+export function recheckMgSection(spec: ReportSectionSpec, card: Json, extraText = "", year?: number, today?: string, opts: { volume?: MgDraftContext["volume"] } = {}): { spec: ReportSectionSpec; unknownNumbers: string[]; warnings: string[] } {
   const known = knownNumbers(card, extraText);
   const next: ReportSectionSpec = { ...spec };
   delete next.fit;
@@ -618,7 +640,7 @@ export function recheckMgSection(spec: ReportSectionSpec, card: Json, extraText 
   const strict = Boolean(next.mg?.strictClose);
   const open = next.mg ? unclosedParts(next.mg.parts, next.blocks ?? [], next.mg.at, strict) : [];
   if (open.length) warnings.push(closeWarning(open, strict));
-  warnings.push(...mgShapeWarnings(next), ...styleWarnings(next), ...arrowTitleWarnings(next.blocks ?? []), ...bareBoxWarnings(next.blocks ?? []), ...textShapeWarnings(next.blocks ?? []));
+  warnings.push(...mgShapeWarnings(next, opts.volume), ...styleWarnings(next), ...arrowTitleWarnings(next.blocks ?? []), ...bareBoxWarnings(next.blocks ?? []), ...textShapeWarnings(next.blocks ?? []));
   if (year) warnings.push(...yearIssues(next.blocks ?? [], [], text, year, needsCap(next.mg?.parts.length ?? 1)).map((x) => `올해 실적: ${x}`));
   const where = extraText.trim() ? "카드·근거 자료" : "카드";
   if (unknownNumbers.length) warnings.push(`${where}에 없는 숫자 ${unknownNumbers.length}개 — 원자료로 확인하거나 지워 주세요: ${unknownNumbers.slice(0, 8).join(", ")}`);

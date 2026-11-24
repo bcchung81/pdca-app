@@ -102,15 +102,38 @@ export function ledgerTag(l: Pick<EvLedger, "taskNo" | "evalNos">, itemMode: EvU
   return `[평가내용 ${l.evalNos.join("·")} · ${l.taskNo}]`;
 }
 
+/**
+ * 원장 줄 앞 출처 표지(ledgerTag) 읽기 — 평가내용 번호와 표지를 걷은 글(글머리 기호는 지킴). 번호는 사업 방식 「[평가내용 N·M · 과제번호]」만,
+ * 「[지표 공통 · 과제번호]」·평가 기준 방식 「[과제번호]」·표지 없는 줄은 null(지표 공통 — 어느 평가내용에도 씀). 표지는 줄 맨 앞(글머리 뒤) 하나만 걷음.
+ * 글 정리(section.ts cleanLine)를 거친 줄은 가운뎃점이 ･로 바뀌고 앞뒤 빈칸이 빠져 「[평가내용 1･2･1-가]」가 되므로 둘 다 읽음(마지막 조각이 과제번호).
+ * 쓰는 곳: 추진성과 원장 보강(mg-close.ts fillClosingOutcome — 그 평가내용 줄만 고르고 본문에는 표지를 걷음, 2026-11-24 표본 SG-3)
+ */
+const LEDGER_TAG = /^\[(?:평가내용 ((?:[0-9]+\s*[·･]\s*)+)|지표 공통\s*[·･]\s*)?[^[\]]+\]\s*/;
+export function readLedgerTag(line: string): { evalNos: number[] | null; text: string } {
+  const lead = LEAD.exec(line)?.[1] ?? "";
+  const m = LEDGER_TAG.exec(line.slice(lead.length));
+  if (!m) return { evalNos: null, text: line };
+  return { evalNos: m[1] ? m[1].split(/[·･]/).map((s) => s.trim()).filter(Boolean).map(Number) : null, text: `${lead}${line.slice(lead.length + m[0].length)}` };
+}
+
 /** 글머리 기호(있으면 표지를 그 뒤에 — 글머리 없는 줄은 앞 항목에 이어지는 줄이라는 원장 규칙을 지킴, actuals.ts·mg-close.ts) */
 const LEAD = /^(\s*[∙·•\-－–—○◦▪□■◆※*]+\s*)/;
 
 /**
- * 목표·계획·기대 표시(원장 추진성과 칸의 기대 수치 줄 — actuals.ts PLAN_BAR(목표·계획·예상·전망) + 예정·기대).
- * 이 표시가 든 수치 줄은 숫자 근거가 아님(실호출 표본 2026-11-24: 추진성과 칸의 목표와 같은 기대 수치를 초안이 실적처럼 씀) — evLedgerEvidence
+ * 목표·계획·기대 표시(원장 추진성과 정성 칸의 기대 수치 줄 — actuals.ts PLAN_BAR(목표·계획·예상·전망) + 예정·기대).
+ * 이 표시가 든 수치 줄은 숫자 근거가 아님(실호출 표본 2026-11-24: 추진성과 칸의 목표와 같은 기대 수치를 초안이 실적처럼 씀) — evLedgerEvidence.
+ * 정량 칸은 표시와 관계없이 칸 전체가 기대성과(목표)라 이 낱말로 가르지 않음(사용자 결정 2026-11-24)
  */
 export const EV_TARGET_WORDS = /목표|계획|예상|전망|예정|기대/;
 const ARROW = /\s*(?:→|->)\s*/;
+
+/**
+ * 원장 목표·기대성과 표지(지표 재료 카드 — 계량지표 목표 칸·추진성과 정량 칸 전체·정성 칸 기대 수치 줄 앞에 붙임). AI가 실적과 헷갈리지 않게 지우지 않고 표지로 남김(2026-11-24).
+ * 「목표」 낱말이 들어 있어 엔진의 계획 줄 거르기(mg-close.ts isPlanLine)가 이 줄을 성과 재료(추진성과 보강·절 성과 재료)에서 뺌
+ */
+export const EV_TARGET_MARK = "목표(근거 아님)";
+/** 계량지표 예상 칸(’26년 실적(예상)) 표지 — 실적이 아니라 예상이라 숫자 근거가 아님 */
+export const EV_EXPECTED_MARK = "예상(근거 아님)";
 
 /** 앞뒤 짝 없는 괄호 걷기(「(’26년 목표 A → ’26년 성과 B)」에서 목표 조각을 뺀 「’26년 성과 B)」 → 「’26년 성과 B」) */
 function tidyParens(s: string): string {
@@ -156,10 +179,18 @@ export function splitOutcomeTargets(raw: unknown): { actual: Json[]; target: str
   return { actual, target };
 }
 
+/** 칸 항목(글 · {table} · {image}) → 글(표는 칸 글을 「 | 」로 이음 — 목표 근거 글용, 그림은 빈 글) */
+function itemText(x: unknown): string {
+  if (typeof x === "string") return x;
+  const rows: unknown = (x as Json)?.table?.rows;
+  if (!Array.isArray(rows)) return "";
+  return rows.map((row: unknown) => (Array.isArray(row) ? row.map((c: Json) => (Array.isArray(c?.lines) ? c.lines.map(itemText).join(" ") : str(c?.text))).join(" | ") : "")).filter((t) => t.trim()).join("\n");
+}
+
 /**
- * 원장 한 장의 숫자 근거 모양(결함 5, 2026-11-24): 계량지표의 목표·예상 칸(target·expected)을 비우고 추진성과 칸(정량·정성)의 기대 수치 줄을 뺀 사본 + 뺀 글.
- * 경영관리 경로의 「올해 값이 근거에 없으면 전년·목표로 채우지 않음」과 같은 방향 — 목표·예상 값은 「올해 실적 재료」(evActuals — 원장 그대로)에 「목표」·「예상 칸」 표지로만 보임.
- * 전년 실적 칸(prev)·월별 실적·PDCA 칸은 그대로. 원본은 바꾸지 않음
+ * 원장 한 장의 숫자 근거 모양(결함 5, 2026-11-24): 계량지표의 목표·예상 칸(target·expected)을 비우고, 추진성과 정량 칸은 칸 전체를 빼고(기대성과 — 사용자 결정 2026-11-24),
+ * 정성 칸은 기대 수치 줄(splitOutcomeTargets)을 뺀 사본 + 뺀 글(targets — 목표 근거, 지표 재료 카드에는 표지와 함께 남음).
+ * 실적 근거는 자료 파일과 원장의 실적 칸(전년 실적 prev·월별 실적·PDCA 칸)뿐 — 그 칸은 그대로. 원본은 바꾸지 않음
  */
 export function evLedgerEvidence(data: Json): { data: Json; targets: string[] } {
   const d: Json = data ?? {};
@@ -176,10 +207,10 @@ export function evLedgerEvidence(data: Json): { data: Json; targets: string[] } 
     };
   }
   if (d.outcome && typeof d.outcome === "object") {
-    const q = splitOutcomeTargets(d.outcome.quantitative);
+    const quant: unknown[] = Array.isArray(d.outcome.quantitative) ? d.outcome.quantitative : [];
     const l = splitOutcomeTargets(d.outcome.qualitative);
-    targets.push(...q.target, ...l.target);
-    out.outcome = { ...d.outcome, ...(Array.isArray(d.outcome.quantitative) ? { quantitative: q.actual } : {}), ...(Array.isArray(d.outcome.qualitative) ? { qualitative: l.actual } : {}) };
+    targets.push(...quant.map(itemText).filter((t) => t.trim()), ...l.target);
+    out.outcome = { ...d.outcome, ...(Array.isArray(d.outcome.quantitative) ? { quantitative: [] } : {}), ...(Array.isArray(d.outcome.qualitative) ? { qualitative: l.actual } : {}) };
   }
   return { data: out, targets };
 }
@@ -211,7 +242,9 @@ export const EV_CARD_GROUP = "경영관리0";
  * 지표 재료 카드(엔진 card 자리 — 경영관리 카드 양식): 제목 = 지표 이름, 과제번호 칸 = 지표 id, 칸마다 확정 매칭 원장의 줄을 과제 순서대로 합치고 줄 앞에 출처 표지(ledgerTag).
  * 두 트랙 카드 양식을 받음 — 경영관리: 개요·전년 환류·지적 및 개선방안·추진내용·월별 실적·계량지표·추진성과 / 주요사업: 개요·경영평가 지적(→ 지적 행)·자체평가와 조치 및 개선방향(→ 환류 행)·추진내용과 성과점검(→ 추진내용, 점검 낱말 줄은 PDCA 뼈대가 C로)·월별 실적·계량지표·추진성과.
  * 개요 칸 첫 줄은 과제마다 「표지 과제명 · 부서」. 지표정의·평가기준은 넣지 않음(평가 관점 묶음 — 숫자 근거가 아니라서 카드 글에 두면 안 됨). 전략 연계 칸(주요사업)은 PDCA·성과가 아니라 뺌.
- * 이 카드 글은 엔진의 숫자 근거(카드 숫자)이기도 해서 원장의 숫자 근거 모양(evLedgerEvidence)으로 만듦 — 계량지표는 이름·단위·전년 실적만, 추진성과는 기대 수치 줄을 뺀 줄
+ * 원장의 목표·기대성과(계량지표 목표·예상 칸, 추진성과 정량 칸 전체, 정성 칸 기대 수치 줄 — evLedgerEvidence의 targets와 같은 칸)는 지우지 않고 표지(EV_TARGET_MARK·EV_EXPECTED_MARK)를 붙여 남김(2026-11-24 —
+ * 1차 수정이 목표 칸을 지워 AI가 「목표」 표지를 잃고 목표값을 전년 대비 성과 열에 실적처럼 썼음). 이 카드 글은 엔진 숫자 대조의 카드 숫자라 목표 자리에 쓴 목표값은 「없는 숫자」가 아니고,
+ * 완료형 문장에 쓰면 plan-check.ts ledgerTargetDoneWarnings가 알림. 표지 줄은 「목표」 낱말이 있어 엔진의 성과 재료(mg-close.ts ledgerOutcomeItems)에서 빠짐
  */
 export function evCardJson(unit: Pick<EvUnit, "id" | "name" | "itemMode">, ledgers: readonly EvLedger[]): Json {
   const card = {
@@ -223,12 +256,14 @@ export function evCardJson(unit: Pick<EvUnit, "id" | "name" | "itemMode">, ledge
     feedback: { headers: { self: "과제 원장 전년 자체평가", plan: "과제 원장 개선방안" }, rows: [] as Json[] },
     findings: { headers: { finding: "과제 원장 경영평가 지적", plan: "과제 원장 개선방안" }, rows: [] as Json[] },
     do: { lines: [] as Json[], monthly: [] as Json[] },
-    kpi: { columns: ["name", "unit", "prev"], headers: { prev: "전년 실적" }, rows: [] as Json[] },
-    outcome: { headers: { quantitative: "정량 성과", qualitative: "정성 성과" }, quantitative: [] as Json[], qualitative: [] as Json[] },
+    kpi: { columns: ["name", "unit", "prev", "target", "expected"], headers: { prev: "전년 실적", target: EV_TARGET_MARK, expected: EV_EXPECTED_MARK }, rows: [] as Json[] },
+    outcome: { headers: { quantitative: `정량 성과 — 기대성과 ${EV_TARGET_MARK}`, qualitative: "정성 성과" }, quantitative: [] as Json[], qualitative: [] as Json[] },
   };
   for (const l of ledgers) {
     const tag = ledgerTag(l, unit.itemMode);
-    const d: Json = evLedgerEvidence(l.data ?? {}).data;
+    const raw: Json = l.data ?? {};
+    const d: Json = evLedgerEvidence(raw).data;
+    const marked = `${tag} ${EV_TARGET_MARK}`;
     card.overview.cells.push(`${tag} ${l.title}${l.team ? ` · ${l.team}` : ""}`);
     for (const c of Array.isArray(d.overview?.cells) ? d.overview.cells : []) if (typeof c === "string" && c.trim()) card.overview.cells.push(tagLine(c, tag));
     if (isMgmtCard(d)) {
@@ -245,20 +280,22 @@ export function evCardJson(unit: Pick<EvUnit, "id" | "name" | "itemMode">, ledge
       card.do.lines.push(...tagLines(d.do?.lines, tag), ...tagLines(d.check?.items, tag));
     }
     for (const m of Array.isArray(d.do?.monthly) ? d.do.monthly : []) if (hasLines(m?.items)) card.do.monthly.push({ period: str(m?.period), items: tagLines(m.items, tag) });
-    for (const k of Array.isArray(d.kpi?.rows) ? d.kpi.rows : []) {
+    for (const k of Array.isArray(raw.kpi?.rows) ? raw.kpi.rows : []) {
       const name = str(k?.name);
       if (!name || /^[-–—·]+$/.test(name)) continue;
-      card.kpi.rows.push({ name: `${tag} ${name}`, nameRaw: `${tag} ${str(k?.nameRaw) || name}`, unit: str(k?.unit), prev: str(k?.prev), ...(str(k?.sub) ? { sub: str(k.sub) } : {}) });
+      const mark = (m: string, v: string) => (v ? `${m} ${v}` : "");
+      card.kpi.rows.push({ name: `${tag} ${name}`, nameRaw: `${tag} ${str(k?.nameRaw) || name}`, unit: str(k?.unit), prev: str(k?.prev), target: mark(EV_TARGET_MARK, str(k?.target)), expected: mark(EV_EXPECTED_MARK, str(k?.expected)), ...(str(k?.sub) ? { sub: str(k.sub) } : {}) });
     }
-    card.outcome.quantitative.push(...tagLines(d.outcome?.quantitative, tag));
-    card.outcome.qualitative.push(...tagLines(d.outcome?.qualitative, tag));
+    card.outcome.quantitative.push(...tagLines(raw.outcome?.quantitative, marked));
+    card.outcome.qualitative.push(...tagLines(d.outcome?.qualitative, tag), ...tagLines(splitOutcomeTargets(raw.outcome?.qualitative).target, marked));
   }
   return card;
 }
 
 /**
  * 올해 실적 재료(YearActuals — 요청 「올해 실적 재료」·초안 올해 실적 점검): 확정 매칭 원장마다 yearActuals(경영관리 카드는 넓게 — 경영관리 경로와 같음)를 따로 뽑아
- * 과제 순서대로 합치고 계량지표 이름·월별 줄·성과 줄 앞에 출처 표지. 원장에 올해 값이 없으면 비워 둠(전년·목표로 채우지 않음 — 요청 글이 【확인】 자리표시로 남김)
+ * 과제 순서대로 합치고 계량지표 이름·월별 줄·성과 줄 앞에 출처 표지. 원장에 올해 값이 없으면 비워 둠(전년·목표로 채우지 않음 — 요청 글이 【확인】 자리표시로 남김).
+ * 추진성과 정량 칸은 기대성과(목표 — 2026-11-24 사용자 결정)라 올해 실적 줄로 읽지 않음(칸을 비우고 yearActuals — 계량지표 목표·예상 칸은 「목표」·「예상 칸」 표지로 그대로)
  */
 export function evActuals(ledgers: readonly EvLedger[], today: string, itemMode: EvUnit["itemMode"]): YearActuals {
   const out: YearActuals = { today, kpi: [], monthly: [] };
@@ -266,7 +303,8 @@ export function evActuals(ledgers: readonly EvLedger[], today: string, itemMode:
   let dated = false;
   for (const l of ledgers) {
     const tag = ledgerTag(l, itemMode);
-    const a = yearActuals(l.data ?? {}, today, { wide: isMgmtCard(l.data ?? {}) });
+    const data: Json = l.data ?? {};
+    const a = yearActuals(data.outcome && typeof data.outcome === "object" ? { ...data, outcome: { ...data.outcome, quantitative: [] } } : data, today, { wide: isMgmtCard(data) });
     out.kpi.push(...a.kpi.map((k) => ({ ...k, name: `${tag} ${k.name}` })));
     out.monthly.push(...a.monthly.map((m) => ({ period: m.period, line: tagLine(m.line, tag) })));
     if (a.outcome) {

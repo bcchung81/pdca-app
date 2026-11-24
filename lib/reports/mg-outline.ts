@@ -698,24 +698,36 @@ export function mgFindingOpenIssue(c: Composition): string {
 const clip = (s: string) => (s.length > 24 ? `${s.slice(0, 24)}…` : s);
 
 /**
+ * 평가구분 지표 재료 카드의 사업 방식 원장 줄 표지 「[평가내용 N·M · 과제번호] 」·「[지표 공통 · 과제번호] 」(lib/evals/unit-card.ts ledgerTag·readLedgerTag와 같은 모양 — unit-card.ts가 이 파일을 거쳐 순환하므로 읽기만 여기 둠).
+ * 성과 재료는 글 정리(cleanLine)를 거쳐 「[평가내용 1･2･1-가] 」 꼴(마지막 조각이 과제번호). 경영관리 카드 줄에는 없음(맞는 줄이 없으면 지금 셈 그대로)
+ */
+const EV_ITEM_TAG = /^\[(?:평가내용 ((?:[0-9]+\s*[·･]\s*)+)|지표 공통\s*[·･]\s*)[^[\]]+\]\s*/;
+
+/**
  * 구성안 점검 「성과 배정」(참고, 2026-10-29): 절마다 닫는 라벨 「추진성과」 블록의 재료가 가리키는 절 성과 재료(mg.outcomes — 재료 글·원문 구절로 이음, mg-outcomes.ts outcomeRefs).
- * ① 두 절의 닫는 블록이 같은 성과 재료를 가리킴 ② 닫는 블록 재료에 수치가 하나도 없는데 어느 닫는 블록도 가리키지 않은 수치 성과 재료가 남음. mg.outcomes가 없으면 빈 목록
+ * ① 두 절의 닫는 블록이 같은 성과 재료를 가리킴 ② 닫는 블록 재료에 수치가 하나도 없는데 어느 닫는 블록도 가리키지 않은 수치 성과 재료가 남음. mg.outcomes가 없으면 빈 목록.
+ * 평가구분 지표(성과 재료에 평가내용 표지 EV_ITEM_TAG가 있음 — 사업 방식)는 ②에서 그 절 평가내용(같은 번호)·지표 공통 재료만 권하고 표지를 걷어 보임(2026-11-24 표본 SG-3 — 다른 평가내용 재료로 닫으라고 권했음)
  */
 export function mgOutcomeIssues(c: Composition): string[] {
   const items = c.mg?.outcomes ?? [];
   if (!items.length) return [];
   const refs = outcomeRefs(c.materials, items.map((x) => x.text));
   const used = new Map<number, string[]>();
-  const bare: string[] = [];
+  const bare: MgPart[] = [];
   for (const p of c.mg!.parts) {
     const ids = new Set(c.blocks.filter((b) => b.at === p.key && b.label.trim() === CLOSE_LABEL).flatMap((b) => b.materials));
     if (!ids.size) continue;
     for (const i of new Set([...ids].flatMap((id) => refs.get(id) ?? []))) used.set(i, [...(used.get(i) ?? []), mgPartLabel(p)]);
-    if (!c.materials.some((m) => ids.has(m.id) && m.kind !== "need" && hasFigure(m.text))) bare.push(mgPartLabel(p));
+    if (!c.materials.some((m) => ids.has(m.id) && m.kind !== "need" && hasFigure(m.text))) bare.push(p);
   }
   const out = [...used].filter(([, at]) => at.length > 1).map(([i, at]) => `성과 배정: ${at.join(" / ")}의 추진성과가 같은 성과 재료 「${clip(items[i].text)}」를 씁니다 — 절마다 다른 성과 재료로 닫아 주세요.`);
-  const left = items.filter((x, i) => x.figure && !used.has(i));
-  if (bare.length && left.length) out.push(`성과 배정: ${bare.join(" / ")}의 추진성과 재료에 수치가 없는데 어느 절 추진성과에도 배정되지 않은 수치 성과 재료 ${left.length}개가 남았습니다(${left.map((x) => `「${clip(x.text)}」`).join(" · ")}) — 그 재료로 닫아 주세요.`);
+  // 평가내용 번호(지표 공통·표지 없음은 null — 어느 절에도 권함)
+  const tags = items.map((x) => EV_ITEM_TAG.exec(x.text)?.[1]?.split(/[·･]/).map((s) => s.trim()).filter(Boolean).map(Number) ?? null);
+  // 그 절에 권할 수 있는 재료(표지가 없으면 모든 재료 — 경영관리 카드)
+  const fits = (p: MgPart, i: number) => tags[i] === null || tags[i]!.includes(p.evalNo);
+  const owners = bare.filter((p) => items.some((x, i) => x.figure && !used.has(i) && fits(p, i)));
+  const left = items.filter((x, i) => x.figure && !used.has(i) && owners.some((p) => fits(p, i)));
+  if (owners.length && left.length) out.push(`성과 배정: ${owners.map(mgPartLabel).join(" / ")}의 추진성과 재료에 수치가 없는데 어느 절 추진성과에도 배정되지 않은 수치 성과 재료 ${left.length}개가 남았습니다(${left.map((x) => `「${clip(x.text.replace(EV_ITEM_TAG, ""))}」`).join(" · ")}) — 그 재료로 닫아 주세요.`);
   return out;
 }
 

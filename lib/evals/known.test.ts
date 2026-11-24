@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { knownNumbers } from "../reports/section.ts";
+import { headOnly, recheckMgSection } from "../reports/mg-draft.ts";
 import type { UnitKnownBuild } from "../reports/draft-recount-queries.ts";
 import { BIZ_ROW, UNIT_C, file } from "./fixtures/ev-dummy.ts";
 import { evBuild, evEngineKnown, evKnown, evNumberEvidence, evPlanTarget } from "./known.ts";
@@ -21,8 +22,10 @@ test("숫자 근거: 근거 파일 + 확정 원장 글만 known, 근거 아닌 �
   const lens = [{ group: "critiques" as const, key: "k", title: "의견", where: "", text: "의견 속 수치 66건" }];
   const k = evKnown({ files: FILES, ledgers: LEDGERS, lens, planSubject: false });
   const known = nums(k.known);
-  for (const n of ["1234", "412", "58"]) assert.ok(known.has(n), n);
-  for (const n of ["15", "777", "555", "909", "88.5", "66"]) assert.ok(!known.has(n), n);
+  for (const n of ["1234", "412"]) assert.ok(known.has(n), n);
+  // 추진성과 정량 칸(58억원)·계량지표 목표 칸(150)은 칸 전체가 기대성과(목표 — 2026-11-24 사용자 결정): 실적 근거 아님, 원장 목표 근거
+  for (const n of ["15", "777", "555", "909", "88.5", "66", "58", "150"]) assert.ok(!known.has(n), n);
+  for (const n of ["58", "150"]) assert.ok(nums(k.ledgerTargets).has(n), `원장 목표 근거: ${n}`);
   for (const s of ["지침 배점", "추진계획 목표", "근거 끈 실적", "스캔 909", "평가의견 점수", "의견 속 수치"]) assert.ok(k.quoteOnly.includes(s), s);
   assert.equal(k.planKnown, "", "planSubject가 꺼지면 목표 근거가 빔");
   assert.equal(evEngineKnown(k), k.known);
@@ -58,19 +61,34 @@ test("같은 입력이면 같은 값 · 만들 때 = 다시 셀 때(evBuild가 �
   assert.throws(() => evBuild({ unit: null, files: [], ledgers: [] }));
 });
 
-test("원장 목표·기대 칸(결함 5): 계량지표 목표·예상 칸·추진성과 기대 수치 줄의 숫자는 숫자 근거 아님(인용 대조에만), 실적 칸은 근거 — 만들 때 = 다시 셀 때", () => {
+test("원장 목표·기대 칸(결함 5 → 2026-11-24 결정): 계량지표 목표·예상 칸·추진성과 정량 칸 전체의 숫자는 실적 근거 아님(원장 목표 근거·인용 대조), 엔진 대조에는 카드 표지 줄로 들어감, 실적 칸은 근거 — 만들 때 = 다시 셀 때", () => {
   const data = { ...(BIZ_ROW.data as Record<string, unknown>), kpi: { rows: [{ name: "더미 상담액", nameRaw: "더미 상담액", unit: "만불", prev: "10만불", target: "200만불", expected: "190만불" }] }, outcome: { quantitative: ["∙ ’26년 성과 공동구매 58억원 달성", "∙ 홍보 확대(’25년 13회 → ’26년 16회 목표)"], qualitative: [] } };
   const row = { ...BIZ_ROW, data };
   const ledgers = confirmedLedgers([{ card_id: "card-b1", eval_no: 0, status: "confirmed" }], [row]);
   const k = evKnown({ files: [], ledgers, planSubject: false });
   const engine = knownNumbers(evCardJson(UNIT_C, ledgers), evEngineKnown(k)); // 엔진 숫자 대조와 같은 모음(카드 숫자 + 근거 글)
   // 숫자 대조 열쇠는 단위를 뗀 숫자(numberTokens — 한 자리 수는 원래 대조하지 않음)
-  for (const n of ["10", "58", "13", "412"]) assert.ok(engine.has(n), n);
-  for (const n of ["200", "190", "16"]) assert.ok(!engine.has(n), n);
+  for (const n of ["10", "412"]) assert.ok(nums(k.known).has(n), `실적 근거: ${n}`);
+  for (const n of ["200", "190", "58", "13", "16"]) assert.ok(!nums(k.known).has(n) && nums(k.ledgerTargets).has(n), `목표 근거(실적 아님): ${n}`);
+  // 목표 자리에 쓴 목표값은 「없는 숫자」가 아님 — 지표 재료 카드의 「목표(근거 아님)」 표지 줄이 카드 숫자
+  for (const n of ["10", "58", "13", "412", "200", "190", "16"]) assert.ok(engine.has(n), n);
   for (const s of ["더미 상담액 200만불 190만불", "’26년 16회 목표"]) assert.ok(k.quoteOnly.includes(s), s);
   const made = evBuild({ unit: UNIT_C, files: [], ledgers });
   const again = evBuild({ unit: UNIT_C, files: [], ledgers: [{ id: "card-b1", uid: row.uid, taskNo: "1-가", title: row.title, teamName: "가나기획팀", data, dataRev: 3, evalNo: 0 }] });
   assert.equal(again.known, made.known);
   assert.deepEqual(again.card, made.card);
-  assert.ok(!knownNumbers(made.card, made.known).has("200"));
+  assert.ok(knownNumbers(made.card, made.known).has("200"));
+});
+
+test("목표 자리에 쓴 원장 목표값은 없는 숫자 아님(2026-11-24 결정) · 원장에 없는 숫자는 그대로 없는 숫자 · 만들 때 = 다시 셀 때", () => {
+  const data = { ...(BIZ_ROW.data as Record<string, unknown>), kpi: { rows: [{ name: "더미 매출", nameRaw: "더미 매출", unit: "억원", prev: "1.21억원", target: "1.59억원" }] }, outcome: { quantitative: ["∙ 더미 참여기업 29개사"], qualitative: [] } };
+  const row = { ...BIZ_ROW, data };
+  const spec = headOnly([{ key: "1.1.가", evalNo: 1, evalTitle: "", themeNo: 1, themeTitle: "대주제", mark: "가", title: "더미 절", story: "", why: "" }]);
+  spec.blocks = [{ kind: "bullets", label: "", title: "", variant: "", text: "", items: ["’26년 목표 1.59억원·참여기업 29개사", "새 수치 777억원"], cells: [], rows: [], series: [], badge: "" }];
+  spec.mg!.at = ["1.1.가"];
+  const made = evBuild({ unit: UNIT_C, files: [], ledgers: confirmedLedgers([{ card_id: "card-b1", eval_no: 0, status: "confirmed" }], [row]) });
+  const again = evBuild({ unit: UNIT_C, files: [], ledgers: [{ id: "card-b1", uid: row.uid, taskNo: "1-가", title: row.title, teamName: "가나기획팀", data, dataRev: 3, evalNo: 0 }] });
+  const unknown = recheckMgSection(spec, made.card, made.known).unknownNumbers;
+  assert.deepEqual(unknown, ["777"]);
+  assert.deepEqual(recheckMgSection(spec, again.card, again.known).unknownNumbers, unknown);
 });

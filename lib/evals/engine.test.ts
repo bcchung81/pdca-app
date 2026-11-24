@@ -3,12 +3,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reportDraftPromptsEv, reportOutlinePromptsEv } from "../prompts/sets.ts";
+import { reportDraftPromptsEv, reportOutlinePromptsEv, reportOutlinePromptsMg } from "../prompts/sets.ts";
 import type { Block } from "../reports/blocks.ts";
 import { mgSpecHeight } from "../reports/business-layout.ts";
 import type { Composition } from "../reports/composition.ts";
 import { PAGE_MM } from "../reports/fit.ts";
-import { type MgDraftContext, headOnly, mgPlanPrompt, mgVolumePrompt } from "../reports/mg-draft.ts";
+import { type MgDraftContext, headOnly, mgPlanPrompt, mgVolumePrompt, recheckMgSection } from "../reports/mg-draft.ts";
 import { MG_LIMITS } from "../reports/mg-outline.ts";
 import type { MgPart } from "../reports/mg-types.ts";
 import type { ReportSectionSpec } from "../reports/section.ts";
@@ -89,13 +89,23 @@ test("-ev 묶음 분량 글: 구성안은 평가내용별 쪽 줄·넓힌 절 �
   assert.match(v, /이 지표에 배정된 8쪽/);
   assert.match(v, /약 936mm/, "8쪽 × 117mm");
   assert.match(v, /평가내용 3\. 더미 사업 3: 2쪽\(약 234mm\)/);
-  assert.deepEqual([...v.matchAll(/절 (\d+)개 → /g)].map((m) => Number(m[1])), [16], "쪽당 2~3절을 넓힌 상한(16)에서 자름");
-  assert.deepEqual([...mgVolumePrompt(op, 8, { pageMm: 117 }).matchAll(/절 (\d+)개 → /g)].map((m) => Number(m[1])), [8], "상한을 안 주면 8");
+  // 블록·절 수 감은 환산 쪽(8쪽 × 117mm ÷ 255mm ≈ 3.7쪽 — 2026-11-24 G1): 절 7~12개·블록 22개
+  assert.deepEqual([...v.matchAll(/절 (\d+)개 → /g)].map((m) => Number(m[1])), [7, 8, 9, 10, 11, 12], "환산 쪽의 쪽당 2~3절");
+  assert.match(v, /블록은 모두 22개 안팎/, "planBlockCap(환산 쪽) — 배정 8쪽의 48개가 아님");
+  assert.deepEqual([...mgVolumePrompt(op, 20, { pageMm: 117, limits: evLimits(4, 4) }).matchAll(/절 (\d+)개 → /g)].map((m) => Number(m[1])), [16], "쪽당 2~3절을 넓힌 상한(16)에서 자름");
+  assert.deepEqual([...mgVolumePrompt(op, 20, { pageMm: 117 }).matchAll(/절 (\d+)개 → /g)].map((m) => Number(m[1])), [8], "상한을 안 주면 8");
   const min = mgVolumePrompt(op, 1, { pageMm: 117, min: evMinShape(1, 4)!, extra: dp });
   assert.doesNotMatch(min, /\{\{\w+\}\}/);
   assert.deepEqual([...min.matchAll(/절 (\d+)개 → /g)].map((m) => Number(m[1])), [4], "대주제 본문 4개");
   assert.match(min, /블록은 모두 4개 안팎/);
   assert.match(min, /최소 짜임\(배정 1쪽 이하\): 평가내용을 대주제 본문 4개로만/);
+  // 최소 짜임 높이(2026-11-24 G1 — SG-9 1쪽 112mm 중 머리 약 39mm): 절당 분량은 머리를 뺀 값이고, 그것이 대주제 블록 하나의 높이 상한이라고 알림(「불릿 2~3줄」 고정 글보다 앞섬)
+  const m112 = mgVolumePrompt(op, 1, { pageMm: 112, min: evMinShape(1, 4)!, extra: dp });
+  const per = Number(/절 4개 → 블록 영역 약 (\d+)mm, 절당 약 (\d+)mm/.exec(m112)?.[2]);
+  assert.equal(per, Math.round(Math.round(112 - mgSpecHeight(headOnly([1, 2, 3, 4].map((t) => part(1, t))))) / 4), "절당 = (112mm − 평가내용 상자·대주제 띠 4개) ÷ 4");
+  assert.ok(per < 20, "3줄 불릿(약 20mm) 넷은 들지 않음");
+  assert.match(m112, /최소 짜임이면 위 절당 분량\(머리를 이미 뺀 높이\)이 대주제 블록 하나의 높이 상한/);
+  assert.ok(m112.indexOf("최소 짜임(배정") < m112.indexOf("최소 짜임이면 위 절당"), "volume.min 줄 뒤에");
   const parts = [part(1, 1), part(2, 1)];
   const plan = { version: 1, message: "", points: [], story: "", storyWhy: "", alternative: "", results: "", resultShape: "bullets", materials: [], memo: "", blocks: parts.map((p) => ({ kind: "bullets", variant: "", label: "추진내용", purpose: "p", cells: 1, materials: [], figures: [], at: p.key })), mg: { indicator: "더미 지표", parts } } as Composition;
   const ctx: MgDraftContext = { unit: "SG-9", indicator: "더미 지표", taskNo: "", markers: [], prior: [], evals: [1, 2], pages: 4, pageMm: 117 };
@@ -162,4 +172,44 @@ test("보강 목표(evFillVolume — 2026-11-24 SG-3 결함): 절이 선 평가�
   assert.equal(evFillVolume([], "규정")(s), null);
   assert.equal(evFillVolume([items[2], items[3]], "규정")(s), null);
   assert.equal(mgFillReasons(s, card, undefined, [], evFillVolume([], "규정")).target, Math.round(8 * page));
+});
+
+test("전체 분량 경고(2026-11-24 SG-3 결함): 평가구분 지표는 보강 목표와 같은 셈(evFillVolume — 절이 선 평가내용만)과 견줌 — 절 없는 평가내용 몫으로 「보태 주세요」를 내지 않음, 분량 함수가 없으면 배정 쪽 전체(카드 경로 그대로)", () => {
+  const s0 = draft();
+  const s: ReportSectionSpec = { ...s0, mg: { ...s0.mg!, pages: 8 } };
+  const page = PAGE_MM.height;
+  const mm1 = mgSpecHeight(only(s, 1));
+  const mm2 = mgSpecHeight(only(s, 2));
+  // 평가내용 1·2는 배정과 맞고, 3·4(4쪽)는 「자료 필요」로 절이 없음
+  const items = [
+    { no: 1, title: "가", pages: mm1 / page },
+    { no: 2, title: "나", pages: mm2 / page },
+    { no: 3, title: "다", pages: 2 },
+    { no: 4, title: "라", pages: 2 },
+  ];
+  const card = { outcome: { quantitative: [], qualitative: [] }, do: { lines: [], monthly: [] }, kpi: { rows: [] } };
+  const vol = (w: string[]) => w.filter((x) => x.startsWith("분량:"));
+  const whole = vol(recheckMgSection(s, card).warnings);
+  assert.equal(whole.length, 1);
+  assert.match(whole[0], /배정 8쪽\(작성분량 기준\) 대비 -\d+% — 근거가 있으면 블록·칸을 보태 주세요/, "분량 함수가 없으면 지금 글");
+  assert.deepEqual(vol(recheckMgSection(s, card, "", undefined, undefined, { volume: evFillVolume(items, "규정") }).warnings), [], "절이 선 평가내용 몫과 맞으면 경고 없음");
+  assert.deepEqual(evItemVolumeWarnings(s, items, "규정"), [], "평가내용별 경고와도 부딪히지 않음");
+  // 절이 선 평가내용 몫을 넘으면(규정 아님) 그 몫 대비로 알림
+  const half = items.map((x) => (x.no <= 2 ? { ...x, pages: x.pages / 2 } : x));
+  const over = vol(recheckMgSection(s, card, "", undefined, undefined, { volume: evFillVolume(half, "내부 배정") }).warnings);
+  assert.equal(over.length, 1);
+  assert.match(over[0], /^분량: 어림 \d+mm\(약 [\d.]+쪽\) — 자료가 있는 평가내용 몫 약 [\d.]+쪽 대비 \+\d+% — 블록·칸 글을 줄이거나/);
+  assert.equal(warningLevel(over[0]), "block", "많음은 지금과 같은 등급");
+  // 쪽 있는 평가내용이 없으면(분량 함수가 null) 지금 글 그대로
+  assert.deepEqual(vol(recheckMgSection(s, card, "", undefined, undefined, { volume: evFillVolume([], "규정") }).warnings), whole);
+});
+
+test("-ev 구성안 글(2026-11-24 G1): 평가내용마다 설정의 대주제를 빠짐없이 세우고 더하지 않으며, 재료가 없으면 그 대주제를 「자료 필요」로 둠 — 경영관리 구성안 글에는 없음", () => {
+  const ev = reportOutlinePromptsEv().prompts;
+  const sys = ev.system.system;
+  assert.match(sys, /설정\(전년 대주제·착안사항\)의 대주제를 빠짐없이 모두 세우고 설정에 없는 대주제를 더하지 않습니다/);
+  assert.match(sys, /재료가 없는 대주제도 빼지 않고 대주제 본문\(mark 빈 글\) 하나로 두어 재료를 need\(「자료 필요」\)로/);
+  assert.match(ev.request["items.tail"], /설정\(전년 대주제·착안사항\)의 대주제를 빠짐없이 세우고, 더하지 않습니다/);
+  const mg = reportOutlinePromptsMg().prompts;
+  assert.doesNotMatch(mg.system.system + mg.request["items.tail"], /대주제를 빠짐없이/);
 });

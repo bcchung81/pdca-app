@@ -19,6 +19,9 @@ import { figureKeys } from "./repeat-figures.ts";
 
 // 닫는 성과 행의 라벨(CLOSE_LABEL)·재료 → 원장 줄 잇기(outcomeRefs)는 순환 없는 잎 모듈 mg-outcomes.ts에 둠(mg-outline.ts도 씀 — 2026-10-29 순환 import 오류)
 export { CLOSE_LABEL, outcomeRefs } from "./mg-outcomes.ts";
+/** 평가구분 지표의 원장 줄 출처 표지 읽기(lib/evals/unit-card.ts readLedgerTag 모양) — 평가내용 번호(null = 지표 공통)와 표지 걷은 글 */
+export type LedgerTagReader = (line: string) => { evalNos: number[] | null; text: string };
+
 /** 2025 보고서 추진성과 행은 2~4줄 */
 export const CLOSE_ITEMS_MAX = 4;
 
@@ -133,17 +136,24 @@ const sentencesOf = (b: Block) => blockTexts({ ...b, label: "" });
  * 절을 돌아가며 한 줄씩(절마다 CLOSE_ITEMS_MAX까지) — 구성안이 그 절 추진성과에 배정한 줄(재료 → 원장 줄, outcomeRefs) → 그 절 글과 같은 수치 수 → 글자 두 개 묶음 겹침(overlapScore) → 원장 순서로 고름.
  * 다른 보강 절에만 배정된 줄은 그 절에 남겨 둠(배정 줄도 다른 절 글과 겹치면 쓰지 않음 — 위 규칙이 앞섬). 남은 줄이 없는 절은 보강하지 않고 경고만
  * (빈 상자를 만들지 않음 — 닫지 않은 절은 「절:」 경고가 따로 알림)
+ * tagOf(평가구분 지표 — 지표 재료 카드 줄 앞 출처 표지 읽기, lib/evals/unit-card.ts readLedgerTag): 절마다 그 절 평가내용(같은 번호)·지표 공통 줄만 고르고(구성안 배정도 그 범위만),
+ * 본문에는 표지를 걷은 글을 넣고, 남은 줄이 없는 절은 지어내지 않고 「【확인: …】」 자리표시 한 줄로 닫음(2026-11-24 표본 SG-3 — 평가내용 1을 평가내용 2 원장 줄로 채웠음). 없으면(경영관리 카드) 지금 그대로
  */
-export function fillClosingOutcome(plan: Composition, got: Map<string, { blocks: Block[] }>, card: Json, clean: (s: unknown, max?: number) => string): CloseFill {
+export function fillClosingOutcome(plan: Composition, got: Map<string, { blocks: Block[] }>, card: Json, clean: (s: unknown, max?: number) => string, tagOf?: LedgerTagReader): CloseFill {
   const res: CloseFill = { keys: [], lines: 0, shapes: [], warnings: [] };
   const order = new Map((plan.mg?.parts ?? []).map((p, i) => [p.key, i]));
   const keys = [...got.keys()].sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity));
   const slots = keys.map((key) => slotOf(key, plan, got.get(key)!.blocks)).filter((x): x is CloseSlot => x !== null);
   if (slots.length) {
-    const pool = ledgerOutcomeLines(card, clean, Infinity);
+    const raw = ledgerOutcomeLines(card, clean, Infinity);
+    // 평가구분 지표: 표지를 걷은 글(본문·겹침 셈)과 줄마다 평가내용 번호(null = 지표 공통)
+    const pool = tagOf ? raw.map((l) => tagOf(l).text) : raw;
+    const evalsAt = tagOf ? raw.map((l) => tagOf(l).evalNos) : null;
+    const evalOf = new Map((plan.mg?.parts ?? []).map((p) => [p.key, p.evalNo]));
+    const inScope = (key: string, i: number) => !evalsAt || evalsAt[i] === null || evalsAt[i]!.includes(evalOf.get(key) ?? 0);
     // 구성안이 절마다 닫는 「추진성과」 블록에 배정한 원장 줄(그 블록 재료가 가리키는 줄 — outcomeRefs)
     const refs = outcomeRefs(plan.materials, pool);
-    const assigned = new Map(slots.map((x) => [x.key, new Set(plan.blocks.filter((b) => b.at === x.key && isClose(b)).flatMap((b) => b.materials.flatMap((id) => refs.get(id) ?? [])))]));
+    const assigned = new Map(slots.map((x) => [x.key, new Set(plan.blocks.filter((b) => b.at === x.key && isClose(b)).flatMap((b) => b.materials.flatMap((id) => refs.get(id) ?? [])).filter((i) => inScope(x.key, i)))]));
     // 다른 보강 절에만 배정된 줄은 그 절 몫(이 절이 먼저 집어 가지 않음)
     const reserved = (key: string, i: number) => !assigned.get(key)!.has(i) && slots.some((x) => x.key !== key && assigned.get(x.key)!.has(i));
     // 절마다 이미 있는 글(바꿀 블록은 뺌)
@@ -177,7 +187,7 @@ export function fillClosingOutcome(plan: Composition, got: Map<string, { blocks:
         let best = -1;
         let bestScore = { mine: -1, figs: -1, overlap: -1 };
         pool.forEach((line, i) => {
-          if (taken.has(i) || reserved(slot.key, i) || !usable(line, others, own)) return;
+          if (taken.has(i) || reserved(slot.key, i) || !inScope(slot.key, i) || !usable(line, others, own)) return;
           // 구성안이 이 절에 배정한 줄 먼저, 그다음 그 절 글과 같은 수치 수 → 글자 두 개 묶음 겹침
           const sc = { mine: assigned.get(slot.key)!.has(i) ? 1 : 0, ...scoreOf(line, own) };
           if (sc.mine > bestScore.mine || (sc.mine === bestScore.mine && (sc.figs > bestScore.figs || (sc.figs === bestScore.figs && sc.overlap > bestScore.overlap)))) {
@@ -192,14 +202,19 @@ export function fillClosingOutcome(plan: Composition, got: Map<string, { blocks:
       }
     }
     const skipped: string[] = [];
+    // 평가구분 지표: 남은 줄이 없어 【확인】 자리표시로 닫은 절
+    const needed: string[] = [];
     let chartFilled = 0;
     // 넣기는 뒤 자리부터 해도 절마다 자리가 하나라 순번이 어긋나지 않음
     for (const slot of slots) {
-      const items = picked.get(slot.key)!.sort((a, b) => a - b).map((i) => pool[i]);
-      if (!items.length) {
+      const lines = picked.get(slot.key)!.sort((a, b) => a - b).map((i) => pool[i]);
+      if (!lines.length && !tagOf) {
         skipped.push(slot.key);
         continue;
       }
+      const n = evalOf.get(slot.key);
+      if (!lines.length) needed.push(slot.key);
+      const items = lines.length ? lines : [`【확인: ${n ? `평가내용 ${n} ` : ""}추진성과 실적】`];
       const g = got.get(slot.key)!;
       const block: Block = {
         kind: slot.kind, label: CLOSE_LABEL, title: "", variant: slot.variant, text: "", rows: [], series: [], badge: "",
@@ -214,15 +229,22 @@ export function fillClosingOutcome(plan: Composition, got: Map<string, { blocks:
         const chartLayout = slot.chart ? layoutFields({ kind: slot.kind, layout: g.blocks[slot.at].layout }) : {};
         g.blocks.splice(slot.at, 0, { ...block, ...chartLayout });
       }
-      if (slot.chart) chartFilled += 1;
+      if (slot.chart && lines.length) chartFilled += 1;
       res.shapes.push({ kind: slot.kind, variant: slot.variant });
       res.keys.push(slot.key);
-      res.lines += items.length;
+      res.lines += lines.length;
     }
-    const filled = slots.filter((x) => res.keys.includes(x.key));
+    const filled = slots.filter((x) => res.keys.includes(x.key) && !needed.includes(x.key));
     const plainLines = filled.filter((x) => !x.chart).reduce((n, x) => n + picked.get(x.key)!.length, 0);
     if (filled.some((x) => !x.chart)) res.warnings.push(`추진성과 보강: 집필이 비운 추진성과를 원장 성과 줄 ${plainLines}개로 채움 — 문장을 다듬어 주세요`);
     if (chartFilled) res.warnings.push(`추진성과 보강: 막대만 남은 추진성과 행 ${chartFilled}곳의 왼쪽을 원장 성과 줄 ${res.lines - plainLines}개로 채움 — 문장을 다듬어 주세요`);
+    if (needed.length) {
+      const names = needed.map((k) => {
+        const p = plan.mg?.parts.find((x) => x.key === k);
+        return p ? `평가내용 ${p.evalNo} · 대주제 ${p.themeNo}${p.mark ? ` · ${p.mark}` : ""}` : k;
+      });
+      res.warnings.push(`추진성과 보강: 절 ${needed.length}개(${names.join(" / ")})는 그 평가내용의 원장 성과 줄이 없거나 다른 절에 이미 쓰여 추진성과를 【확인】 자리표시로 둠 — 그 평가내용 자료로 실적을 채워 주세요`);
+    }
     if (skipped.length && pool.length) res.warnings.push(`추진성과 보강: 원장 성과 줄이 다른 절 글에 이미 쓰여(같은 수치·같은 문장) 절 ${skipped.length}개는 채우지 않음 — 그 절의 근거로 추진성과를 써 주세요`);
   }
   res.warnings.push(...loneChartWarnings(got));

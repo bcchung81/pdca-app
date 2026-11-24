@@ -150,6 +150,20 @@ test("경평 한글: XML에 쓸 수 없는 글자(U+FFFE·U+FFFF)는 본문 XML�
   assert.ok(!/[￾￿]/.test(sec));
 });
 
+test("기본 개조식 원고(판형 부분값 없음 — 경영관리·주요사업): 쪽 정의 머리말·꼬리말 0, 다시 읽은 본문 시작(위 + 머리말) 25mm·끝(아래 + 꼬리말) 25mm(2026-11-24 — 머리말 12.7mm 이중 계산 고침)", async () => {
+  const { bytes } = await draftToKcaHwpx(DRAFT);
+  const { section } = await inspect(bytes);
+  const margin = /<hp:pagePr[^>]*>\s*<hp:margin ([^>]*)\/>/.exec(section)?.[1] ?? "";
+  const mm = (k: string) => Math.round((Number(new RegExp(`\\b${k}="(\\d+)"`).exec(margin)?.[1]) * 254) / 7200) / 10;
+  assert.deepEqual([mm("header"), mm("footer")], [0, 0], margin);
+  assert.equal(mm("top") + mm("header"), 25, "본문 시작 = 위 10 + 머리말 15");
+  assert.equal(mm("bottom") + mm("footer"), 25, "본문 끝 = 아래 15 + 꼬리말 10");
+  assert.equal(mm("top"), KCA_GONGMUN.margins.top);
+  assert.equal(mm("bottom"), KCA_GONGMUN.margins.bottom);
+  const v: any = await (validateHwpx as any)(Buffer.from(bytes));
+  assert.equal(v.ok, true, JSON.stringify(v.issues));
+});
+
 test("판형 부분값(개조식 원고, 평가구분 2026-11-23): 없으면(undefined·빈 값) 지금과 같은 바이트, 있으면 다시 읽은 쪽 여백·줄간격·본문·참고 글자 크기가 그 값", async () => {
   const base = await draftToKcaHwpx(DRAFT);
   assert.deepEqual(Buffer.from((await draftToKcaHwpx(DRAFT, undefined)).bytes), Buffer.from(base.bytes), "undefined는 인자 없음과 같음");

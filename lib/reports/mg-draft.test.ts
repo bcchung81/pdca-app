@@ -8,7 +8,7 @@ import type { BlockOutput } from "./blocks.ts";
 import { type Composition, limitText } from "./composition.ts";
 import { type MgDraftContext, MG_VOLUME_BAND, mgCardAsOf, mgFindingParts, mgMarkers, mgMaterialsPrompt, mgPlanPrompt, mgVolumePrompt, mgVolumeWarning, recheckMgSection, verifyMgDraft } from "./mg-draft.ts";
 import { mgSpecHeight } from "./business-layout.ts";
-import { MG_BULLET_CHARS, blockCosts, mgBulletLines, tableShapeCosts } from "./fit.ts";
+import { MG_BULLET_CHARS, PAGE_MM, blockCosts, mgBulletLines, tableShapeCosts } from "./fit.ts";
 import { quoteFoundIn, sourceKey } from "./section.ts";
 import { MGMT_TRACK } from "../tracks/index.ts";
 import { MG_LIMITS, type MgPriorSection } from "./mg-outline.ts";
@@ -449,6 +449,20 @@ test("평가구분 인자 없음: mgVolumePrompt·mgVolumeWarning·mgPlanPrompt�
   const v = verifyMgDraft(out, card, plan, c, "", "", 2026);
   assert.equal("pageMm" in (v.spec.mg ?? {}), false, "판형이 없으면 열쇠 자체가 없음");
   assert.deepEqual(Object.keys(v.spec.mg ?? {}), ["indicator", "parts", "at", "pages", "strictClose", "finding"]);
+});
+
+test("판형 환산 pageMm(2026-11-24 G1): 구성안 블록 수 감·절 수는 환산 쪽(배정 쪽 × pageMm ÷ 판면 높이)으로 셈 — pageMm이 없거나 판면 높이면 배정 쪽 그대로", () => {
+  const op = reportOutlinePromptsMg().prompts;
+  const parts = (s: string) => [...s.matchAll(/절 (\d+)개 → /g)].map((m) => Number(m[1]));
+  const six = mgVolumePrompt(op, 6);
+  assert.match(six, /블록은 모두 36개 안팎/, "배정 6쪽 그대로(카드 경로)");
+  assert.deepEqual(parts(six), [8], "6쪽이면 쪽당 2~3절이 상한 8에서 잘림");
+  const ev = mgVolumePrompt(op, 6, { pageMm: 112 });
+  assert.match(ev, /블록은 모두 16개 안팎/, "6 × 112 ÷ 255 ≈ 2.6쪽 → 16개");
+  assert.deepEqual(parts(ev), [5, 6, 7, 8], "환산 쪽의 쪽당 2~3절");
+  assert.match(ev, /이 카드에 준 6쪽/, "배정 쪽 표시는 그대로");
+  assert.match(ev, /약 672mm/, "mm 예산은 배정 쪽 × 한 쪽 높이");
+  assert.equal(mgVolumePrompt(op, 6, { pageMm: PAGE_MM.height }), six, "판면 높이와 같으면 바이트 그대로");
 });
 
 test("판형 환산 pageMm: 반으로 주면 분량 예산이 반 — 구성안 분량 글·분량 경고·집필 분량 줄·집필 점검·다시 점검, 쪽수 표시는 배정 쪽 그대로", () => {

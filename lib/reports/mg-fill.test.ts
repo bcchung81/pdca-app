@@ -137,6 +137,29 @@ test("고르기: 빈 칸 블록 먼저 → 분량이 모자란 절의 칸 글 �
   assert.deepEqual(pickFillTargets(one, oneR, [B.key]).map((t) => t.index), [0]);
 });
 
+test("고르기 hold(평가구분 — 규정을 이미 넘은 평가내용의 절, 2026-11-24 G1): 그 절 블록은 빈 칸·분량·반복으로 고르지 않아 AI를 부르지 않음, 값 충돌 블록만 사실·몫 없이 · hold가 없으면 지금 고르기 그대로", () => {
+  const rows: Array<[MgPart, Block]> = [
+    [A, hollowCards],
+    [A, bullets("추진내용", ["체계 개편 추진"])],
+    [B, hollowCards],
+    [B, bullets("추진내용", ["운영 개선"])],
+  ];
+  const spec = mgSpec(rows, 3);
+  const base = mgFillReasons(spec, card);
+  assert.equal(base.short, true);
+  const conflict = { item: "수료 인원", drop: "110명", keep: "120명", why: "" };
+  const r = { ...base, conflicts: [{ index: 1, conflict }] } as typeof base;
+  const free = pickFillTargets(spec, r);
+  assert.ok(free.some((t) => t.index === 0) && free.some((t) => t.index === 1), "hold가 없으면 A절 블록도 고름");
+  assert.deepEqual(pickFillTargets(spec, { ...r, hold: [] }), free, "빈 hold = 지금 고르기(카드 경로 사유에는 hold 열쇠 자체가 없음)");
+  const held = pickFillTargets(spec, { ...r, hold: [A.key] });
+  const inA = held.filter((t) => spec.mg!.at[t.index] === A.key);
+  assert.deepEqual(inA.map((t) => [t.index, t.why]), [[1, "conflict"]], "A절은 값 충돌 블록만(빈 칸 블록 0은 고르지 않음)");
+  assert.deepEqual([inA[0].boxes, inA[0].facts, inA[0].refFacts, inA[0].share], [[], [], [], 0], "값만 바꿈 — 빈 칸·사실·몫 없음");
+  assert.ok(held.some((t) => t.index === 2) && held.some((t) => (t.share ?? 0) > 0 && spec.mg!.at[t.index] === B.key), "B절은 그대로 고르고 몫을 받음");
+  assert.ok(held.flatMap((t) => t.facts).length >= free.filter((t) => spec.mg!.at[t.index] === B.key).flatMap((t) => t.facts).length, "안 쓴 원장 사실은 B절 블록으로");
+});
+
 test("고르기 상한 해제(2026-10-29): 후보가 1분 한도(AI_LIMITS.perMinute)보다 많아도 보강할 수 있는 블록 전부, 분량이 모자란 절 먼저 · 몫 = 남은 분량 ÷ 전부", () => {
   const rows: Array<[MgPart, Block]> = [
     [A, bullets("추진배경", ["배경 하나"])],
@@ -535,6 +558,30 @@ test("반복 대상 블록 고르기: 남길 자리 밖의 블록 — 수치 띠
   // 분량이 넉넉해도(배정 없음) 반복만으로 고름
   const free = mgSpec(repRows);
   assert.deepEqual(pickFillTargets(free, mgFillReasons(free, card)).filter((t) => t.why === "repeat").map((t) => t.index), [0, 2, 3]);
+});
+
+test("넘친 평가구분 지표(over — 2026-11-24 SG-1): 어림이 목표의 125%를 넘으면 반복 수치·문장 블록을 고르지 않고 반복 정리 라운드도 부르지 않음, 값 충돌은 그대로 — over가 없거나 125% 이하면 지금 고르기", async () => {
+  const spec = mgSpec(repRows);
+  const h = mgSpecHeight(spec);
+  const vol = (target: number) => () => ({ target, hold: [] as string[] });
+  const over = mgFillReasons(spec, card, undefined, [], vol(Math.round(h / 1.3)));
+  assert.ok(over.repeats.length > 0, "반복 수치 사유가 있음");
+  const tidyOnly = (ts: FillTarget[]) => ts.filter((t) => t.why === "repeat" || t.why === "sentence" || t.repeats.length || t.sentences.length);
+  assert.deepEqual(tidyOnly(pickFillTargets(spec, over, [], { over: true })), []);
+  assert.deepEqual(pickFillTargets(spec, over, [], { over: true, repeat: true }), [], "반복 정리 라운드 고르기도 빔");
+  assert.ok(pickFillTargets(spec, over).some((t) => t.why === "repeat"), "over가 없으면(카드 경로) 그대로 고름");
+  assert.ok(pickFillTargets(spec, mgFillReasons(spec, card, undefined, [], vol(Math.round(h))), [], { over: true }).some((t) => t.why === "repeat"), "125% 이하면 고름");
+  // 값 충돌(사실 어긋남)은 넘쳐도 고름
+  const conflict = { item: "교육 인원", drop: "120명", keep: "130명", why: "더미" };
+  const withConflict = { ...over, conflicts: [{ index: 0, conflict }] };
+  assert.deepEqual(pickFillTargets(spec, withConflict, [], { over: true, repeat: true }).map((t) => [t.index, t.why, t.repeats.length]), [[0, "conflict", 0]]);
+  // runMgFill(분량 함수가 있으면 over): 반복만 남은 넘친 초안은 AI를 부르지 않음
+  let calls = 0;
+  const run = await runMgFill(spec, { ...input, volume: vol(Math.round(h / 1.3)) }, deps(async (_p, t) => {
+    calls += 1;
+    return { ok: true, output: { block: out(spec.blocks![t.index]), reply: "" }, usage, model: "fake" };
+  }));
+  assert.equal(calls, 0, JSON.stringify(run?.rounds.map((r) => r.targets.map((t) => [t.index, t.why]))));
 });
 
 test("받기: 높이가 줄면 안 받음, 배정 × 1.25를 넘게 늘면 안 받음, 반복 수치를 뺐으면 받음(removed), 남겼어도 분량이 늘면 받고 「반복 그대로」, 남기고 그대로면 안 받음", async () => {
