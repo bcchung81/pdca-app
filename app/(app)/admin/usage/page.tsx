@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AiSwitchPanel } from "../../../../components/admin/ai-switch-panel";
-import { Empty, NoAccess, PageHeader, Panel, Screen, StatPanel, T, Tag } from "../../../../components/ui/kit";
+import { Empty, LinkTabs, NoAccess, PageHeader, Panel, Screen, StatPanel, T, Tag, Toolbar } from "../../../../components/ui/kit";
 import { aiProvider } from "../../../../lib/ai/run.ts";
 import { estimateUsd, isCliModel } from "../../../../lib/ai/pricing.ts";
 import { tierOf } from "../../../../lib/ai/models.ts";
 import { medianMs, requestState } from "../../../../lib/ai/request-log.ts";
 import { requireAtLeast } from "../../../../lib/auth/dal.ts";
+import { parseUsageView, usageHref } from "../../../../lib/admin/usage-href.ts";
 import { currentPeriod } from "../../../../lib/cards/view.ts";
 import { fmtDateTime, fmtInt, isPeriod, periodLabel, shiftPeriod } from "../../../../lib/format.ts";
 import { withReturn } from "../../../../lib/nav/return-to.ts";
@@ -116,6 +117,7 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
   const shownMax = Number.isFinite(nRaw) && nRaw > LIST_PAGE ? Math.min(LIST_READ, Math.ceil(nRaw / LIST_PAGE) * LIST_PAGE) : LIST_PAGE;
   const period = isPeriod(one(sp.period)) ? one(sp.period) : currentPeriod();
   const next = shiftPeriod(period, 1);
+  const view = parseUsageView(one(sp.view));
   const supabase = await createClient();
   const [{ rows: list, error: loadError }, { data: people }, { data: cards }] = await Promise.all([loadUsageRows(supabase, period, next), supabase.from("profiles").select("id, display_name, email, role"), supabase.from("cards").select("id, uid, task_no, title")]);
   const provider = aiProvider();
@@ -155,27 +157,17 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
   const filtering = Boolean(fUser || fFeature || fStatus);
   const matched = list.filter((r) => (!fUser || (fUser === BG ? r.user_id === null : r.user_id === fUser)) && (!fFeature || r.feature === fFeature) && (!fStatus || r.status === fStatus));
   const visible = matched.slice(0, shownMax);
-  /** 거르기 주소(기간·거르기 값·더 보기 상한) */
-  const href = (over: { user?: string; feature?: string; status?: string; n?: number }) => {
-    const p = new URLSearchParams();
-    p.set("period", period);
-    const u = over.user ?? fUser;
-    const f = over.feature ?? fFeature;
-    const st = over.status ?? fStatus;
-    if (u) p.set("user", u);
-    if (f) p.set("feature", f);
-    if (st) p.set("status", st);
-    if (over.n) p.set("n", String(over.n));
-    return `/admin/usage?${p.toString()}`;
-  };
+  /** 주소(탭·기간·거르기 값·더 보기 상한을 이어받고 넘긴 것만 덮어씀) */
+  const cur = { period, view, user: fUser, feature: fFeature, status: fStatus, n: shownMax > LIST_PAGE ? shownMax : 0 };
+  const href = (over: { user?: string; feature?: string; status?: string; n?: number; view?: typeof view; period?: string }) => usageHref(cur, over);
 
   // 이름 칸: 기능 이름(위 줄) + 모드(아래 작은 줄)로 나눠 — 좁은 칸에서도 서로 다른 행이 「보고서 과제별 초…」로 똑같이 잘리지 않게(줄바꿈은 안 하고 두 줄로만 나눔)
   const small = (title: string, entries: Array<[string, { n: number; input: number; output: number; usd: number; errors: number; rows: UsageRow[] }]>, label: (k: string) => { name: string; sub?: string }, link?: (k: string) => string) => (
-    <Panel title={title} className="min-h-0">
+    <Panel title={title}>
       {entries.length === 0 ? (
         <p className="px-5 py-6 text-center text-ui text-muted">기록 없음</p>
       ) : (
-        <div className="max-h-[420px] min-h-0 flex-1 overflow-y-auto lg:max-h-none">
+        <div className="min-w-0 overflow-x-auto">
           <table className={T.table}>
             <colgroup>
               <col />
@@ -189,7 +181,7 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
             <thead>
               <tr className={T.headRow}>
                 {["", "요청", "입력 토큰", "출력 토큰", "추정 금액", "시간(중앙)", "오류"].map((h, i) => (
-                  <th key={i} scope="col" className={`${T.th} sticky top-0 z-10 bg-thead`}>
+                  <th key={i} scope="col" className={`${T.th} bg-thead`}>
                     {h}
                   </th>
                 ))}
@@ -202,7 +194,7 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
                   <tr key={k} className="hover:bg-row-hover">
                     <td className="border-b border-row-line px-3 py-1.5 align-middle">
                       {link ? (
-                        <Link href={link(k)} className="block truncate text-ui text-navy no-underline hover:underline" title={`${sub ? `${name} · ${sub}` : name} — 이 조건으로 최근 AI 호출 거르기`}>
+                        <Link href={link(k)} className="block truncate text-ui text-navy no-underline hover:underline" title={`${sub ? `${name} · ${sub}` : name} — 이 조건으로 최근 AI 호출 탭에서 거르기`}>
                           {name}
                         </Link>
                       ) : (
@@ -243,11 +235,11 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
           </span>
           <AiSwitchPanel canEdit={me.role === "admin"} />
           <nav aria-label="기간" className="flex items-center gap-1">
-            <Link href={`/admin/usage?period=${shiftPeriod(period, -1)}`} className={T.btn} aria-label="이전 달">
+            <Link href={href({ period: shiftPeriod(period, -1), n: 0 })} className={T.btn} aria-label="이전 달">
               ‹
             </Link>
             <span className="px-2 font-serif text-base font-bold whitespace-nowrap text-navy">{periodLabel(period)}</span>
-            <Link href={`/admin/usage?period=${next}`} className={T.btn} aria-label="다음 달">
+            <Link href={href({ period: next, n: 0 })} className={T.btn} aria-label="다음 달">
               ›
             </Link>
           </nav>
@@ -266,7 +258,7 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
           { label: "캐시 읽기 토큰", value: fmtInt(sum("cache_read_tokens")), sub: "지침 캐시 재사용" },
           { label: "캐시 쓰기 토큰", value: fmtInt(sum("cache_write_tokens")), sub: "지침 캐시 처음 저장" },
           { label: "출력 토큰", value: fmtInt(sum("output_tokens")), sub: "제안·검토 결과" },
-          { label: "오류", value: errors, sub: errors ? "아래 최근 AI 호출 확인" : "없음", tone: errors ? "warn" : undefined },
+          { label: "오류", value: errors, sub: errors ? "최근 AI 호출 탭에서 확인" : "없음", href: errors ? href({ view: "recent", status: "error", n: 0 }) : undefined, tone: errors ? "warn" : undefined },
         ]}
       />
       <StatPanel
@@ -276,16 +268,24 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
           { label: "진행 중", value: fmtInt(running), sub: stalled ? `끊긴 것 ${stalled}` : "끊긴 것 없음", tone: stalled ? "warn" : undefined, title: "진행 중 = 끝나지 않은 호출(1분 5회·동시 2건 제한에 셈), 끊긴 것 = 20분 넘게 끝맺지 못한 호출(함수가 시간 제한에서 끊김 추정 — 쓴 토큰을 모름)" },
         ]}
       />
-      {/* 한 화면 틀(lg 이상): 바깥 상자가 남는 높이를 채우고(basis-0 — 내용 높이로 커지지 않게) 두 패널이 나눠 가짐. 낮은 창은 min-h에서 멈추고 본문이 스크롤 */}
-      <div className="flex min-w-0 flex-col gap-4 lg:min-h-[400px] lg:grow lg:basis-0">
-        <div className="grid min-w-0 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-2 lg:grid-rows-[minmax(0,1fr)]">
-          {small("기능별", byMode, (k) => {
-            const [f, m] = k.split("|");
-            if (f === "report_block") return { name: FEATURE_LABEL[f] ?? f, sub: `${m === "ask" ? "질문" : "고치기"} · ${tierOf(f)}` };
-            return { name: FEATURE_LABEL[f] ?? f, sub: `${m ? `${MODE_LABEL[m] ?? m} · ` : ""}${tierOf(f)}` };
-          }, (k) => href({ feature: k.split("|")[0], n: 0 }))}
-          {small("사용자별", byUser, (k) => ({ name: nameOf(k === BG ? null : k) }), (k) => href({ user: k, n: 0 }))}
-        </div>
+      <Toolbar>
+        <LinkTabs
+          label="사용량 목록"
+          tabs={[
+            { href: href({ view: "feature" }), label: "기능별", n: byMode.length, on: view === "feature" },
+            { href: href({ view: "user" }), label: "사용자별", n: byUser.length, on: view === "user" },
+            { href: href({ view: "recent" }), label: "최근 AI 호출", on: view === "recent" },
+          ]}
+        />
+      </Toolbar>
+      {view === "feature" &&
+        small("기능별", byMode, (k) => {
+          const [f, m] = k.split("|");
+          if (f === "report_block") return { name: FEATURE_LABEL[f] ?? f, sub: `${m === "ask" ? "질문" : "고치기"} · ${tierOf(f)}` };
+          return { name: FEATURE_LABEL[f] ?? f, sub: `${m ? `${MODE_LABEL[m] ?? m} · ` : ""}${tierOf(f)}` };
+        }, (k) => href({ view: "recent", feature: k.split("|")[0], n: 0 }))}
+      {view === "user" && small("사용자별", byUser, (k) => ({ name: nameOf(k === BG ? null : k) }), (k) => href({ view: "recent", user: k, n: 0 }))}
+      {view === "recent" && (
         <Panel
           title="최근 AI 호출"
           aside={
@@ -307,10 +307,10 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
               )}
             </>
           }
-          className="min-h-0 lg:flex-1"
         >
           <form method="get" action="/admin/usage" className="flex min-w-0 flex-wrap items-center gap-2 border-b border-line px-5 py-2">
             <input type="hidden" name="period" value={period} />
+            <input type="hidden" name="view" value="recent" />
             <select name="user" defaultValue={fUser} aria-label="사용자" className="h-8 max-w-[200px] min-w-0 rounded-md border border-field-line bg-paper px-2 text-sm text-ink">
               <option value="">모든 사용자</option>
               <option value={BG}>{BG_NAME}</option>
@@ -343,7 +343,7 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
           {list.length === 0 || matched.length === 0 ? (
             <Empty title={loadError ? "AI 호출 기록을 읽지 못했습니다." : list.length === 0 ? `${periodLabel(period)} AI 호출이 없습니다.` : "조건에 맞는 AI 호출이 없습니다."} />
           ) : (
-            <div className="max-h-[420px] min-h-0 flex-1 overflow-auto lg:max-h-none">
+            <div className="min-w-0 overflow-x-auto">
               <table className={`${T.table} min-w-[1210px]`}>
                 <colgroup>
                   <col className="w-[104px]" />
@@ -358,7 +358,7 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
                 <thead>
                   <tr className={T.headRow}>
                     {["시각", "사용자", "과제", "기능", "모델", "토큰(입력/출력/캐시쓰기)", "걸린 시간", "금액"].map((h) => (
-                      <th key={h} scope="col" className={`${T.th} sticky top-0 z-10 bg-thead`}>
+                      <th key={h} scope="col" className={`${T.th} bg-thead`}>
                         {h}
                       </th>
                     ))}
@@ -374,7 +374,7 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
                         <td className={`${T.td} truncate`}>{nameOf(r.user_id)}</td>
                         <td className={`${T.td} truncate`}>
                           {c ? (
-                            <Link href={withReturn(`/cards/${c.uid}`, `/admin/usage?period=${period}`)} className="text-navy no-underline hover:underline" title={c.title}>
+                            <Link href={withReturn(`/cards/${c.uid}`, href({ n: 0 }))} className="text-navy no-underline hover:underline" title={c.title}>
                               {c.task_no} {c.title}
                             </Link>
                           ) : (
@@ -431,7 +431,7 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
             </div>
           )}
         </Panel>
-      </div>
+      )}
     </Screen>
   );
 }
