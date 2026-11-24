@@ -243,7 +243,10 @@ export function draftProgress(
     /** 이 카드 외부 컨설팅 의견 제목(consultSources — 경영관리) */
     consult?: string[];
   },
+  /** 평가구분 지표 초안(주체 열쇠 unit:) — 근거 목록을 지표 요청이 실제로 넣는 것으로(unitDraftSources). 없으면 카드 경로 그대로 */
+  unit?: boolean,
 ): ProgressSpec {
+  if (unit) return { title: DRAFT_TITLE[kind], expect: draftExpect(kind, o.mg), sources: unitDraftSources(kind, o) };
   const sources: ProgressSource[] = [
     { label: "카드", detail: "확정 과제관리카드(원장)" },
     { label: "올해 실적", detail: "원장 정량 성과 칸·예상 칸의 올해 실적" },
@@ -268,6 +271,30 @@ export function draftProgress(
   return { title: DRAFT_TITLE[kind], expect: draftExpect(kind, o.mg, Boolean(o.mg && o.biz?.length)), sources };
 }
 
+/**
+ * 평가구분 지표 초안의 근거(서버 app/(app)/evals/prepare-unit.ts prepareUnitDraft → lib/evals/materials.ts evMaterialsPrompt 순서 — report-draft-ev/inputs.md ①~⑥):
+ * 지침 두 자리 · 고른 자료 파일(공통 → 지표) · 확정 매칭 과제 원장 · 올해 실적 재료(원장에서 뽑음 — evActuals) · 평가 기준·전년 평가의견(지표 설정 — evalLens) · 전년 보고서 구성(지표 설정 대주제 제목 — evPrior).
+ * 공통 지식·카드 전용 자료·전년 절 글·주요사업 초안·컨설팅 의견·월간 점검은 넣지 않음(D8·금기 4). 분량 보강은 지표도 집필 뒤 같은 보강을 돎(draft-write.ts writeUnitDraftWork → runMgFill)
+ */
+function unitDraftSources(kind: DraftRunKind, o: { files: string[]; lens: number; frame?: { pattern?: string; example?: string }; alts?: number; added?: string[]; request?: boolean }): ProgressSource[] {
+  const sources: ProgressSource[] = [{ label: "지침", detail: "평가구분 공통 지침·지표 지침(적혀 있을 때) — 쓰는 방식 지시로만 씀(근거 아님)" }];
+  if (o.files.length) sources.push({ label: `자료 파일 ${o.files.length}건`, detail: `${o.files.join(" · ")} — 평가구분 공통 파일 → 지표 파일(평가내용별) 순, 파일마다 붙은 표지(수치 근거·기준 문서·계획 등)대로 씀` });
+  sources.push(
+    { label: "매칭 과제 원장", detail: "평가담당이 이 지표(평가내용)에 확정한 과제의 원장 글(추천만 된 과제·뺀 과제는 넣지 않음)" },
+    { label: "올해 실적", detail: "확정 매칭 과제 원장의 계량지표·월별 실적·추진성과 칸에서 뽑은 올해 값과 작성일(값이 없으면 【확인】 자리표시)" },
+  );
+  if (o.added?.length) sources.push({ label: `새 자료 ${o.added.length}건`, detail: `구성안 뒤 고른 자료 파일 — ${o.added.join(" · ")} · 짜임은 그대로 두고 같은 블록의 사실·빈 칸·추진성과를 채우는 데 먼저 씀` });
+  if (o.request) sources.push({ label: "담당자 요청", detail: "요청 칸 글 — 쓰는 방향 지시로만 씀(근거 아님)" });
+  if (o.lens) sources.push({ label: `평가 기준 ${o.lens}`, detail: "지표 설정의 평가 기준(지표정의·평가내용·평가기준)과 전년 평가의견(의견 속 수치는 근거 아님)" });
+  sources.push({ label: "전년 보고서 구성", detail: "지표 설정에 적은 전년 보고서의 평가내용 → 대주제 제목(적혀 있을 때, 글 없이 제목만)" });
+  if (o.frame?.pattern) sources.push({ label: "구성 패턴", detail: `${o.frame.pattern} — 단 구성·블록 순서·배치의 뼈대(근거 아님)` });
+  if (o.frame?.example) sources.push({ label: "2025 예시 절", detail: `${o.frame.example} — 짜임만 본뜸(사실·숫자 근거 아님, 숫자 대조에 안 씀)` });
+  if (kind === "alts" && o.alts) sources.push({ label: `${o.alts}안`, detail: `안마다 구성안을 한 번씩(같은 근거·같은 요청 글) 동시에 부름 — 저장하지 않고 고른 안만 구성안으로 저장` });
+  if (kind === "plan" || kind === "revise")
+    sources.push({ label: "분량 보강", detail: `초안을 쓴 뒤 먼저 저장하고, 분량이 자료가 있는 평가내용 몫(지표 설정 쪽 수)의 ${Math.round(MG_FILL.low * 100)}%보다 적거나, 나란한 칸이 비었거나, 초안에 안 쓴 매칭 과제 원장 성과나 같은 수치 되풀이(반복 수치)가 있으면 보강할 수 있는 블록을 하나씩 다시 씀(최대 ${MG_FILL.rounds}회·${Math.round(MG_FILL.maxSec / 60)}분 안, 블록 고치기와 같은 근거·검증, 규정 쪽을 넘은 평가내용은 보태지 않음, 받지 못한 블록은 1차 글 그대로)` });
+  return sources;
+}
+
 /** 백그라운드 작업 종류 → 경평 초안 진행 줄 종류 */
 const JOB_RUN: Partial<Record<JobKind, DraftRunKind>> = { outline: "outline", alts: "alts", part: "story", plan: "plan", revise: "revise", draft: "draft" };
 
@@ -287,12 +314,29 @@ export function remoteDraftProgress(kind: JobKind, mg = false): ProgressSpec {
 export const BLOCK_SHAPES_EXPECT: ProgressExpect = { min: 40, max: 150 };
 
 /** 「다른 모양으로」 진행 줄 — 근거는 서버가 실제로 넣는 것(블록 고치기와 같음: 초안을 만들 때 고른 근거 + 지금 고른 새 첨부(added), 뺀 첨부·그 뒤 지운 첨부는 빠짐) */
-export function blockShapesProgress(o: { blockNo: number; want: string | null; /** draftProgress와 같음 */ selected?: number; /** 초안 근거에 없던 지금 고른 첨부 이름 */ added?: string[] }): ProgressSpec {
+export function blockShapesProgress(
+  o: { blockNo: number; want: string | null; /** draftProgress와 같음 */ selected?: number; /** 초안 근거에 없던 지금 고른 첨부 이름 */ added?: string[] },
+  /** 평가구분 지표 초안 — 서버 edit-actions.ts previewUnitBlockShapes(지표 재료 카드 = 확정 매칭 원장 글 + 고른 자료 파일 글, 공통 지식 없음). 없으면 카드 경로 그대로 */
+  unit?: boolean,
+): ProgressSpec {
+  const title = o.want ? `${o.blockNo}번 블록을 「${o.want}」 모양으로 쓰는 중` : `${o.blockNo}번 블록을 다른 모양으로 쓰는 중`;
+  const block: ProgressSource = { label: "이 블록", detail: "지금 블록(JSON)·앞뒤 블록 이름·판면 어림·바꿀 수 있는 모양과 모양마다 한 줄 글자 수(코드가 셈)" };
+  if (unit)
+    return {
+      title,
+      expect: BLOCK_SHAPES_EXPECT,
+      sources: [
+        block,
+        { label: "매칭 과제 원장", detail: "평가담당이 이 지표에 확정한 과제의 원장 글" },
+        { label: "초안 근거", detail: "초안을 만들 때 고른 자료 파일의 글(그 뒤 지우거나 뺀 파일은 빠짐)" },
+        ...(o.added?.length ? [{ label: `새 자료 ${o.added.length}건`, detail: `초안 뒤 고른 자료 파일 — ${o.added.join(" · ")}` }] : []),
+      ],
+    };
   return {
-    title: o.want ? `${o.blockNo}번 블록을 「${o.want}」 모양으로 쓰는 중` : `${o.blockNo}번 블록을 다른 모양으로 쓰는 중`,
+    title,
     expect: BLOCK_SHAPES_EXPECT,
     sources: [
-      { label: "이 블록", detail: "지금 블록(JSON)·앞뒤 블록 이름·판면 어림·바꿀 수 있는 모양과 모양마다 한 줄 글자 수(코드가 셈)" },
+      block,
       { label: "카드", detail: "확정 과제관리카드(원장)" },
       { label: "초안 근거", detail: "초안을 만들 때 고른 첨부·전년 보고서 절·실사 답변·원장의 올해 실적(그 뒤 지우거나 뺀 첨부는 빠짐)" },
       ...(o.added?.length ? [{ label: `새 자료 ${o.added.length}건`, detail: `초안 뒤 고른 첨부 — ${o.added.join(" · ")}` }] : []),

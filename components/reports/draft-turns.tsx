@@ -7,6 +7,7 @@ import { fmtDateTime } from "../../lib/format.ts";
 import type { DraftThreadData, ThreadTurn, TodoGroup, TodoItem } from "../../lib/reports/draft-thread.ts";
 import { Tag } from "../ui/kit";
 import { FIT_TAG } from "../ui/status-tone.ts";
+import { UNIT_WORDS } from "./unit-words.ts";
 
 /**
  * 경평 초안 「AI 초안」 대화의 차례 하나(요청 말풍선 → 짧은 답) — 차례 목록은 lib/reports/draft-thread.ts draftThread가 저장된 값으로 만듦.
@@ -139,7 +140,7 @@ const TODO_FIRST = 4;
  * 할 일(「채울 자료 N건 ▸」 — 예전 「점검 결과」 탭을 행동별로 묶은 목록 하나, lib/reports/draft-thread.ts draftTodo).
  * 자리가 있는 줄은 data-jump 단추(누르면 작업 공간 onJump가 왼쪽 종이의 그 자리로), 원장 실적 없음은 카드 화면 링크
  */
-export function TodoList({ todo, cardHref, open, onToggle }: { todo: DraftThreadData["todo"]; cardHref: string; open: boolean; onToggle: (on: boolean) => void }) {
+export function TodoList({ todo, cardHref, open, onToggle, unit = false }: { todo: DraftThreadData["todo"]; cardHref: string; open: boolean; onToggle: (on: boolean) => void; /** 평가구분 지표(cardHref = 과제 매칭 화면 — 링크 글만 지표 말로) */ unit?: boolean }) {
   if (!todo.groups.length) return <p className="text-xs text-muted-2">채울 자료가 없어요.</p>;
   return (
     <details data-todo open={open} onToggle={(e) => onToggle(e.currentTarget.open)} className="group min-w-0 rounded-lg border border-line">
@@ -149,14 +150,14 @@ export function TodoList({ todo, cardHref, open, onToggle }: { todo: DraftThread
       </summary>
       <div className="flex min-w-0 flex-col gap-3 border-t border-line px-3 py-2.5">
         {todo.groups.map((g) => (
-          <TodoSection key={g.key} g={g} cardHref={cardHref} />
+          <TodoSection key={g.key} g={g} cardHref={cardHref} unit={unit} />
         ))}
       </div>
     </details>
   );
 }
 
-function TodoSection({ g, cardHref }: { g: TodoGroup; cardHref: string }) {
+function TodoSection({ g, cardHref, unit }: { g: TodoGroup; cardHref: string; unit: boolean }) {
   const first = g.items.slice(0, TODO_FIRST);
   const rest = g.items.slice(TODO_FIRST);
   return (
@@ -166,7 +167,7 @@ function TodoSection({ g, cardHref }: { g: TodoGroup; cardHref: string }) {
       </h4>
       <ul className="flex min-w-0 flex-col gap-0.5">
         {first.map((x, i) => (
-          <TodoRow key={i} x={x} cardHref={cardHref} />
+          <TodoRow key={i} x={x} cardHref={cardHref} unit={unit} />
         ))}
       </ul>
       {rest.length > 0 && (
@@ -174,7 +175,7 @@ function TodoSection({ g, cardHref }: { g: TodoGroup; cardHref: string }) {
           <summary className="cursor-pointer text-xs font-semibold text-muted">{rest.length}개 더 보기</summary>
           <ul className="mt-0.5 flex min-w-0 flex-col gap-0.5">
             {rest.map((x, i) => (
-              <TodoRow key={i} x={x} cardHref={cardHref} />
+              <TodoRow key={i} x={x} cardHref={cardHref} unit={unit} />
             ))}
           </ul>
         </details>
@@ -185,7 +186,7 @@ function TodoSection({ g, cardHref }: { g: TodoGroup; cardHref: string }) {
 
 const rowCls = "flex w-full min-w-0 items-start gap-1.5 rounded px-1.5 py-1 text-left text-ui leading-[1.55] break-keep [overflow-wrap:anywhere]";
 
-function TodoRow({ x, cardHref }: { x: TodoItem; cardHref: string }) {
+function TodoRow({ x, cardHref, unit }: { x: TodoItem; cardHref: string; unit: boolean }) {
   const dot = <span className={`mt-2 size-1.5 shrink-0 rounded-full ${x.level === "block" || x.open ? "bg-warn" : "bg-muted"}`} aria-hidden />;
   const body = (
     <span className="min-w-0">
@@ -226,7 +227,7 @@ function TodoRow({ x, cardHref }: { x: TodoItem; cardHref: string }) {
           <>
             {" "}
             <Link href={cardHref} className="text-xs text-link no-underline hover:underline">
-              카드에서 실적 반영
+              {unit ? UNIT_WORDS.todoLink : "카드에서 실적 반영"}
             </Link>
           </>
         )}

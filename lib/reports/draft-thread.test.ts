@@ -170,3 +170,16 @@ test("draftThread: 자료 반영 고치기로 쓴 초안은 저장된 revise로 
   assert.equal(a?.headline, "자료를 반영해 다시 썼어요(왼쪽 종이)");
   assert.equal(find(draft({ plan: true }))?.ask, "구성안대로 집필");
 });
+
+test("draftTodo 지표(unit — 2026-11-24 W2b): 「채울 자료」 첫 묶음은 지표에서 할 수 있는 일(지표 파일·과제 매칭)로, 원장 실적 줄은 매칭 과제 원장 — 카드는 그대로", () => {
+  const base = { year: 2026, kpi: [{ name: "참여기업", unit: "개사", target: "50", prev: "40" }], needs: ["【확인: ’26년 참여기업 수】"], figures: [], warnings: [], weak: [], outlineNeeds: [], comments: [] };
+  const u = draftTodo({ ...base, unit: true });
+  assert.equal(u.groups[0].title, "실적 자료 올리기");
+  assert.match(u.groups[0].hint, /지표 파일에 올해 실적을 올리거나 과제 매칭을 고친 뒤/);
+  assert.equal(u.groups[0].items[0].text, "참여기업(개사) 2026년 실적이 매칭 과제 원장에 없습니다");
+  assert.doesNotMatch(JSON.stringify(u), /카드/);
+  const c = draftTodo(base);
+  assert.deepEqual(draftTodo({ ...base, unit: false }), c);
+  assert.equal(c.groups[0].title, "카드에 실적 넣기");
+  assert.equal(c.groups[0].items[0].text, "참여기업(개사) 2026년 실적이 원장에 없음");
+});

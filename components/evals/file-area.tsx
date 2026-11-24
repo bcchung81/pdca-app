@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useRef, useState } from "react";
 import { finishEvalMaterialUpload, startEvalMaterialUpload } from "../../app/(app)/evals/file-actions";
 import { ATTACH_ACCEPT, ATTACH_LABEL } from "../../lib/ai/writer.ts";
 import {
@@ -28,8 +29,9 @@ export interface FileAreaUnit {
 }
 
 /**
- * 자료 파일 영역(올리기 + 목록). unit이 없으면 평가구분 공통 파일 전용, 있으면 「이 지표 / 평가구분 공통」을 고름.
- * 지표 초안 화면(회차 4)도 이 부품을 그대로 가져다 씀. 올리기 전에 외부 AI 확인(P15)을 받아야 파일 선택이 열림.
+ * 자료 파일 영역(목록 + 「파일 올리기」). unit이 없으면 평가구분 공통 파일 전용, 있으면 「이 지표 / 평가구분 공통」을 고름.
+ * 지표 초안 화면·설정 › 지표 옆 창·평가구분 탭이 이 부품을 그대로 씀. 올리기 양식은 「파일 올리기」를 눌러야 펼쳐지고, 올리기가 다 성공하거나 「닫기」를 누르면 접힘.
+ * 올리기 전에 외부 AI 확인(P15)을 받아야 파일 선택이 열림(접었다 펴면 다시 확인).
  * 올릴 때 칸 검사는 서버와 같은 함수(checkEvalMaterialFields)
  */
 export function FileArea({ kind, unit, items, canEdit }: { kind: string; unit: FileAreaUnit | null; items: EvalMaterialItem[]; canEdit: boolean }) {
@@ -42,6 +44,14 @@ export function FileArea({ kind, unit, items, canEdit }: { kind: string; unit: F
   const [edition, setEdition] = useState("");
   const [asOf, setAsOf] = useState("");
   const [ack, setAck] = useState(false);
+  const [open, setOpen] = useState(false);
+  const router = useRouter();
+  // 이번 올리기 묶음에서 시작한 수·등록까지 된 수·거절이 있었는지(FileDrop이 다 끝나면 onChange를 부름 — 모두 성공했을 때만 양식을 접음)
+  const tally = useRef({ started: 0, done: 0, bad: false });
+  const close = () => {
+    setOpen(false);
+    setAck(false);
+  };
 
   const unitId = unit && target === "unit" ? unit.id : null;
   const project = Boolean(unit && target === "unit" && unit.itemMode === "project");
@@ -62,8 +72,28 @@ export function FileArea({ kind, unit, items, canEdit }: { kind: string; unit: F
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {canEdit && (
+      {shown.length === 0 ? (
+        <p className="text-ui text-muted">아직 올린 자료가 없습니다.</p>
+      ) : (
+        <ul className="flex min-w-0 flex-col rounded-md border border-line">
+          {shown.map((m) => (
+            <FileRow key={m.id} kind={kind} item={m} canEdit={canEdit} evalNos={m.unitId && unit && m.unitId === unit.id ? evalNos : null} showScope={Boolean(unit)} />
+          ))}
+        </ul>
+      )}
+      {canEdit && !open && (
+        <button type="button" onClick={() => setOpen(true)} className={`${T.btnSm} self-start`}>
+          파일 올리기
+        </button>
+      )}
+      {canEdit && open && (
         <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-line p-3">
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <h4 className="text-xs font-semibold text-muted">파일 올리기</h4>
+            <button type="button" onClick={close} className="shrink-0 text-xs text-muted underline hover:text-navy">
+              닫기
+            </button>
+          </div>
           <div className="grid min-w-0 grid-cols-2 gap-3 max-md:grid-cols-1">
             {unit && (
               <label className={T.label}>
@@ -146,7 +176,7 @@ export function FileArea({ kind, unit, items, canEdit }: { kind: string; unit: F
           {lock && <p className="text-xs leading-5 break-keep text-muted">{lock}.</p>}
           <label className="flex items-start gap-2 text-sm leading-6 break-keep text-ink">
             <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-1.5" />
-            <span>이 파일의 글 전체가 외부 AI로 보내집니다. 개인 연락처·대외비가 없는지 확인했습니다.</span>
+            <span>이 파일의 글 전체를 외부 AI로 보냅니다. 개인 연락처·대외비가 없는지 확인했습니다.</span>
           </label>
           {!check.ok && (
             <p role="alert" className="text-xs text-error">
@@ -162,9 +192,29 @@ export function FileArea({ kind, unit, items, canEdit }: { kind: string; unit: F
               compact
               hint={`파일당 50MB · 받는 형식: ${ATTACH_LABEL} · 올리면 글 전체를 한 번 읽어 저장합니다`}
               accept={ATTACH_ACCEPT}
-              checkName={evalMaterialNameProblem}
-              start={(name, bytes) => startEvalMaterialUpload(kind, unitId, name, bytes)}
-              finish={(path, name, _mime, bytes) => finishEvalMaterialUpload({ ...fields, kind, unitId, path, fileName: name, bytes, scanned, sensitive, aiAck: ack })}
+              checkName={(name) => {
+                const problem = evalMaterialNameProblem(name);
+                if (problem) tally.current.bad = true;
+                return problem;
+              }}
+              start={async (name, bytes) => {
+                tally.current.started += 1;
+                const r = await startEvalMaterialUpload(kind, unitId, name, bytes);
+                if (!r.ok) tally.current.bad = true;
+                return r;
+              }}
+              finish={async (path, name, _mime, bytes) => {
+                const r = await finishEvalMaterialUpload({ ...fields, kind, unitId, path, fileName: name, bytes, scanned, sensitive, aiAck: ack });
+                if (r.ok) tally.current.done += 1;
+                else tally.current.bad = true;
+                return r;
+              }}
+              onChange={() => {
+                const t = tally.current;
+                if (!t.bad && t.started > 0 && t.done === t.started) close();
+                tally.current = { started: 0, done: 0, bad: false };
+                router.refresh();
+              }}
               remove={async () => ({ ok: false, message: "" })}
             />
           ) : (
@@ -173,15 +223,6 @@ export function FileArea({ kind, unit, items, canEdit }: { kind: string; unit: F
             </p>
           )}
         </div>
-      )}
-      {shown.length === 0 ? (
-        <p className="text-ui text-muted">아직 올린 자료가 없습니다.</p>
-      ) : (
-        <ul className="flex min-w-0 flex-col rounded-md border border-line">
-          {shown.map((m) => (
-            <FileRow key={m.id} kind={kind} item={m} canEdit={canEdit} evalNos={m.unitId && unit && m.unitId === unit.id ? evalNos : null} showScope={Boolean(unit)} />
-          ))}
-        </ul>
       )}
     </div>
   );

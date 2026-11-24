@@ -238,14 +238,17 @@ export function fillClosingOutcome(plan: Composition, got: Map<string, { blocks:
     }
     const filled = slots.filter((x) => res.keys.includes(x.key) && !needed.includes(x.key));
     const plainLines = filled.filter((x) => !x.chart).reduce((n, x) => n + picked.get(x.key)!.length, 0);
-    if (filled.some((x) => !x.chart)) res.warnings.push(`추진성과 보강: 집필이 비운 추진성과를 원장 성과 줄 ${plainLines}개로 채움 — 문장을 다듬어 주세요`);
-    if (chartFilled) res.warnings.push(`추진성과 보강: 막대만 남은 추진성과 행 ${chartFilled}곳의 왼쪽을 원장 성과 줄 ${res.lines - plainLines}개로 채움 — 문장을 다듬어 주세요`);
+    // 평가구분 지표(tagOf — 원장 줄 출처 표지가 있는 갈래): 원장 = 확정 매칭 과제 원장
+    const lineName = tagOf ? "확정 매칭 과제 원장의 성과 줄" : "원장 성과 줄";
+    if (filled.some((x) => !x.chart)) res.warnings.push(tagOf ? `추진성과 보강: 집필 때 비어 있던 추진성과를 ${lineName} ${plainLines}개로 채웠습니다 — 문장을 다듬어 주세요` : `추진성과 보강: 집필이 비운 추진성과를 ${lineName} ${plainLines}개로 채움 — 문장을 다듬어 주세요`);
+    if (chartFilled) res.warnings.push(`추진성과 보강: 막대만 남은 추진성과 행 ${chartFilled}곳의 왼쪽을 ${lineName} ${res.lines - plainLines}개로 ${tagOf ? "채웠습니다" : "채움"} — 문장을 다듬어 주세요`);
     if (needed.length) {
       const names = needed.map((k) => {
         const p = plan.mg?.parts.find((x) => x.key === k);
         return p ? `평가내용 ${p.evalNo} · 대주제 ${p.themeNo}${p.mark ? ` · ${p.mark}` : ""}` : k;
       });
-      res.warnings.push(`추진성과 보강: 절 ${needed.length}개(${names.join(" / ")})는 그 평가내용의 원장 성과 줄이 없거나 다른 절에 이미 쓰여 추진성과를 【확인】 자리표시로 둠 — 그 평가내용 자료로 실적을 채워 주세요`);
+      // needed는 평가구분 지표(tagOf)에서만 생김
+      res.warnings.push(`추진성과 보강: 절 ${needed.length}개(${names.join(" / ")})는 그 평가내용의 확정 매칭 과제 원장에 성과 줄이 없거나 다른 절에 이미 쓰여 추진성과를 【확인】 자리표시로 두었습니다 — 그 평가내용의 지표 파일이나 매칭 과제로 실적을 채워 주세요`);
     }
     if (skipped.length && pool.length) res.warnings.push(`추진성과 보강: 원장 성과 줄이 다른 절 글에 이미 쓰여(같은 수치·같은 문장) 절 ${skipped.length}개는 채우지 않음 — 그 절의 근거로 추진성과를 써 주세요`);
   }

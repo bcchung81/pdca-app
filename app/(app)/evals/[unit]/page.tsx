@@ -147,7 +147,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
         toolbar={
           <>
             <ReportFontNotice />
-            <ReportToolbar spec={spec} draft={draft} composition={composition} stale={false} unknown={unknown} bizStale={null} recountFail={recount?.failed ?? null} broken={Boolean(brokenSpec)} />
+            <ReportToolbar spec={spec} draft={draft} composition={composition} stale={false} unknown={unknown} bizStale={null} recountFail={recount?.failed ?? null} broken={Boolean(brokenSpec)} unit />
             {volume && (
               <Tag tone={volume.off ? "warn" : "muted"} title={volume.title}>
                 {volume.text}
@@ -158,7 +158,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
           </>
         }
         toolbarEnd={null}
-        preview={<ReportCardPreview spec={spec} unknown={unknown} weak={needs.weakSentences} canWrite={ui.canWrite} hasOutline={Boolean(composition)} broken={brokenSpec} />}
+        preview={<ReportCardPreview spec={spec} unknown={unknown} weak={needs.weakSentences} canWrite={ui.canWrite} hasOutline={Boolean(composition)} broken={brokenSpec} unit />}
         outline={outline}
         match={composition ? planMatch(composition, spec?.blocks ?? []) : []}
         defaultView={spec ? "draft" : composition ? "outline" : "draft"}

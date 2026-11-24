@@ -4,13 +4,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { type MatchDecision, setEvalMatch } from "../../app/(app)/evals/match-actions";
-import { type Candidate, type SearchCard, type SlotView, searchCards } from "../../app/(app)/evals/settings/match-model.ts";
+import { type Candidate, type SearchCard, type SlotView, searchCards, shownTerms } from "../../app/(app)/evals/settings/match-model.ts";
 import { Tag, T } from "../ui/kit";
 
 const man = (n: number) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)}만 자` : `${n.toLocaleString("ko-KR")}자`);
 
 function CandidateRow({ unitId, c, canEdit, busy, onDecide }: { unitId: string; c: Candidate; canEdit: boolean; busy: boolean; onDecide: (c: Candidate, d: MatchDecision) => void }) {
   const done = c.status === "confirmed" || c.status === "rejected";
+  const { words, rest } = shownTerms(c);
+  // 근거 줄은 겹친 낱말 앞 4개만(전체 근거는 title), 낱말이 없으면 근거 글(직접 선택·회신 등)
+  const why = words.length ? `겹친 낱말: ${words.join(" · ")}${rest ? ` 외 ${rest}개` : ""}` : c.basis;
   return (
     <li className="flex min-w-0 flex-col gap-1 border-b border-row-line px-3 py-2.5 last:border-b-0">
       <div className="flex min-w-0 items-center gap-2">
@@ -19,7 +22,9 @@ function CandidateRow({ unitId, c, canEdit, busy, onDecide }: { unitId: string; 
             {c.rank}위
           </span>
         )}
-        <span className="shrink-0 font-mono text-xs text-muted-2">{c.taskNo}</span>
+        <span className="shrink-0 font-mono text-xs text-muted-2" title={`${unitId} 과제 ${c.taskNo} 원장 ${man(c.chars)}`}>
+          {c.taskNo}
+        </span>
         <span className="min-w-0 truncate text-ui font-medium text-navy" title={c.title}>
           {c.title}
         </span>
@@ -48,15 +53,11 @@ function CandidateRow({ unitId, c, canEdit, busy, onDecide }: { unitId: string; 
             ))}
         </span>
       </div>
-      {(c.terms.length > 0 || c.basis) && (
-        <p className="ml-0 min-w-0 text-xs leading-5 break-keep text-muted-2">
-          {c.terms.length > 0 && <span className="mr-2">겹친 낱말: {c.terms.join(" · ")}</span>}
-          {c.basis && <span>{c.basis}</span>}
+      {why && (
+        <p className="min-w-0 truncate text-xs leading-5 text-muted-2" title={c.basis ?? c.terms.join(" · ")}>
+          {why}
         </p>
       )}
-      <span className="sr-only">
-        {unitId} 과제 {c.taskNo} 원장 {man(c.chars)}
-      </span>
     </li>
   );
 }
@@ -109,7 +110,7 @@ function SlotSearch({ slot, cards, busy, onPick }: { slot: SlotView; cards: Sear
           })}
         </ul>
       )}
-      {more > 0 && <p className="px-1 text-xs text-muted">{more}건 더 — 검색어를 좁혀 주세요</p>}
+      {more > 0 && <p className="px-1 text-xs text-muted">{more}건이 더 있습니다. 검색어를 좁혀 주세요</p>}
     </div>
   );
 }
@@ -137,7 +138,7 @@ export function SlotList({ unitId, slots, searchable, project, canEdit, settings
 
   return (
     <div className="flex min-w-0 flex-col gap-5">
-      {project && <p className="text-xs leading-5 break-keep text-muted-2">슬롯 번호는 보고서 작성 순서입니다(지침이 작성순 최대 4건만 인정). 사업은 사람이 정하며, 슬롯마다 사업명을 설정 화면에서 적습니다.</p>}
+      {project && <p className="text-xs leading-5 break-keep text-muted-2">보고서에는 평가내용 번호 순서대로 씁니다(지침은 앞 4건까지만 인정). 사업명은 지표 설정에서 사람이 적습니다.</p>}
       {err && (
         <p role="alert" className="text-xs text-error">
           {err}
@@ -154,11 +155,10 @@ export function SlotList({ unitId, slots, searchable, project, canEdit, settings
           </div>
           {s.needsTitle && (
             <p className="text-xs leading-5 break-keep text-warn">
-              사업명을 먼저 적어 주세요.{" "}
+              사업명이 없어 추천이 없습니다.{" "}
               <Link href={settingsHref} className="text-link">
-                설정에서 적기
+                사업명 적기
               </Link>
-              (사업명이 없으면 이 슬롯은 추천을 내지 않습니다)
             </p>
           )}
           {canEdit && <SlotSearch slot={s} cards={searchable} busy={pending} onPick={pick} />}

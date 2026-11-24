@@ -21,7 +21,7 @@ export function SizeMeter({ meter, compact }: { meter: MaterialMeter; compact?: 
       {!compact && <p className="text-xs leading-5 break-keep text-muted">{detail}</p>}
       {meter.level === "over" && (
         <p role="alert" className="text-xs leading-5 break-keep text-warn">
-          요청 입력 상한({man(INPUT_BUDGET)} 토큰)을 넘습니다. 이대로는 집필이 자르지 않고 멈춥니다 — 큰 파일을 빼거나 확정 과제를 줄여 주세요.
+          요청 입력 상한({man(INPUT_BUDGET)} 토큰)을 넘습니다. 이대로는 입력을 자르지 않고 집필을 멈춥니다 — 큰 파일을 빼거나 확정 과제를 줄여 주세요.
         </p>
       )}
       {meter.level === "near" && !compact && <p className="text-xs leading-5 break-keep text-muted-2">상한의 80%를 넘었습니다. 요청에는 지침·프롬프트가 더 붙어 어림보다 큽니다.</p>}

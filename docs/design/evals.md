@@ -30,7 +30,7 @@
 | 근거 목록 | `spec.sources`의 eval(`evSources`) · `outline.sources.eval`(`evSourceIds`) + `spec.ev`(`EvDraftMeta` — 원장 id·`data_rev`·쪽·지침 해시). 숫자 근거는 `evBuild`(`lib/evals/known.ts` — 만들 때 = 다시 셀 때) |
 | 매칭 화면 | `/evals/settings?tab=match`, 액션 `app/(app)/evals/match-actions.ts`(사람이 만든 행은 되돌리기에 지우고 회신·규칙 행은 auto로), 추천 `lib/evals/match.ts` `recommendCards`(결정론 글자 겹침), 재료 크기 어림 `match-model.ts` `materialMeter`, 과제 찾아 추가(두 트랙 활성 과제 전체, 직접 선택 — `searchCards`, 평가담당만) |
 | 주체 이음매 | 경평 초안 서버 액션(`app/(app)/reports/cards/*`)은 맨 앞에서 `unitOf(uid)`로 가르고, 지표 갈래는 `app/(app)/evals/prepare-unit.ts` + 각 파일 끝 지표 함수(카드 갈래 본문 무변경 — `subject-seam.test.ts`). 확정·풀기 `app/(app)/evals/confirm-actions.ts` `confirmEvalUnit(key, on)`. 지표에 없는 기능: BP·바로 만들기·판면 맞추기·추진성과 상자·2025 예시 절·구성안 전체 여러 안·주요사업 초안 참고 |
-| 화면 | `/evals`(지표 목록·진행), `/evals/<지표 id>`(재료 열 + 초안 작업대), 한글 내려받기 `/evals/<지표 id>/hwpx`(GET 개조식·POST 화면 그대로)·`html?for=hwpx`. 자료 파일은 작업대 부품의 card(지표 파일)·report(공통 파일) 자리로 와서 서버가 `eval_materials` id로 읽음 |
+| 화면 | `/evals`(지표 목록·진행), `/evals/<지표 id>`(재료 열 + 초안 작업대 — 재료 열은 접힘 띠로 접힘(1680px 미만 기본 접힘·localStorage 기억, `components/evals/side-fold*`), 올리기 양식은 「파일 올리기」 단추 뒤, 지표 갈래 문구는 `components/reports/unit-words.ts`·서버 글은 `unit`·`subject: "unit"` 인자로 — 카드 갈래 글은 그대로, 지표 작업대엔 요청 칸 📎·전년 절·예시 절 탭 없음, 2026-11-24), 한글 내려받기 `/evals/<지표 id>/hwpx`(GET 개조식·POST 화면 그대로)·`html?for=hwpx`. 자료 파일은 작업대 부품의 card(지표 파일)·report(공통 파일) 자리로 와서 서버가 `eval_materials` id로 읽음 |
 
 ## 3. 권한
 

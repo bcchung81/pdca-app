@@ -210,7 +210,7 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
   const made = evBuild({ unit: view, files, ledgers });
   const card = made.card;
   // 추진성과 원장 보강은 그 평가내용 줄만·표지 걷기(readLedgerTag), 전체 분량 경고는 보강 목표와 같은 셈(evFillVolume — 절이 선 평가내용만)
-  const mg: MgDraftContext = { ...evContext({ unit: view, ledgers, format }), ledgerTag: readLedgerTag, volume: evFillVolume(evItemPages(view), view.pagesBasis) };
+  const mg: MgDraftContext = { ...evContext({ unit: view, ledgers, format }), ledgerTag: readLedgerTag, volume: evFillVolume(evItemPages(view), view.pagesBasis), subject: "unit" };
   const actuals = evActuals(ledgers, isoDay(), view.itemMode);
   const lens = evalLens({ ...view, findings: row.findings }, { findings: (kindRow?.meta as { findings?: unknown } | null)?.findings });
   const k = evKnown({ files, ledgers, lens, planSubject: view.planSubject });
@@ -286,7 +286,7 @@ export function unitWarnings(spec: ReportSectionSpec, p: UnitPrepared): string[]
 
 /** 다시 점검(숫자 대조 — 경영관리 recheckMgSection과 같은 근거) + 지표 경고 */
 export function unitRecheck(p: UnitPrepared, spec: ReportSectionSpec): { spec: ReportSectionSpec; unknownNumbers: string[]; warnings: string[] } {
-  const r = recheckMgSection(spec, p.card.data as LooseJson, p.known, p.year, p.actuals.today, { volume: p.mg.volume });
+  const r = recheckMgSection(spec, p.card.data as LooseJson, p.known, p.year, p.actuals.today, { volume: p.mg.volume, subject: "unit" });
   return { ...r, warnings: [...r.warnings, ...unitWarnings(r.spec, p)] };
 }
 

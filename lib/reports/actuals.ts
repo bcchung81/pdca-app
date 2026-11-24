@@ -290,7 +290,7 @@ export const NEEDS_MAX = 4;
  * 초안의 올해 실적 문제(결정론) — 교정 요청과 초안 경고에 같은 문장으로 씀.
  * ① 핵심 수치 띠 칸의 시점 없음 ② 수치 띠에 올해 실적·자리표시 칸이 하나도 없음 ③ 추진성과가 모두 예상·목표 ④ 자리표시가 상한을 넘음.
  * opts.biz(주요사업): ②는 올해 실적 칸(actualStatCells)이 2개 미만일 때 자리표시로 채우라고 하지 않고 수치 띠를 빼고 다른 도식으로 바꾸라고 함 —
- * 경영관리는 수치 띠가 절을 닫는 추진성과인 경우가 많아 예전 문구 그대로
+ * 경영관리는 수치 띠가 절을 닫는 추진성과인 경우가 많아 예전 문구 그대로. opts.unit(평가구분 지표): ②의 근거 자리를 지표 파일로(카드 전용 자료·보고서 추가자료가 없음)
  */
 /** 경고에 쓰는 칸 이름 앞부분 글자 수(head가 빈 칸 — 경영관리 수치 띠는 head 없이 bullets[0] 성과 문장만 쓰는 칸이 있음) */
 const CELL_NAME_CHARS = 12;
@@ -305,7 +305,7 @@ function statCellName(c: { head: string; bullets: string[]; note: string }, i: n
   return text.length > CELL_NAME_CHARS ? `${text.slice(0, CELL_NAME_CHARS)}…` : text;
 }
 
-export function yearIssues(blocks: Array<{ kind: string; cells: Array<{ head: string; bullets: string[]; note: string }> }>, results: string[], allText: string, year: number, needsMax: number = NEEDS_MAX, opts: { biz?: boolean } = {}): string[] {
+export function yearIssues(blocks: Array<{ kind: string; cells: Array<{ head: string; bullets: string[]; note: string }> }>, results: string[], allText: string, year: number, needsMax: number = NEEDS_MAX, opts: { biz?: boolean; unit?: boolean } = {}): string[] {
   const out: string[] = [];
   const yy = String(year % 100).padStart(2, "0");
   for (const b of blocks.filter((x) => x.kind === "stats")) {
@@ -316,7 +316,7 @@ export function yearIssues(blocks: Array<{ kind: string; cells: Array<{ head: st
     if (opts.biz) {
       const actual = actualStatCells(b.cells, year).length;
       if (actual < STATS_ACTUAL_MIN) out.push(`핵심 수치 띠에 올해(’${yy}년) 실적 칸이 ${actual}개뿐입니다(${cells.map((c) => `${c.head} ${TIMING_LABEL[c.timing]}`).join("·")}) — 올해 실적 값이 ${STATS_ACTUAL_MIN}개 이상 없으면 수치 띠를 빼고 다른 도식으로 바꿉니다(목표·예상·전년 값·자리표시로 칸을 채우지 않음).`);
-    } else if (!cells.some((c) => c.timing === "now" || c.timing === "need")) out.push(`핵심 수치 띠에 올해(’${yy}년) 실적 칸이 없습니다(${cells.map((c) => `${c.head} ${TIMING_LABEL[c.timing]}`).join("·")}) — 한 칸 이상을 「올해 실적 재료」나 수치를 근거로 쓰는 첨부(이 과제 카드 전용 자료·연결 확정한 보고서 추가자료)의 올해 값으로, 둘 다 없으면 【확인: …】 자리표시로 바꿉니다.`);
+    } else if (!cells.some((c) => c.timing === "now" || c.timing === "need")) out.push(`핵심 수치 띠에 올해(’${yy}년) 실적 칸이 없습니다(${cells.map((c) => `${c.head} ${TIMING_LABEL[c.timing]}`).join("·")}) — 한 칸 이상을 「올해 실적 재료」나 ${opts.unit ? "지표 파일(수치를 근거로 쓰는 것)" : "수치를 근거로 쓰는 첨부(이 과제 카드 전용 자료·연결 확정한 보고서 추가자료)"}의 올해 값으로, 둘 다 없으면 【확인: …】 자리표시로 바꿉니다.`);
   }
   if (results.length && !results.some((r) => mentionsNow(r, year) || needsIn(r).length) && results.some((r) => planOnly(r, year) || pastFigure(r, year)))
     out.push(`추진성과에 올해(’${yy}년) 실적이 없습니다(예상·목표·전년 값뿐이거나 시점이 없음) — 올해 실적은 시점(’${yy}.8 등)과 함께 쓰고, 값이 없으면 【확인: …】 자리표시에 목표를 괄호로 함께 씁니다(예: …【확인: ’${yy}년 누적 건수】 달성(목표 N건)).`);

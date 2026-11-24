@@ -5,6 +5,7 @@ import { fmtDateTime } from "../../lib/format.ts";
 import { Tag } from "../ui/kit";
 import { type FileAreaUnit, FileArea } from "./file-area";
 import type { EvalMaterialItem } from "./file-row";
+import { SideFold } from "./side-fold";
 import { SizeMeter } from "./size-meter";
 
 /** 확정 매칭 과제 한 줄(원장 전문은 안 넘김 — 번호·제목·부서·확정한 평가내용 번호) */
@@ -18,7 +19,8 @@ export interface UnitSideMatch {
 }
 
 /**
- * 지표 초안 화면의 왼쪽 재료 열(서버 컴포넌트가 조립 — 확정·풀기 단추는 slot으로 받음): 상태·분량 → 「집필 뒤 재료가 바뀜」 알림 → 확정 매칭 과제 → 재료 크기 → 자료 파일(올리기·목록).
+ * 지표 초안 화면의 왼쪽 재료 열(서버 컴포넌트가 조립 — 확정·풀기 단추는 slot으로 받음, 접기·펼치기는 SideFold).
+ * 순서: 분량 → 확정·풀기 → 「집필 뒤 재료가 바뀜」(있을 때만) → 확정 매칭 과제 → 자료 파일(목록 → 「파일 올리기」) → 재료 크기(80% 넘으면 경고 상자, 평소 한 줄).
  * 쓰기 단추(올리기·칸 고치기·삭제)는 canEdit일 때만 — 성과관리팀·확정 중에는 목록만. 좁은 폭(lg 미만)에서는 숨김(근거 자료 창에서 고름)
  */
 export function UnitSide({
@@ -54,10 +56,12 @@ export function UnitSide({
   /** 확정·풀기 단추(없으면 null) */
   action: ReactNode;
 }) {
+  const files = items.filter((m) => m.unitId === null || m.unitId === unit.id).length;
+  const heavy = meter.level !== "ok";
   return (
-    <aside aria-label="지표 재료" className="flex w-[320px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-paper px-4 py-4 max-lg:hidden">
-      <section className="flex min-w-0 flex-col gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+    <SideFold
+      head={
+        <>
           <h2 className="min-w-0 truncate text-xs font-semibold text-muted" title={unit.name}>
             {unit.name}
           </h2>
@@ -66,15 +70,21 @@ export function UnitSide({
               확정
             </Tag>
           )}
-        </div>
-        {volume && (
-          <p className={`text-ui break-keep ${volume.off ? "text-warn" : "text-muted-2"}`} title={volume.title}>
-            {volume.text}
-          </p>
-        )}
-        {note && <p className="text-xs leading-5 break-keep text-muted">{note}</p>}
-        {action}
-      </section>
+        </>
+      }
+      rail={{ volumeOff: Boolean(volume?.off), volumeTitle: volume?.text ?? null, meterOver: meter.level === "over", matched: matches.length, files }}
+    >
+      {(volume || note || action) && (
+        <section className="flex min-w-0 flex-col gap-2">
+          {volume && (
+            <p className={`text-ui break-keep ${volume.off ? "text-warn" : "text-muted-2"}`} title={volume.title}>
+              {volume.text}
+            </p>
+          )}
+          {note && <p className="text-xs leading-5 break-keep text-muted">{note}</p>}
+          {action}
+        </section>
+      )}
 
       {changed.length > 0 && (
         <section aria-label="집필 뒤 재료가 바뀜" className="flex min-w-0 flex-col gap-1 rounded-md border border-line bg-field px-3 py-2">
@@ -98,32 +108,42 @@ export function UnitSide({
           <p className="text-xs leading-5 break-keep text-muted">확정한 과제가 없습니다. 확정한 과제의 원장만 재료로 들어갑니다.</p>
         ) : (
           <ul className="flex min-w-0 flex-col rounded-md border border-line">
-            {matches.map((m) => (
-              <li key={m.id} className="flex min-w-0 flex-col gap-0.5 border-b border-row-line px-2.5 py-1.5 last:border-b-0">
-                <span className="min-w-0 truncate text-xs text-ink" title={m.title}>
-                  <span className="mr-1.5 font-mono text-muted-2">{m.taskNo}</span>
-                  {m.title}
-                </span>
-                <span className="min-w-0 truncate text-xs text-muted-2">
-                  {m.team ?? ""}
-                  {m.evalNos.some((n) => n > 0) ? ` · 평가내용 ${m.evalNos.filter((n) => n > 0).join("·")}` : ""}
-                </span>
-              </li>
-            ))}
+            {matches.map((m) => {
+              const nos = m.evalNos.filter((n) => n > 0);
+              const sub = [m.team, nos.length ? `평가내용 ${nos.join("·")}` : ""].filter(Boolean).join(" · ");
+              return (
+                <li key={m.id} className="flex min-w-0 items-center gap-1.5 border-b border-row-line px-2.5 py-1.5 text-xs last:border-b-0" title={[m.title, sub].filter(Boolean).join(" — ")}>
+                  <span className="shrink-0 font-mono text-muted-2">{m.taskNo}</span>
+                  <span className="min-w-0 truncate text-ink">{m.title}</span>
+                  {nos.length > 0 && <span className="ml-auto shrink-0 font-mono text-muted-2">평가내용 {nos.join("·")}</span>}
+                </li>
+              );
+            })}
           </ul>
         )}
         {missing > 0 && <p className="text-xs leading-5 break-keep text-warn">확정했지만 원장을 읽지 못한 과제 {missing}건은 재료에서 빠졌습니다(보관·삭제).</p>}
       </section>
 
       <section className="flex min-w-0 flex-col gap-2">
-        <h3 className="text-xs font-semibold text-muted">재료 크기</h3>
-        <SizeMeter meter={meter} compact />
-      </section>
-
-      <section className="flex min-w-0 flex-col gap-2">
-        <h3 className="text-xs font-semibold text-muted">자료 파일 (이 지표 + 평가구분 공통)</h3>
+        <h3 className="text-xs font-semibold text-muted" title="이 지표 파일 + 평가구분 공통 파일">
+          자료 파일 {files}개
+        </h3>
         <FileArea kind={kind} unit={unit} items={items} canEdit={canEdit} />
       </section>
-    </aside>
+
+      {heavy ? (
+        <section className="flex min-w-0 flex-col gap-2 rounded-md border border-warn bg-warn-bg px-3 py-2">
+          <h3 className="text-xs font-semibold text-warn">재료 크기</h3>
+          <SizeMeter meter={meter} />
+        </section>
+      ) : (
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 text-xs text-muted">재료 크기</span>
+          <div className="min-w-0 grow">
+            <SizeMeter meter={meter} compact />
+          </div>
+        </div>
+      )}
+    </SideFold>
   );
 }

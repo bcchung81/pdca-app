@@ -10,6 +10,7 @@ import { DOM_HWPX_GZIP_TYPE, DOM_HWPX_MAX_BYTES, DRAFT_VERSION_META, FONT_GROUP_
 import type { LayoutSnapshot } from "../../lib/reports/dom-hwpx/snapshot.ts";
 import { type AskStep, ConfirmDialog, useAsk } from "../ui/confirm-dialog";
 import { reportFontsReady } from "./report-font-probe";
+import { UNIT_WORDS, isUnitKey } from "./unit-words.ts";
 
 // 「한글 내려받기(화면 그대로)」(2026-10-28): 누르면 표지 없는 숨은 사본을 화면 밖 iframe에 열어 화면 배치 스냅숏을 뜨고(lib/reports/dom-hwpx/capture.ts·extract.ts)
 // → (경평 초안이면) 글꼴·판면 넘침을 확인한 뒤 → 변환 라우트에 POST(서버가 변환) → 파일 저장.
@@ -64,6 +65,8 @@ export interface DomHwpxTarget {
   fallback: { href: string; label: string };
   /** 사본을 열기 전에(편집 중인 글 저장 등) — false면 멈춤 */
   before?: () => Promise<boolean>;
+  /** 평가구분 지표 초안(글꼴 확인 글에 대상사업·과제 번호 딱지 말이 없음 — unit-words.ts) */
+  unit?: boolean;
 }
 
 /** 경평 초안 → 대상. uid가 지표 열쇠(unit:<지표 id>)면 지표 초안 주소(/evals/<id>/…), 카드(uuid)면 예전 주소 그대로 */
@@ -83,6 +86,7 @@ function reportTarget(it: DomHwpxItem): DomHwpxTarget {
     limitMm: it.limitMm,
     gzip: false,
     fallback: it.fallback,
+    unit: isUnitKey(it.uid),
   };
 }
 
@@ -210,7 +214,7 @@ export function useDomHwpx(): { start: (it: DomHwpxItem) => void; startTarget: (
           title: "글꼴 일부가 없습니다 — 계속 내려받을까요?",
           body: [
             `이 PC에 ${gate.warned.map((k) => FONT_GROUP_NAME[k]).join("·")} 글꼴이 없어 그 글은 대체 글꼴로 그려졌습니다.`,
-            "한글 파일에는 원래 글꼴 이름을 적습니다. 이 글꼴이 없는 PC의 한글은 함초롬돋움으로 대신 그리는데 화면보다 넓어서, 딱지(대상사업·과제 번호) 칸은 조금 넓혀 두었습니다. 제목·표 머리의 줄바꿈은 화면과 다를 수 있습니다.",
+            it.unit ? UNIT_WORDS.fontWarn : "한글 파일에는 원래 글꼴 이름을 적습니다. 이 글꼴이 없는 PC의 한글은 함초롬돋움으로 대신 그리는데 화면보다 넓어서, 딱지(대상사업·과제 번호) 칸은 조금 넓혀 두었습니다. 제목·표 머리의 줄바꿈은 화면과 다를 수 있습니다.",
             "화면과 같게 받으려면 글꼴을 설치하고 브라우저를 다시 연 뒤 내려받으세요(도움말 「글꼴 안내」).",
           ],
           confirmLabel: "계속",

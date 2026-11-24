@@ -256,7 +256,7 @@ test("최소 짜임 표(2026-11-24 표본 SG-9): 표가 2열을 넘거나 칸 �
   const long = "더미 협력사 간담회를 열어 현장 애로를 듣고 전산실 케이블 정리 등 개선조치를 이어가며 참여 범위를 넓힘";
   const w = evMinTableWarnings(minSpec(resultTable([{ head: "간담회", body: long, note: "더미 기사로 대여 서비스와 이용 정보를 소개" }, { head: "안전", body: "체험훈련 시행", note: "3회" }])));
   assert.equal(w.length, 1);
-  assert.match(w[0], /^최소 짜임 표: \[추진내용\] 표가 3열 · 칸 글 2칸이 한 줄 폭을 넘음\(가장 긴 칸 \d+줄\) — 1쪽 이하 지표는 표를 2열까지/);
+  assert.match(w[0], /^최소 짜임 표: \[추진내용\] 표가 3열이고 칸 글 2칸이 한 줄 폭을 넘습니다\(가장 긴 칸 \d+줄\) — 1쪽 이하 지표는 표를 2열까지/);
   assert.equal(warningLevel(w[0]), "info");
   // 행 머리 없는 추진실적 열 표(「추진내용 | 추진실적」 2열)·짧은 칸 → 없음
   assert.deepEqual(evMinTableWarnings(minSpec(resultTable([{ head: "", body: "간담회 2회 운영", note: "3개사" }]))), []);

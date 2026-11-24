@@ -54,7 +54,7 @@ export function changedLines(spec: ReportSectionSpec, now: UnitNow): string[] {
   if (dropped.length) line(`집필 때 쓴 매칭 과제 ${dropped.length}건이 지금 확정 매칭에 없습니다(매칭을 풀었거나 과제를 보관함).`);
   if (added.length) line(`집필 뒤 새로 확정한 매칭 과제 ${added.length}건이 초안에 없습니다 — ${names(added.map(taskName))}.`);
   // 설정
-  if (ev.pages !== undefined && (now.pages ?? null) !== ev.pages) line(`배정 쪽수가 ${ev.pages}쪽에서 ${now.pages === null ? "없음" : `${now.pages}쪽`}으로 바뀌었습니다.`);
+  if (ev.pages !== undefined && (now.pages ?? null) !== ev.pages) line(now.pages === null ? `${ev.pages}쪽이던 배정 쪽수가 없어졌습니다.` : `배정 쪽수가 ${ev.pages}쪽에서 ${now.pages}쪽으로 바뀌었습니다.`);
   if (ev.guides?.kind !== undefined && ev.guides.kind !== now.guides.kind) line("평가구분 공통 지침이 집필 뒤 바뀌었습니다.");
   if (ev.guides?.unit !== undefined && ev.guides.unit !== now.guides.unit) line("지표 지침이 집필 뒤 바뀌었습니다.");
   return out;

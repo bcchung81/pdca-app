@@ -60,7 +60,7 @@ test("재료 바뀜: 쓸 때 기록이 없는 칸(읽은 판·쪽수·지침 해
   const bare = spec({ sources: [{ kind: "eval", id: "f1", name: "더미 결과.hwpx" }] as ReportSectionSpec["sources"], ev: { cards: [] } });
   const now: UnitNow = { files: [{ id: "f1", name: "더미 결과.hwpx", stamp: "v9#1" }], ledgers: [], pages: 3, guides: { kind: "x", unit: "y" } };
   assert.deepEqual(changedLines(bare, now), []);
-  assert.deepEqual(changedLines(spec(), { ...same, pages: null }), ["재료 바뀜: 배정 쪽수가 6쪽에서 없음으로 바뀌었습니다."]);
+  assert.deepEqual(changedLines(spec(), { ...same, pages: null }), ["재료 바뀜: 6쪽이던 배정 쪽수가 없어졌습니다."]);
 });
 
 test("재료 바뀜: 같은 과제 id가 근거에 두 번 있어도 한 번만 셈 · 이름이 여섯 건 넘으면 「외 N건」", () => {

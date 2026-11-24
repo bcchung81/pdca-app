@@ -69,6 +69,22 @@ export interface SlotView {
   rejected: Candidate[];
 }
 
+/** 추천 근거 줄에 보이는 겹친 낱말 수 */
+export const TERMS_SHOWN = 4;
+
+/**
+ * 근거 줄에 보일 겹친 낱말(점수 기여 큰 순 앞 n개)과 남은 수. 낱말 목록이 있으면 그것을, 없으면(추천에서 빠진 저장 행) 근거 글(why — 「겹친 낱말 n개(가·나 외 m개)」)의 괄호 안 낱말을 씀.
+ * 둘 다 없으면 빈 목록(근거 글은 쓰는 쪽이 그대로 보임)
+ */
+export function shownTerms(c: Pick<Candidate, "terms" | "basis">, n = TERMS_SHOWN): { words: string[]; rest: number } {
+  if (c.terms.length) return { words: c.terms.slice(0, n), rest: Math.max(0, c.terms.length - n) };
+  const m = /겹친 낱말 (\d+)개\(([^)]*)\)/.exec(c.basis ?? "");
+  if (!m) return { words: [], rest: 0 };
+  const all = m[2].replace(/\s*외 \d+개$/, "").split("·").map((w) => w.trim()).filter(Boolean);
+  const words = all.slice(0, n);
+  return { words, rest: Math.max(0, Number(m[1]) - words.length) };
+}
+
 /** 후보 정렬: 순위가 있는 것 먼저(작은 수), 같으면 과제번호 → id — 같은 입력이면 같은 순서 */
 export function compareCandidates(a: Candidate, b: Candidate): number {
   const ra = a.rank ?? Number.POSITIVE_INFINITY;

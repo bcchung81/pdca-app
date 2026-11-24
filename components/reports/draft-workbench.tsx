@@ -10,6 +10,7 @@ import { FileDrop } from "../ui/file-drop";
 import { T } from "../ui/kit";
 import { useAsk } from "../ui/confirm-dialog";
 import { approxChars, bizNoParts, initialBiz, offKeysOf } from "../../lib/reports/biz-select.ts";
+import { UNIT_WORDS, unitSelectionLine } from "./unit-words.ts";
 
 /** 초안 근거로 고를 수 있는 첨부 자료 하나 */
 export interface SourceFile {
@@ -145,8 +146,8 @@ export function useDraftSelection(p: SourceProps): DraftSelection {
   return { card, report, count: card.length + report.length, off, toggle, biz, offKeys, toggleBiz, priorKeys, setPriorKeys };
 }
 
-/** 넣을 근거 한 줄(요청 칸·근거 자료 패널 공용) — 사람이 고른 것만(자동으로 고르는 평가 근거 조각 수는 근거 자료 패널에만, 2026-11-04) */
-export const selectionLine = (sel: DraftSelection) => `카드 · 첨부 ${sel.count}건${sel.priorKeys.length ? ` · 전년 절 ${sel.priorKeys.length}` : ""}${sel.biz.length ? ` · 주요사업 초안 ${sel.biz.length}` : ""}`;
+/** 넣을 근거 한 줄(요청 칸·근거 자료 패널 공용) — 사람이 고른 것만(자동으로 고르는 평가 근거 조각 수는 근거 자료 패널에만, 2026-11-04). unit = 평가구분 지표(전년 절·주요사업 초안 없음) */
+export const selectionLine = (sel: DraftSelection, unit = false) => unit ? unitSelectionLine(sel.count) : `카드 · 첨부 ${sel.count}건${sel.priorKeys.length ? ` · 전년 절 ${sel.priorKeys.length}` : ""}${sel.biz.length ? ` · 주요사업 초안 ${sel.biz.length}` : ""}`;
 
 /**
  * 경평 초안 과제별 초안 오른쪽 자리의 「근거 자료」 패널(과제원장 「자료」처럼 머리의 폴더 단추로 바꿔 열고 ✕·Esc로 탭에 돌아감):
@@ -247,53 +248,56 @@ export function DraftSources(props: SourceProps & { uid: string; canWrite: boole
         </span>
       </div>
       <div className="flex min-h-0 grow flex-col gap-5 overflow-y-auto px-5 py-4">
-        {head("과제관리카드(원장)", "늘 넣음")}
-        <div className="flex min-w-0 flex-col gap-1.5">
-          {head("전년도 보고서 같은 과제 절(과거 실적)", `${sel.priorKeys.length}/2`)}
-          {sel.priorKeys.length > 0 ? (
-            <ul className="flex flex-col rounded-md border border-line">
-              {sel.priorKeys.map((key) => {
-                const o = priorOf(key);
-                return (
-                  <li key={key} className="flex min-w-0 items-center gap-2 border-b border-row-line px-2.5 py-1.5 last:border-b-0">
-                    <span className="min-w-0 grow truncate text-ui" title={o?.label ?? key}>
-                      {o?.label ?? key}
-                    </span>
-                    <span className={`shrink-0 text-xs ${o?.same ? "text-navy" : "text-warn"}`} title={`닮은 정도 ${o?.score ?? "—"}`}>
-                      {o?.same ? "같은 과제" : "확인 필요"}
-                    </span>
-                    {props.canWrite && (
-                      <button type="button" disabled={busy} aria-label={`${o?.label ?? key} 빼기`} onClick={() => sel.setPriorKeys((k) => k.filter((x) => x !== key))} className={`flex size-6 shrink-0 items-center justify-center rounded border border-field-line text-xs text-muted hover:border-navy ${T.off}`}>
-                        ✕
-                      </button>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="text-ui text-muted">{props.prior.options.length ? "넣지 않음 — 카드와 첨부 자료만으로 씁니다." : "이 주요사업의 2025 보고서 절이 공통 지식에 없습니다."}</p>
-          )}
-          {props.canWrite && props.prior.options.length > 0 && sel.priorKeys.length < 2 && (
-            <select
-              aria-label="전년도 보고서 절 더하기"
-              disabled={busy}
-              value=""
-              onChange={(e) => e.target.value && sel.setPriorKeys((k) => [...k, e.target.value].slice(0, 2))}
-              className="h-8 min-w-0 rounded-md border border-field-line bg-paper px-2 text-xs text-ink"
-            >
-              <option value="">절 더하기(닮은 순)…</option>
-              {props.prior.options
-                .filter((o) => !sel.priorKeys.includes(o.key))
-                .map((o) => (
-                  <option key={o.key} value={o.key}>
-                    {o.label} · {o.score}
-                  </option>
-                ))}
-            </select>
-          )}
-          {note("카드에 없는 과거 실적 근거 · 과거 수치는 시점을 붙여 씀", "카드에 없는 과거 실적(’25년 등)을 PDCA 흐름으로 이어 쓰는 근거 — 과거 수치는 시점을 붙여 씁니다. 처음에는 닮은 절을 자동으로 고릅니다.")}
-        </div>
+        {head(isUnit ? UNIT_WORDS.ledgerHead : "과제관리카드(원장)", "늘 넣음")}
+        {/* 전년도 같은 과제 절: 지표는 쓰지 않아(page가 빈 prior를 넘김) 늘 비므로 감춤 */}
+        {!isUnit && (
+          <div className="flex min-w-0 flex-col gap-1.5">
+            {head("전년도 보고서 같은 과제 절(과거 실적)", `${sel.priorKeys.length}/2`)}
+            {sel.priorKeys.length > 0 ? (
+              <ul className="flex flex-col rounded-md border border-line">
+                {sel.priorKeys.map((key) => {
+                  const o = priorOf(key);
+                  return (
+                    <li key={key} className="flex min-w-0 items-center gap-2 border-b border-row-line px-2.5 py-1.5 last:border-b-0">
+                      <span className="min-w-0 grow truncate text-ui" title={o?.label ?? key}>
+                        {o?.label ?? key}
+                      </span>
+                      <span className={`shrink-0 text-xs ${o?.same ? "text-navy" : "text-warn"}`} title={`닮은 정도 ${o?.score ?? "—"}`}>
+                        {o?.same ? "같은 과제" : "확인 필요"}
+                      </span>
+                      {props.canWrite && (
+                        <button type="button" disabled={busy} aria-label={`${o?.label ?? key} 빼기`} onClick={() => sel.setPriorKeys((k) => k.filter((x) => x !== key))} className={`flex size-6 shrink-0 items-center justify-center rounded border border-field-line text-xs text-muted hover:border-navy ${T.off}`}>
+                          ✕
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="text-ui text-muted">{props.prior.options.length ? "넣지 않음 — 카드와 첨부 자료만으로 씁니다." : "이 주요사업의 2025 보고서 절이 공통 지식에 없습니다."}</p>
+            )}
+            {props.canWrite && props.prior.options.length > 0 && sel.priorKeys.length < 2 && (
+              <select
+                aria-label="전년도 보고서 절 더하기"
+                disabled={busy}
+                value=""
+                onChange={(e) => e.target.value && sel.setPriorKeys((k) => [...k, e.target.value].slice(0, 2))}
+                className="h-8 min-w-0 rounded-md border border-field-line bg-paper px-2 text-xs text-ink"
+              >
+                <option value="">절 더하기(닮은 순)…</option>
+                {props.prior.options
+                  .filter((o) => !sel.priorKeys.includes(o.key))
+                  .map((o) => (
+                    <option key={o.key} value={o.key}>
+                      {o.label} · {o.score}
+                    </option>
+                  ))}
+              </select>
+            )}
+            {note("카드에 없는 과거 실적 근거 · 과거 수치는 시점을 붙여 씀", "카드에 없는 과거 실적(’25년 등)을 PDCA 흐름으로 이어 쓰는 근거 — 과거 수치는 시점을 붙여 씁니다. 처음에는 닮은 절을 자동으로 고릅니다.")}
+          </div>
+        )}
         <div className="flex min-w-0 flex-col gap-1.5">
           {head("평가 기준·평가위원 관점(자동)", `${props.lens.length}건`)}
           {props.lens.length > 0 ? (
@@ -357,7 +361,7 @@ export function DraftSources(props: SourceProps & { uid: string; canWrite: boole
         )}
         <div className="flex min-w-0 flex-col gap-1.5">
           {head(isUnit ? "이 지표 자료" : "카드 전용 자료", `${props.cardFiles.length}건`)}
-          {props.cardFiles.length > 0 ? list("c", props.cardFiles, props.canWrite && !isUnit) : <p className="text-ui text-muted">{isUnit ? "아직 없습니다 — 지표 화면의 자료 칸에서 올리세요." : "아직 없습니다 — 실적 결과보고·보도자료·공문 등을 올리세요."}</p>}
+          {props.cardFiles.length > 0 ? list("c", props.cardFiles, props.canWrite && !isUnit) : <p className="text-ui text-muted">{isUnit ? "아직 없습니다 — 지표 화면의 자료 칸에서 올려 주세요." : "아직 없습니다 — 실적 결과보고·보도자료·공문 등을 올리세요."}</p>}
           {props.canWrite && !isUnit && (
             <FileDrop
               bucket="card-materials"

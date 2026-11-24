@@ -71,8 +71,8 @@ test("추진성과 원장 보강(평가구분 지표 — 2026-11-24 SG-3): 절�
   assert.deepEqual(closeAt(v, "4.1.0"), ["【확인: 평가내용 4 추진성과 실적】"], "남은 줄이 없으면 지어내지 않고 자리표시");
   assert.ok(!(v.spec.blocks ?? []).some((b) => b.items.some((x) => x.includes("[평가내용") || x.includes("[지표 공통"))), "본문에 출처 표지가 남지 않음");
   assert.ok(v.closed.includes("4.1.0"), "자리표시로 닫은 절도 분량 보강이 다시 쓰지 않음");
-  assert.ok(v.warnings.some((w) => /^추진성과 보강: 절 1개\(평가내용 4 · 대주제 1\)는 그 평가내용의 원장 성과 줄이 없거나 다른 절에 이미 쓰여 추진성과를 【확인】 자리표시로 둠/.test(w)), v.warnings.join("\n"));
-  assert.ok(v.warnings.some((w) => w.startsWith("추진성과 보강: 집필이 비운 추진성과를 원장 성과 줄 4개로 채움")), "자리표시는 줄 수에 안 셈");
+  assert.ok(v.warnings.some((w) => /^추진성과 보강: 절 1개\(평가내용 4 · 대주제 1\)는 그 평가내용의 확정 매칭 과제 원장에 성과 줄이 없거나 다른 절에 이미 쓰여 추진성과를 【확인】 자리표시로 두었습니다/.test(w)), v.warnings.join("\n"));
+  assert.ok(v.warnings.some((w) => w.startsWith("추진성과 보강: 집필 때 비어 있던 추진성과를 확정 매칭 과제 원장의 성과 줄 4개로 채웠습니다")), "자리표시는 줄 수에 안 셈(지표 말 — 2026-11-24 W2b)");
   assert.equal(v.unknownNumbers.length, 0, v.unknownNumbers.join());
   // 표지 읽기가 없으면 지금 고르기(평가내용을 가리지 않고 원장 순 — 경영관리 카드 줄에는 표지가 없음)
   const old = verifyMgDraft(out, card, plan, ctx, "", "", 2026);

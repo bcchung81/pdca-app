@@ -67,6 +67,8 @@ export interface MgDraftContext {
    * itemOnly면 전체 경고를 내지 않음(쪽 있는 평가내용이 하나뿐이고 그 평가내용별 분량 경고가 같은 셈을 이미 냄 — 2026-11-24 표본 SG-9 중복)
    */
   volume?: (spec: ReportSectionSpec) => (FillVolume & { itemOnly?: boolean }) | null;
+  /** 평가구분 지표(주체 열쇠 unit: — app/(app)/evals/prepare-unit.ts): 경고 글을 지표 말로(카드·경영관리 기준을 빼고). 없으면(경영관리) 지금 글 그대로 */
+  subject?: "unit";
 }
 
 /**
@@ -469,14 +471,14 @@ export const MG_VOLUME_BAND = 0.25;
  * 분량 경고(D1): 어림 높이(mm — mgSpecHeight)가 배정 쪽 × 한 쪽 높이의 ±25% 밖이면 한 줄, 안이거나 배정이 없으면 null.
  * pageMm = 한 쪽 높이(평가구분 지표의 판형 환산 — 없으면 판면 높이). 글의 「약 N쪽」은 배정 쪽 단위(어림 mm ÷ 한 쪽 높이)
  */
-export function mgVolumeWarning(mm: number, pages: number | null | undefined, pageMm: number = PAGE_MM.height): string | null {
+export function mgVolumeWarning(mm: number, pages: number | null | undefined, pageMm: number = PAGE_MM.height, unit = false): string | null {
   const n = targetPages(pages);
   if (!n) return null;
   const budget = n * pageMm;
   const ratio = (mm - budget) / budget;
   if (Math.abs(ratio) <= MG_VOLUME_BAND) return null;
   const pct = Math.round(ratio * 100);
-  return `분량: 어림 ${Math.round(mm)}mm(약 ${(mm / pageMm).toFixed(1)}쪽) — 배정 ${n}쪽(작성분량 기준) 대비 ${pct > 0 ? "+" : ""}${pct}% — ${ratio > 0 ? "블록·칸 글을 줄이거나 구성안에서 블록을 빼 주세요." : "근거가 있으면 블록·칸을 보태 주세요."}`;
+  return `분량: 어림 ${Math.round(mm)}mm(약 ${(mm / pageMm).toFixed(1)}쪽) — 배정 ${n}쪽(${unit ? "지표 설정 쪽 수" : "작성분량 기준"}) 대비 ${pct > 0 ? "+" : ""}${pct}% — ${ratio > 0 ? "블록·칸 글을 줄이거나 구성안에서 블록을 빼 주세요." : "근거가 있으면 블록·칸을 보태 주세요."}`;
 }
 
 /**
@@ -492,9 +494,10 @@ function evVolumeWarning(mm: number, target: number, pageMm: number): string | n
 
 /**
  * 집필 점검 보강(2026-10-12 — 경고만, 집필·다시 점검 공용): 표의 빈 값 칸·수치 띠의 빈 큰 수치(자리표시 없이 빈 칸), 초안 전체 그림 자리 0
- * (report-draft-mg/blocks.md 그림 자리 — 2025 경영관리 보고서는 절마다 사진·삽화 1~3장), 같은 절 안 같은 도식 반복(주요사업 repeatedKinds — 경영관리는 표도 예외), 분량
+ * (report-draft-mg/blocks.md 그림 자리 — 2025 경영관리 보고서는 절마다 사진·삽화 1~3장), 같은 절 안 같은 도식 반복(주요사업 repeatedKinds — 경영관리는 표도 예외), 분량.
+ * unit(평가구분 지표): 그림 자리·분량 글에서 경영관리 기준(2025 경영관리 보고서·작성분량)을 뺌
  */
-function mgShapeWarnings(spec: ReportSectionSpec, volume?: MgDraftContext["volume"]): string[] {
+function mgShapeWarnings(spec: ReportSectionSpec, volume?: MgDraftContext["volume"], unit = false): string[] {
   const out: string[] = [];
   const blocks = spec.blocks ?? [];
   for (const b of blocks) {
@@ -515,7 +518,8 @@ function mgShapeWarnings(spec: ReportSectionSpec, volume?: MgDraftContext["volum
       if (n) out.push(`빈 칸: ${where}수치 띠의 큰 수치 ${n}칸이 비었습니다 — 값이 근거에 없으면 【확인: …】로 둡니다.`);
     }
   }
-  if (blocks.length && !blocks.some((b) => b.figures?.length)) out.push("그림 자리: 초안에 그림 자리가 없습니다 — 2025 경영관리 보고서는 절마다 사진·삽화가 1~3장 붙습니다(제도·재무·보수처럼 그릴 대상이 없는 절은 0개). 근거에 행사·현장·시스템 화면 같은 그릴 대상이 있으면 구성안 블록에 그림 자리를 더해 주세요.");
+  if (blocks.length && !blocks.some((b) => b.figures?.length))
+    out.push(unit ? "그림 자리: 초안에 그림 자리가 없습니다 — 근거에 행사·현장·시스템 화면 같은 그릴 대상이 있으면 구성안 블록에 그림 자리를 더해 주세요." : "그림 자리: 초안에 그림 자리가 없습니다 — 2025 경영관리 보고서는 절마다 사진·삽화가 1~3장 붙습니다(제도·재무·보수처럼 그릴 대상이 없는 절은 0개). 근거에 행사·현장·시스템 화면 같은 그릴 대상이 있으면 구성안 블록에 그림 자리를 더해 주세요.");
   const at = spec.mg?.at ?? [];
   for (const p of spec.mg?.parts ?? []) {
     const again = repeatedKinds(blocks.filter((_, i) => at[i] === p.key)).filter((k) => k !== "table");
@@ -530,7 +534,7 @@ function mgShapeWarnings(spec: ReportSectionSpec, volume?: MgDraftContext["volum
   const vol = volume?.(spec) ?? null;
   const mm = mgSpecHeight(spec);
   const page = spec.mg?.pageMm || PAGE_MM.height;
-  const warn = vol?.itemOnly ? null : vol && vol.target && vol.target > 0 ? evVolumeWarning(mm, vol.target, page) : mgVolumeWarning(mm, spec.mg?.pages, spec.mg?.pageMm);
+  const warn = vol?.itemOnly ? null : vol && vol.target && vol.target > 0 ? evVolumeWarning(mm, vol.target, page) : mgVolumeWarning(mm, spec.mg?.pages, spec.mg?.pageMm, unit);
   if (warn) out.push(warn);
   return out;
 }
@@ -586,6 +590,7 @@ export function verifyMgDraft(out: MgDraftOutput, card: Json, plan: Composition,
   const used: MgPart[] = [];
   const strict = mgCloseRule(ctx.prior).strict;
   const pages = targetPages(ctx.pages);
+  const unit = ctx.subject === "unit";
   // 한 쪽 높이(평가구분 지표의 판형 환산) — 맥락 값, 없으면 구성안 값. 둘 다 없으면 열쇠를 넣지 않음(경영관리 spec 직렬화 그대로)
   const pageMm = ctx.pageMm || plan.mg?.pageMm;
   for (const p of parts) {
@@ -624,9 +629,9 @@ export function verifyMgDraft(out: MgDraftOutput, card: Json, plan: Composition,
   const open = unclosedParts(used, blocks, at, strict);
   if (open.length) warnings.push(closeWarning(open, strict));
   // 블록 제목 화살표·표기 없는 상자(참고 — 두 트랙 공용, lib/reports/title-checks.ts, 2026-10-28)
-  warnings.push(...guardFigures(blocks, at), ...dropped, ...closed.warnings, ...mgShapeWarnings(spec, ctx.volume), ...styleWarnings(spec), ...arrowTitleWarnings(blocks), ...bareBoxWarnings(blocks), ...textShapeWarnings(blocks));
-  if (year) warnings.push(...yearIssues(blocks, [], text, year, needsCap(used.length)).map((x) => `올해 실적: ${x}`));
-  const where = extraText.trim() ? "카드·근거 자료" : "카드";
+  warnings.push(...guardFigures(blocks, at), ...dropped, ...closed.warnings, ...mgShapeWarnings(spec, ctx.volume, unit), ...styleWarnings(spec), ...arrowTitleWarnings(blocks), ...bareBoxWarnings(blocks), ...textShapeWarnings(blocks));
+  if (year) warnings.push(...yearIssues(blocks, [], text, year, needsCap(used.length), unit ? { unit } : {}).map((x) => `올해 실적: ${x}`));
+  const where = unit ? "근거 자료" : extraText.trim() ? "카드·근거 자료" : "카드";
   if (unknownNumbers.length) warnings.push(`${where}에 없는 숫자 ${unknownNumbers.length}개 — 원자료로 확인하거나 지워 주세요: ${unknownNumbers.slice(0, 8).join(", ")}`);
   warnings.push(...consistencyWarnings(spec, today));
   const scores = groundScores(spec, `${cardOutline(card)}\n${inspectionCardText(card)}\n${extraText}`);
@@ -649,9 +654,11 @@ function consistencyWarnings(spec: ReportSectionSpec, today?: string): string[] 
 }
 
 /** 사람이 고친 경영관리 초안 다시 점검(블록 고치기·직접 고치기·되돌리기 뒤): 숫자 대조·값 충돌·제목 완료형(spec.mg.conflicts — 구성안 없이)·문체·올해 실적·문장·근거 약함·추진성과로 닫기·빈 칸·그림 자리·도식 반복·분량(spec.mg.pages — 평가구분 지표는 opts.volume, verifyMgDraft ctx.volume과 같은 셈). 판면 맞추기 없음 */
-export function recheckMgSection(spec: ReportSectionSpec, card: Json, extraText = "", year?: number, today?: string, opts: { volume?: MgDraftContext["volume"] } = {}): { spec: ReportSectionSpec; unknownNumbers: string[]; warnings: string[] } {
+export function recheckMgSection(spec: ReportSectionSpec, card: Json, extraText = "", year?: number, today?: string, opts: { volume?: MgDraftContext["volume"]; subject?: MgDraftContext["subject"] } = {}): { spec: ReportSectionSpec; unknownNumbers: string[]; warnings: string[] } {
   const known = knownNumbers(card, extraText);
   const next: ReportSectionSpec = { ...spec };
+  // 평가구분 지표: 부르는 쪽 표지 또는 지표 초안에만 있는 spec.ev(분량 채움 보강 mg-fill.ts mgFillPatch의 다시 점검도 집필 점검과 같은 글을 내게)
+  const unit = opts.subject === "unit" || Boolean(next.ev);
   delete next.fit;
   // 지적개선 표지 자리도 고친 블록 글로 다시 정함(필드가 없던 초안도 이때 정해짐)
   withFinding(next, card);
@@ -661,9 +668,9 @@ export function recheckMgSection(spec: ReportSectionSpec, card: Json, extraText 
   const strict = Boolean(next.mg?.strictClose);
   const open = next.mg ? unclosedParts(next.mg.parts, next.blocks ?? [], next.mg.at, strict) : [];
   if (open.length) warnings.push(closeWarning(open, strict));
-  warnings.push(...mgShapeWarnings(next, opts.volume), ...styleWarnings(next), ...arrowTitleWarnings(next.blocks ?? []), ...bareBoxWarnings(next.blocks ?? []), ...textShapeWarnings(next.blocks ?? []));
-  if (year) warnings.push(...yearIssues(next.blocks ?? [], [], text, year, needsCap(next.mg?.parts.length ?? 1)).map((x) => `올해 실적: ${x}`));
-  const where = extraText.trim() ? "카드·근거 자료" : "카드";
+  warnings.push(...mgShapeWarnings(next, opts.volume, unit), ...styleWarnings(next), ...arrowTitleWarnings(next.blocks ?? []), ...bareBoxWarnings(next.blocks ?? []), ...textShapeWarnings(next.blocks ?? []));
+  if (year) warnings.push(...yearIssues(next.blocks ?? [], [], text, year, needsCap(next.mg?.parts.length ?? 1), unit ? { unit } : {}).map((x) => `올해 실적: ${x}`));
+  const where = unit ? "근거 자료" : extraText.trim() ? "카드·근거 자료" : "카드";
   if (unknownNumbers.length) warnings.push(`${where}에 없는 숫자 ${unknownNumbers.length}개 — 원자료로 확인하거나 지워 주세요: ${unknownNumbers.slice(0, 8).join(", ")}`);
   warnings.push(...consistencyWarnings(next, today));
   warnings.push(...proseIssues(next).map((x) => `문장: ${x}`), ...mgResultRepeats(next));

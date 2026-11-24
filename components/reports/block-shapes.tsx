@@ -9,6 +9,7 @@ import { getReportSelectPreview } from "../../app/(app)/reports/cards/actions";
 import { blockShapesProgress, rangeText } from "../../lib/ai/progress.ts";
 import type { ShapeMenuItem } from "../../lib/reports/block-shape.ts";
 import { AiProgress } from "../workspace/ai-progress";
+import { UNIT_WORDS, isUnitKey } from "./unit-words.ts";
 
 // 경평 초안 과제별 초안 「다른 모양으로」(2026-10-12 사용자 요구 「개별 수정안이 요청에 따라 다양한 프레임워크로」):
 // 끌어 고르기 도구줄의 「다른 모양」 → 오른쪽 자리(수정 이력·근거 자료처럼 탭 대신 잠시 열고 ✕·Esc로 돌아감)에서
@@ -93,6 +94,9 @@ export function BlockShapes(props: {
     });
   }, [props.uid]);
 
+  // 평가구분 지표: 근거가 있어야 쓰는 무리 이름·진행 줄 근거만 지표 말로(unit-words.ts·progress.ts)
+  const isUnit = isUnitKey(props.uid);
+  const groups = isUnit ? GROUPS.map((g) => (g.key === "own" ? { ...g, label: `${UNIT_WORDS.ownGroup}(근거가 있어야 씀)` } : g)) : GROUPS;
   const choices = props.menu.filter((m) => m.code !== props.currentCode);
   const current = props.menu.find((m) => m.code === props.currentCode);
   const wantName = choices.find((m) => m.code === want)?.name ?? null;
@@ -156,7 +160,7 @@ export function BlockShapes(props: {
             </label>
             <select id={`${id}-want`} value={want} onChange={(e) => setWant(e.target.value)} className="h-9 w-full min-w-0 rounded-md border border-field-line bg-paper px-2 text-ui text-ink">
               <option value="">AI가 내용에 맞게 2~3안</option>
-              {GROUPS.map((g) => {
+              {groups.map((g) => {
                 const xs = choices.filter((m) => m.group === g.key);
                 return xs.length ? (
                   <optgroup key={g.key} label={g.label}>
@@ -186,12 +190,12 @@ export function BlockShapes(props: {
             <div className="flex items-center gap-2">
               <span className="min-w-0 text-xs leading-4 break-keep text-muted">미리보기만 — 고른 안만 저장</span>
               <button type="button" onClick={() => void make()} disabled={!props.version || Boolean(applying)} className={`ml-auto flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] border border-navy bg-navy px-3 text-xs font-bold whitespace-nowrap text-white ${T.off}`}>
-                {result ? "다시 만들기" : "안 만들기"} · {rangeText(blockShapesProgress({ blockNo: props.blockIndex + 1, want: wantName }).expect)}
+                {result ? "다시 만들기" : "안 만들기"} · {rangeText(blockShapesProgress({ blockNo: props.blockIndex + 1, want: wantName }, isUnit).expect)}
               </button>
             </div>
           </div>
         )}
-        {run && <AiProgress spec={blockShapesProgress({ blockNo: props.blockIndex + 1, want: run.want, selected: selected ?? undefined, added: props.added })} startedAt={run.at} />}
+        {run && <AiProgress spec={blockShapesProgress({ blockNo: props.blockIndex + 1, want: run.want, selected: selected ?? undefined, added: props.added }, isUnit)} startedAt={run.at} />}
 
         {error && (
           <div role="alert" className="flex min-w-0 flex-col gap-1.5 rounded-md bg-warn-bg px-3 py-2 text-xs break-keep text-warn">

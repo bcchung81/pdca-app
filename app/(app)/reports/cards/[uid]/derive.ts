@@ -24,6 +24,7 @@ import { overflowLimitMm } from "../../../../../lib/reports/dom-hwpx/policy.ts";
 import { axesFor } from "../../../../../lib/reports/split-axes.ts";
 import { withReturn } from "../../../../../lib/nav/return-to.ts";
 import { fmtDateTime, isoDay } from "../../../../../lib/format.ts";
+import { subjectOf } from "../../../../../lib/evals/subject.ts";
 import type { CardRow, DraftRow, EditRow, MaterialRowDb, ReportCardData, ReportRef, SiblingRow } from "./load.ts";
 
 /** 성과관리팀 코멘트(점검 결과 탭 — 이 카드의 부서 보고서에서 이 과제 앵커만): card:<uid>(과제 전체)·card:<uid>#b<블록 순번> */
@@ -295,6 +296,8 @@ export function threadOf(o: {
   const last = turns.at(-1);
   const { draftNeeds, figureNeeds, kpiNeeds, weakSentences } = o.needs;
   const todo = draftTodo({
+    // 지표 화면(unit:<지표 id>)이면 채울 자료 묶음을 지표 말로(lib/reports/draft-thread.ts TodoInput.unit — 2026-11-24)
+    unit: subjectOf(o.uid)?.kind === "unit",
     year: o.year,
     kpi: kpiNeeds,
     needs: draftNeeds,

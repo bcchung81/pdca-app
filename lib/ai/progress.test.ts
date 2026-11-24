@@ -241,3 +241,27 @@ test("작성지원 진행 줄(주요사업 선별): 지표 기준은 원문 그�
   assert.ok(!knowledge(assistProgress("improve", { files: [] })).includes("지표 기준"), "선별 안 되면 그대로");
   assert.ok(!draftProgress("outline", { files: [], prior: [], lens: 0, selected: 7 }).sources.some((x) => x.detail.includes("지표 기준")), "경평 초안은 그대로");
 });
+
+test("지표 진행 줄(unit — 2026-11-24 W2b): 지표 요청이 실제로 넣는 근거만(지침·자료 파일·매칭 과제 원장·올해 실적·평가 기준·전년 보고서 구성) — 공통 지식·카드·전년 절·주요사업·컨설팅·점검 없음, 카드 경로는 그대로", () => {
+  const o = { files: ["실적 집계.xlsx"], prior: ["1-가 절"], lens: 3, mg: true, biz: ["3-나"], consult: ["의견"], inspection: "’26.9 점검 · 미흡 2", selected: 4, alts: 2, added: ["새 파일.pdf"], request: true };
+  for (const kind of ["outline", "story", "again", "plan", "revise", "alts"] as const) {
+    const s = draftProgress(kind, o, true);
+    const all = s.sources.map((x) => `${x.label} ${x.detail}`).join("\n");
+    assert.doesNotMatch(all, /공통 지식|카드|전년 절|주요사업|컨설팅|점검|경영관리/, `${kind}: ${all}`);
+    const labels = s.sources.map((x) => x.label);
+    for (const l of ["지침", "자료 파일 1건", "매칭 과제 원장", "올해 실적", "평가 기준 3", "전년 보고서 구성"]) assert.ok(labels.includes(l), `${kind}: ${l}`);
+    assert.equal(labels.includes("분량 보강"), kind === "plan" || kind === "revise", `${kind}: 분량 보강은 집필·자료 반영 고치기만`);
+    assert.deepEqual(s.expect, draftProgress(kind, { ...o, biz: [] }).expect, "보통 걸리는 시간은 경영관리 엔진과 같은 셈(주요사업 초안 참고는 지표에 없음)");
+    assert.equal(s.title, draftProgress(kind, o).title);
+  }
+  assert.ok(!draftProgress("outline", { files: [], prior: [], lens: 0 }, true).sources.some((x) => x.label.startsWith("자료 파일") || x.label.startsWith("평가 기준")), "없는 재료는 줄 없음");
+  // 카드 경로: 인자를 빼거나 false면 예전 그대로
+  assert.deepEqual(draftProgress("plan", o, false), draftProgress("plan", o));
+  assert.equal(draftProgress("plan", o).sources[0].label, "카드");
+  const shape = blockShapesProgress({ blockNo: 2, want: null, selected: 3, added: ["새 파일.pdf"] }, true);
+  const shapeAll = shape.sources.map((x) => `${x.label} ${x.detail}`).join("\n");
+  assert.doesNotMatch(shapeAll, /공통 지식|카드|전년 보고서 절|실사 답변/, shapeAll);
+  assert.deepEqual(shape.sources.map((x) => x.label), ["이 블록", "매칭 과제 원장", "초안 근거", "새 자료 1건"]);
+  assert.deepEqual(blockShapesProgress({ blockNo: 2, want: null }, false), blockShapesProgress({ blockNo: 2, want: null }));
+  assert.equal(blockShapesProgress({ blockNo: 2, want: null }).sources[1].label, "카드");
+});

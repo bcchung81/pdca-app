@@ -45,7 +45,7 @@ export function UnitSettingsForm({
       </label>
       {items && (
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1 text-xs font-medium text-muted">평가내용별 사업명 (사람이 정함 — AI가 고르지 않음)</legend>
+          <legend className="mb-1 text-xs font-medium text-muted">평가내용별 사업명 (사람이 정함·AI가 고르지 않음)</legend>
           {items.map((it) => (
             <label key={it.no} className={T.label}>
               <span className="truncate" title={it.label}>

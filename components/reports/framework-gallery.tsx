@@ -8,6 +8,7 @@ import { ALT_LIMITS, type ExampleItem, FRAME_REQUEST_MAX, type FrameChoice, altC
 import { PaneTabs } from "../workspace/pane-tabs";
 import { type LoadedCatalog, loadOutlineCatalog } from "./outline-catalog";
 import { SampleHtml } from "./outline-sample";
+import { UNIT_WORDS, isUnitKey } from "./unit-words.ts";
 
 /** 이 과제만의 요소 종류 이름(lib/reports/frameworks.ts SHAPES와 같은 글 — 값은 가져오지 않고 그대로 적음, own에 나올 수 있는 종류만) */
 const KIND_NAME: Record<string, string> = { quotes: "인용 상자", voices: "현장 목소리", define: "용어 정의", case: "우수사례", hub: "협업 구조", chart: "막대" };
@@ -66,6 +67,9 @@ export function FrameworkGallery(props: {
 }) {
   const { open, current, aiStory, alternative, avail, busy, confirmLabel, onPick, onClose } = props;
   const mg = Boolean(props.mg);
+  // 평가구분 지표: 2025 예시 절을 쓰지 않아(listOutlineExamples가 늘 빈 목록) 그 탭을 감추고 안내 글만 지표 말로(unit-words.ts)
+  const isUnit = isUnitKey(props.uid);
+  const tabs = isUnit ? TABS.filter((t) => t.key !== "example") : TABS;
   const ref = useRef<HTMLDialogElement>(null);
   const [catalog, setCatalog] = useState<LoadedCatalog | null>(null);
   const [tab, setTab] = useState<Tab>("story");
@@ -169,11 +173,11 @@ export function FrameworkGallery(props: {
               ×
             </button>
           </div>
-          <p className="truncate text-xs text-muted-2" title="고른 짜임은 뼈대일 뿐입니다 — 사실·숫자는 이 과제의 근거에 있는 것만 쓰고, 근거가 없는 칸은 만들지 않습니다.">
-            갈래마다 하나씩 함께 고를 수 있습니다(예: 이야기 틀 + 구성 패턴). 짜임은 뼈대일 뿐 — 사실·숫자는 이 과제 근거에 있는 것만 씁니다.
+          <p className="truncate text-xs text-muted-2" title={isUnit ? UNIT_WORDS.galleryNoteTitle : "고른 짜임은 뼈대일 뿐입니다 — 사실·숫자는 이 과제의 근거에 있는 것만 쓰고, 근거가 없는 칸은 만들지 않습니다."}>
+            {isUnit ? UNIT_WORDS.galleryNote : "갈래마다 하나씩 함께 고를 수 있습니다(예: 이야기 틀 + 구성 패턴). 짜임은 뼈대일 뿐 — 사실·숫자는 이 과제 근거에 있는 것만 씁니다."}
           </p>
           <div className="mt-1 flex h-10 items-stretch">
-            <PaneTabs ariaLabel="짜임 갈래" tabs={TABS.map((t) => ({ key: t.key, label: `${t.label}${picked(t.key) ? ` · ${picked(t.key)}` : ""}`, title: t.title }))} active={tab} onChange={setTab} />
+            <PaneTabs ariaLabel="짜임 갈래" tabs={tabs.map((t) => ({ key: t.key, label: `${t.label}${picked(t.key) ? ` · ${picked(t.key)}` : ""}`, title: t.title }))} active={tab} onChange={setTab} />
           </div>
         </div>
 

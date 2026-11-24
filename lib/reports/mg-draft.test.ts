@@ -490,3 +490,24 @@ test("판형 환산 pageMm: 반으로 주면 분량 예산이 반 — 구성안 
   assert.ok(recheckMgSection(over.spec, card, "", 2026).warnings.some((w) => /^분량: .*대비 \+100%/.test(w)), "다시 점검도 spec.mg.pageMm");
   assert.equal(verifyMgDraft(out, card, { ...plan, mg: { ...plan.mg!, pageMm: 127.5 } }, strictCtx, "", "", 2026).spec.mg?.pageMm, 127.5, "맥락에 없으면 구성안 값");
 });
+
+test("평가구분 지표 갈래(ctx.subject unit·spec.ev — 2026-11-24 W2b): 그림 자리·없는 숫자·올해 실적·분량 경고에 카드·경영관리 기준이 없고 다시 점검도 같은 글, 경영관리는 그대로", () => {
+  const past = blk({ kind: "stats", label: "추진성과", cells: [{ head: "777건", tag: "", bullets: ["직무교육"], note: "’25년" }] });
+  const out = { caption: "", parts: [{ key: "3.1.가", title: "직무교육 개편", blocks: [blk({ label: "추진배경", items: ["직무교육 체계 개편"] }), past] }] };
+  const u = verifyMgDraft(out, card, plan, { ...ctx, subject: "unit" }, "첨부 글", "", 2026);
+  const m = verifyMgDraft(out, card, plan, ctx, "첨부 글", "", 2026);
+  const heads = (ws: string[]) => ws.filter((w) => /^(그림 자리|올해 실적|분량):|에 없는 숫자/.test(w));
+  assert.ok(u.warnings.includes("그림 자리: 초안에 그림 자리가 없습니다 — 근거에 행사·현장·시스템 화면 같은 그릴 대상이 있으면 구성안 블록에 그림 자리를 더해 주세요."), u.warnings.join("\n"));
+  assert.ok(u.warnings.some((w) => w.startsWith("근거 자료에 없는 숫자 1개")), "카드 대신 근거 자료");
+  assert.ok(u.warnings.some((w) => w.startsWith("올해 실적:") && w.includes("지표 파일(수치를 근거로 쓰는 것)의 올해 값")));
+  for (const w of heads(u.warnings)) assert.doesNotMatch(w, /경영관리|카드|보고서 추가자료/, w);
+  // 다시 점검: 부르는 쪽 표지(subject) 또는 지표 초안의 spec.ev로 같은 글(분량 채움 보강의 다시 점검이 집필 점검 경고를 걸러 냄 — mg-fill.ts mgFillPatch)
+  assert.deepEqual(heads(recheckMgSection(u.spec, card, "첨부 글", 2026, undefined, { subject: "unit" }).warnings), heads(u.warnings));
+  assert.deepEqual(heads(recheckMgSection({ ...u.spec, ev: { cards: [] } }, card, "첨부 글", 2026).warnings), heads(u.warnings));
+  // 경영관리(표지 없음)는 예전 글 그대로
+  assert.ok(m.warnings.some((w) => w.startsWith("그림 자리: 초안에 그림 자리가 없습니다 — 2025 경영관리 보고서는 절마다")));
+  assert.ok(m.warnings.some((w) => w.startsWith("카드·근거 자료에 없는 숫자 1개")));
+  assert.ok(m.warnings.some((w) => w.startsWith("올해 실적:") && w.includes("이 과제 카드 전용 자료·연결 확정한 보고서 추가자료")));
+  assert.deepEqual(heads(recheckMgSection(m.spec, card, "첨부 글", 2026).warnings), heads(m.warnings));
+  assert.match(mgVolumeWarning(320, 1, undefined, true) ?? "", /^분량: 어림 320mm\(약 1\.3쪽\) — 배정 1쪽\(지표 설정 쪽 수\) 대비 \+25% — /);
+});

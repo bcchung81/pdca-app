@@ -9,6 +9,7 @@ import type { ShapeGroup } from "../../lib/reports/frameworks.ts";
 import type { ShapeRow } from "../../lib/reports/outline-view.ts";
 import { loadOutlineCatalog } from "./outline-catalog";
 import { SampleHtml } from "./outline-sample";
+import { UNIT_WORDS, isUnitKey } from "./unit-words.ts";
 
 /** 도식 무리 표시 순서·이름(lib/reports/frameworks.ts SHAPE_GROUP_LABEL과 같은 글 — 값은 가져오지 않고 그대로 적음) */
 const GROUPS: Array<{ key: ShapeGroup; label: string; hint: string }> = [
@@ -50,6 +51,8 @@ export function ShapePicker(props: {
 }) {
   const { open, uid, edit, target, table, current, aiCodes, aiReasons, fit, context, onPick, onClose } = props;
   const ref = useRef<HTMLDialogElement>(null);
+  // 평가구분 지표: 근거가 있어야 쓰는 무리 이름만 지표 말로(unit-words.ts)
+  const groupList = isUnitKey(uid) ? GROUPS.map((g) => (g.key === "own" ? { ...g, label: UNIT_WORDS.ownGroup } : g)) : GROUPS;
   const [choices, setChoices] = useState<ShapeChoice[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [samples, setSamples] = useState<{ css: string; html: Record<string, string> } | null>(null);
@@ -120,7 +123,7 @@ export function ShapePicker(props: {
     table
       .filter((r) => r.group === g && (!fitOnly || (usable(r) && fits(choiceOf(r.code)))))
       .sort((a, b) => Number(usable(b)) - Number(usable(a)) || Number(ai.has(b.code)) - Number(ai.has(a.code)));
-  const groups = GROUPS.filter((g) => filter === "all" || filter === g.key);
+  const groups = groupList.filter((g) => filter === "all" || filter === g.key);
   const countOf = (g: ShapeGroup) => table.filter((r) => r.group === g && usable(r)).length;
   const sel = selected ? (table.find((r) => r.code === selected) ?? null) : null;
   const selChoice = sel ? choiceOf(sel.code) : null;
@@ -167,9 +170,9 @@ export function ShapePicker(props: {
 
         {/* 거르기: 무리 · 판면 안 */}
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-5 py-2">
-          {(["all", ...GROUPS.map((g) => g.key)] as Filter[]).map((f) => {
+          {(["all", ...groupList.map((g) => g.key)] as Filter[]).map((f) => {
             const on = filter === f;
-            const label = f === "all" ? "전체" : GROUPS.find((g) => g.key === f)!.label;
+            const label = f === "all" ? "전체" : groupList.find((g) => g.key === f)!.label;
             return (
               <button key={f} type="button" aria-pressed={on} onClick={() => setFilter(f)} className={`h-7 rounded-full border px-3 text-xs ${on ? "border-navy bg-navy text-white" : "border-field-line bg-paper text-muted hover:border-navy"}`}>
                 {label}
@@ -267,7 +270,7 @@ export function ShapePicker(props: {
                 <div className="flex min-w-0 flex-col gap-1">
                   <p className="flex min-w-0 items-center gap-1.5">
                     <b className="truncate text-base text-navy">{sel.name}</b>
-                    <span className="shrink-0 text-xs text-muted-2">{GROUPS.find((g) => g.key === sel.group)?.label}</span>
+                    <span className="shrink-0 text-xs text-muted-2">{groupList.find((g) => g.key === sel.group)?.label}</span>
                   </p>
                   <p className="text-ui leading-[1.5] break-keep text-ink">{sel.use}</p>
                   {aiReasons?.[sel.code] && <p className="text-xs leading-[1.5] break-keep text-link">AI: {aiReasons[sel.code]}</p>}

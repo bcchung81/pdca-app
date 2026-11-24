@@ -161,8 +161,9 @@ export function evMinTableWarnings(spec: ReportSectionSpec): string[] {
     const cols = tableCols(b, width);
     const lines = tableTextCells(b, width).map((c) => c.texts.reduce((n, t) => n + (t.trim() ? bodyLayout(t, c.mm).lines : 0), 0));
     const long = lines.filter((n) => n > 1);
-    const why = [cols > EV_MIN_TABLE_COLS ? `표가 ${cols}열` : "", long.length ? `칸 글 ${long.length}칸이 한 줄 폭을 넘음(가장 긴 칸 ${Math.max(...long)}줄)` : ""].filter(Boolean);
-    if (why.length) out.push(`최소 짜임 표: ${b.label ? `[${b.label}] ` : ""}${why.join(" · ")} — 1쪽 이하 지표는 표를 ${EV_MIN_TABLE_COLS}열까지·칸 글을 한 줄 안팎으로 둡니다. 열을 줄이거나 칸 글을 줄여 주세요(불릿 블록으로 바꿔도 됨).`);
+    const longWhy = `칸 글 ${long.length}칸이 한 줄 폭을 넘습니다(가장 긴 칸 ${Math.max(...long)}줄)`;
+    const why = cols > EV_MIN_TABLE_COLS ? (long.length ? `표가 ${cols}열이고 ${longWhy}` : `표가 ${cols}열입니다`) : long.length ? longWhy : "";
+    if (why) out.push(`최소 짜임 표: ${b.label ? `[${b.label}] ` : ""}${why} — 1쪽 이하 지표는 표를 ${EV_MIN_TABLE_COLS}열까지, 칸 글을 한 줄 안팎으로 둡니다. 열이나 칸 글을 줄여 주세요(불릿 블록으로 바꿔도 됨).`);
   });
   return out;
 }

@@ -120,7 +120,7 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
   if (!kind) {
     return (
       <Screen header={<PageHeader title="평가구분 설정" />}>
-        <Empty title="볼 수 있는 평가구분이 없습니다">지표가 적재된 평가구분만 보입니다. 평가담당이나 성과관리팀·관리자만 볼 수 있습니다.</Empty>
+        <Empty title="볼 수 있는 평가구분이 없습니다">지표를 적재한 평가구분만 보입니다. 평가담당·성과관리팀·관리자만 볼 수 있습니다.</Empty>
       </Screen>
     );
   }
@@ -227,7 +227,7 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
                         <span className="truncate font-semibold text-navy">{u.name}</span>
                         {u.itemMode === "project" && <Tag title="평가내용 하나가 사업 한 건">평가내용=사업</Tag>}
                         {u.planSubject && <Tag title="계획서 자체가 평가 대상">계획 평가</Tag>}
-                        {u.editedByScreen && <Tag title="화면에서 고친 값이 있습니다(적재를 다시 해도 덮지 않음)">고침</Tag>}
+                        {u.editedByScreen && <Tag title="화면에서 고친 값이 있습니다(다시 적재해도 덮지 않음)">고침</Tag>}
                       </Link>
                     </td>
                     <td className={`${T.td} text-muted-2`}>{u.type || "—"}</td>
@@ -264,7 +264,7 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
           <Panel title="판형·분량" aside={[kindView.source && `출처 ${kindView.source}`, kindView.asOf && `확인 ${kindView.asOf}`].filter(Boolean).join(" · ") || undefined}>
             <div className="p-5 max-md:p-4">
               {kindView.pageFormatBroken ? (
-                <p className="text-sm text-error">판형 값의 모양이 틀립니다. 적재를 다시 해 주세요(화면에서는 고치지 않습니다).</p>
+                <p className="text-sm text-error">판형 값의 모양이 틀립니다. 다시 적재해 주세요(화면에서는 고치지 않습니다).</p>
               ) : kindView.pageRows.length ? (
                 <Facts rows={kindView.pageRows.map((r) => ({ label: r.label, value: r.value }))} />
               ) : (

@@ -251,6 +251,8 @@ export interface TodoInput {
   outlineNeeds: string[];
   /** 성과관리팀 코멘트(이 과제) — meta = 「종류 · 쓴 사람 · 때」 */
   comments: Array<{ body: string; meta: string; blockIndex: number | null; open: boolean }>;
+  /** 평가구분 지표 초안(주체 열쇠 unit: — 부르는 쪽 threadOf가 uid로 정함): 「채울 자료」 묶음·원장 실적 줄을 지표 말로(UNIT_GROUP). 없으면 카드 글 그대로 */
+  unit?: boolean;
 }
 
 const GROUP: Record<TodoKey, { title: string; hint: string }> = {
@@ -258,6 +260,11 @@ const GROUP: Record<TodoKey, { title: string; hint: string }> = {
   card: { title: "카드에 실적 넣기", hint: "원장 카드에 올해 실적을 넣고 다시 쓰면 노란 칸이 채워집니다" },
   upload: { title: "자료 올리기", hint: "근거 자료(📎)나 사진을 넣을 자리입니다" },
   text: { title: "문장 고치기", hint: "누르면 왼쪽 종이의 그 자리로 — 글을 두 번 눌러 고치거나 끌어 골라 AI에 고쳐 달라고 합니다" },
+};
+
+/** 평가구분 지표에서 바꾸는 묶음 글 — 지표 화면에서 할 수 있는 일만(지표 파일 올리기·과제 매칭 고치기 — 원장 카드는 평가담당이 고치지 않음) */
+const UNIT_GROUP: Partial<Record<TodoKey, { title: string; hint: string }>> = {
+  card: { title: "실적 자료 올리기", hint: "지표 파일에 올해 실적을 올리거나 과제 매칭을 고친 뒤 다시 쓰면 노란 칸이 채워집니다" },
 };
 
 /** 경고 앞머리 → 행동 묶음(나머지는 문장 고치기) */
@@ -277,7 +284,7 @@ function plainWarning(w: string): { text: string; title?: string } {
 export function draftTodo(i: TodoInput): { groups: TodoGroup[]; count: number } {
   const g: Record<TodoKey, TodoItem[]> = { comment: [], card: [], upload: [], text: [] };
   for (const c of i.comments) g.comment.push({ text: c.body, note: c.meta, open: c.open, ...(c.blockIndex !== null ? { jump: { kind: "comment", block: c.blockIndex } } : {}) });
-  for (const k of i.kpi) g.card.push({ text: `${k.name}${k.unit ? `(${k.unit})` : ""} ${i.year}년 실적이 원장에 없음`, note: `목표 ${k.target || "—"} · 전년 ${k.prev || "—"}`, card: true });
+  for (const k of i.kpi) g.card.push({ text: `${k.name}${k.unit ? `(${k.unit})` : ""} ${i.year}년 실적이 ${i.unit ? "매칭 과제 원장에 없습니다" : "원장에 없음"}`, note: `목표 ${k.target || "—"} · 전년 ${k.prev || "—"}`, card: true });
   for (const n of i.needs) g.card.push({ text: n, note: "초안의 노란 칸", jump: { kind: "need", text: n } });
   for (const n of i.outlineNeeds) g.upload.push({ text: n, note: "구성안이 근거에서 찾지 못한 재료" });
   for (const f of i.figures) g.upload.push({ text: `${f.label} — ${f.desc}`, note: "초안의 빗금 칸(사진·그림 자리)", jump: { kind: "fig", text: f.desc, nth: f.nth } });
@@ -292,7 +299,7 @@ export function draftTodo(i: TodoInput): { groups: TodoGroup[]; count: number } 
   }
   const weak = i.weak.map((w): TodoItem => ({ text: w.replace(/\*\*/g, ""), note: "근거와 겹치는 말이 적은 문장 — 원자료로 확인", jump: { kind: "weak", text: w } }));
   g.text.push(...textBlock, ...weak, ...textInfo);
-  const groups = (Object.keys(GROUP) as TodoKey[]).filter((k) => g[k].length).map((k) => ({ key: k, ...GROUP[k], items: g[k] }));
+  const groups = (Object.keys(GROUP) as TodoKey[]).filter((k) => g[k].length).map((k) => ({ key: k, ...GROUP[k], ...(i.unit ? UNIT_GROUP[k] : {}), items: g[k] }));
   const count = g.card.length + g.upload.length + g.text.length + g.comment.filter((x) => x.open).length;
   return { groups, count };
 }

@@ -3,7 +3,8 @@ import test from "node:test";
 import { INPUT_BUDGET } from "../../../../lib/ai/budget.ts";
 import type { UnitSettingsView } from "../../../../lib/evals/settings.ts";
 import { recommendFor } from "./match-recs.ts";
-import { type LedgerCardInfo, type Recommendation, type StoredMatch, buildSlots, candidatesOf, confirmedCardIds, ledgerChars, materialMeter, searchCards, type SearchCard } from "./match-model.ts";
+import { SIDE_WIDE_PX, readSideFold, sideFoldOpen } from "../../../../components/evals/side-fold-state.ts";
+import { type LedgerCardInfo, type Recommendation, type StoredMatch, buildSlots, candidatesOf, confirmedCardIds, ledgerChars, materialMeter, searchCards, type SearchCard, shownTerms } from "./match-model.ts";
 
 const card = (id: string, taskNo: string, chars = 1000): [string, LedgerCardInfo] => [id, { id, taskNo, title: `더미 과제 ${taskNo}`, team: "가나기획팀", chars }];
 const cards = new Map([card("c1", "1-가"), card("c2", "2-나"), card("c3", "10-다"), card("c4", "3-라")]);
@@ -111,4 +112,34 @@ test("검색: 빈 검색어는 빈 결과, 상한을 넘으면 남은 수", () =
   const r = searchCards(pool, "가나기획팀", 2);
   assert.equal(r.rows.length, 2);
   assert.equal(r.more, 1);
+});
+
+test("근거 줄 낱말: 낱말 목록이 있으면 앞 4개와 남은 수", () => {
+  assert.deepEqual(shownTerms({ terms: ["가가", "나나", "다다", "라라", "마마", "바바"], basis: "겹친 낱말 6개(가가·나나)" }), { words: ["가가", "나나", "다다", "라라"], rest: 2 });
+  assert.deepEqual(shownTerms({ terms: ["가가", "나나"], basis: null }), { words: ["가가", "나나"], rest: 0 });
+});
+
+test("근거 줄 낱말: 낱말 목록이 없으면 근거 글 괄호 안에서 앞 4개, 남은 수는 근거 글의 전체 수 기준", () => {
+  assert.deepEqual(shownTerms({ terms: [], basis: "겹친 낱말 27개(가가·나나·다다·라라·마마·바바 외 21개) — 과제명에 3개" }), { words: ["가가", "나나", "다다", "라라"], rest: 23 });
+  assert.deepEqual(shownTerms({ terms: [], basis: "겹친 낱말 2개(가가·나나)" }), { words: ["가가", "나나"], rest: 0 });
+});
+
+test("근거 줄 낱말: 겹친 낱말 꼴이 아닌 근거(직접 선택 등)·근거 없음은 빈 목록", () => {
+  assert.deepEqual(shownTerms({ terms: [], basis: "직접 선택" }), { words: [], rest: 0 });
+  assert.deepEqual(shownTerms({ terms: [], basis: null }), { words: [], rest: 0 });
+});
+
+test("재료 열 접힘: 고른 값이 없으면 폭 1680 미만 접힘·이상 펼침, 고른 값이 있으면 폭과 무관", () => {
+  assert.equal(SIDE_WIDE_PX, 1680);
+  assert.equal(sideFoldOpen("auto", 1512), false);
+  assert.equal(sideFoldOpen("auto", 1679), false);
+  assert.equal(sideFoldOpen("auto", 1680), true);
+  assert.equal(sideFoldOpen("open", 1024), true);
+  assert.equal(sideFoldOpen("closed", 2560), false);
+});
+
+test("재료 열 접힘: 저장 값은 open·closed만 받고 나머지는 auto", () => {
+  assert.equal(readSideFold("open"), "open");
+  assert.equal(readSideFold("closed"), "closed");
+  for (const v of [null, undefined, "", "1", "OPEN"]) assert.equal(readSideFold(v), "auto", String(v));
 });

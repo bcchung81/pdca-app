@@ -77,34 +77,55 @@ const ledgerText = (row: EvalLedgerRow) =>
     .map((l) => l.replace(/^[^|]*\|\s/, ""))
     .join("\n");
 
-/** 질의 낱말 → 무게(여러 곳에서 나오면 큰 값) */
+/**
+ * 뜻을 가르지 않는 기능어 — 지표정의·원장 어디에나 나와 겹쳐도 같은 주제라는 근거가 못 됨.
+ * 「등에」처럼 두 글자라 조사 떼기(셋 이상 글자만)에 안 걸리는 꼴을 함께 둠. 내용어(체계·수립·성과 등)는 여기 두지 않고 아래 흔한 낱말 비율로 걸러냄.
+ */
+export const MATCH_STOPWORDS: ReadonlySet<string> = new Set([
+  "등", "등에", "등을", "등이", "등의", "등과", "등은", "경우", "포함", "고려", "여부", "위한", "위해", "통한", "통해", "대한", "대해", "관련", "따른", "따라", "대비", "해당", "기타", "각각", "이상", "이하", "및",
+]);
+
+/** 원장 이 비율보다 많이 나오는 낱말은 점수에서 뺌(일반 낱말 — 실측: 103장 중 25% 넘게 나오는 낱말은 거의 일반어). 원장이 적으면 아래 하한으로 */
+export const MATCH_COMMON_RATIO = 0.25;
+/** 흔한 낱말로 보는 최소 원장 수(원장이 몇 장 안 될 때 비율만으로 다 빠지지 않게) */
+const COMMON_MIN_DOCS = 2;
+
+/** 질의 낱말 → 무게(여러 곳에서 나오면 큰 값, 기능어와 배점 조각(「3.0점」→「0점」)은 뺌) */
 function queryWeights(parts: Array<[text: string, weight: number]>): Map<string, number> {
   const out = new Map<string, number>();
-  for (const [text, weight] of parts) for (const w of matchWords(text)) out.set(w, Math.max(out.get(w) ?? 0, weight));
+  for (const [text, weight] of parts) for (const w of matchWords(text)) if (!MATCH_STOPWORDS.has(w) && !/^\d+점$/.test(w)) out.set(w, Math.max(out.get(w) ?? 0, weight));
   return out;
 }
+
+/** 긴 원장 보정(BM25식 길이 정규화) — 원장 낱말 수가 평균의 몇 배인지로 점수를 나눔(b = 0.75) */
+const LENGTH_B = 0.75;
 
 /** 무게: 사업명 3 · 지표 이름 2 · 평가내용 제목·착안사항·지표정의 1. 원장 과제명에 있으면 2배 */
 const W = { business: 3, name: 2, text: 1, title: 2 } as const;
 
 function rank(query: Map<string, number>, docs: Array<{ row: EvalLedgerRow; text: string; title: string }>, top: number): MatchCandidate[] {
   const n = docs.length;
+  const lens = docs.map((d) => matchWords(`${d.title} ${d.text}`).length);
+  const avgLen = lens.reduce((a, b) => a + b, 0) / (n || 1) || 1;
+  const commonCut = Math.max(COMMON_MIN_DOCS, n * MATCH_COMMON_RATIO);
   const df = new Map<string, number>();
   for (const w of query.keys()) df.set(w, docs.filter((d) => d.text.includes(w) || d.title.includes(w)).length);
   const scored = docs
-    .map((d) => {
+    .map((d, di) => {
       const hits: Array<{ w: string; s: number; inTitle: boolean }> = [];
       for (const [w, weight] of query) {
         const inTitle = d.title.includes(w);
         if (!inTitle && !d.text.includes(w)) continue;
+        if ((df.get(w) ?? 0) > commonCut) continue; // 일반 낱말
         // 흔한 낱말(여러 원장에 다 있음)은 작게 — 매끈한 역문서빈도 ln(1 + N/df)
         const idf = Math.log(1 + n / (df.get(w) || 1));
         hits.push({ w, s: weight * idf * (inTitle ? W.title : 1), inTitle });
       }
       hits.sort((a, b) => b.s - a.s || (a.w < b.w ? -1 : a.w > b.w ? 1 : 0));
-      // 모든 원장에 다 있는 낱말만 겹치면 후보가 아님(원장이 둘 이상일 때) — 가려 주는 낱말이 하나는 있어야 함
+      // 모든 원장에 다 있는 낱말만 겹치면 후보가 아님(원장이 둘 이상일 때) — 가려 주는 낱말이 하나는 있어야 함(흔한 낱말은 위에서 이미 뺌)
       const telling = n <= 1 || hits.some((h) => (df.get(h.w) ?? 0) < n);
-      const score = telling ? Math.round(hits.reduce((a, h) => a + h.s, 0) * 1000) / 1000 : 0;
+      const norm = 1 - LENGTH_B + (LENGTH_B * lens[di]) / avgLen;
+      const score = telling ? Math.round((hits.reduce((a, h) => a + h.s, 0) / norm) * 1000) / 1000 : 0;
       return { d, hits, score };
     })
     .filter((x) => x.score > 0)

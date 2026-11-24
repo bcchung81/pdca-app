@@ -34,6 +34,7 @@ import { T } from "../ui/kit";
 import { ShapePicker } from "./shape-picker";
 import { type DomHwpxItem, useDomHwpx } from "./dom-hwpx-download";
 import { BlockShapes } from "./block-shapes";
+import { UNIT_WORDS, isUnitKey, unitMenuTitle, unitSibName } from "./unit-words.ts";
 import type { ShapeMenuItem } from "../../lib/reports/block-shape.ts";
 
 /** 오른쪽 자리에 잠시 바꿔 여는 패널(✕·Esc로 「AI 초안」 대화로 돌아옴) — outline = 답의 「구성안 고치기」로 여는 구성안 편집(2026-11-04) */
@@ -134,6 +135,8 @@ export function DraftWorkspace(
   },
 ) {
   const [other, setOther] = useState<null | Other>(null);
+  // 평가구분 지표(unit:<지표 id>)면 머리 글만 지표 말로(unit-words.ts — 카드 글은 그대로)
+  const isUnit = isUnitKey(props.uid);
   // 「다른 모양으로」 대상 블록(끌어 고르기 도구줄 「다른 모양」 — 오른쪽 자리에 잠시 열고, 닫아도 결과는 같은 블록이면 남음)
   const [shapeAt, setShapeAt] = useState<{ blockIndex: number; quote: string; key: number } | null>(null);
   // 오른쪽 창 접기(좁은 화면에서 왼쪽 문서 폭을 확보 — 기억하지 않음). 접어도 언마운트하지 않아 AI 요청 진행·입력 중인 글이 남음
@@ -178,7 +181,7 @@ export function DraftWorkspace(
       mg: props.mg,
       alts: n,
       selected: selected ?? undefined,
-    });
+    }, isUnit);
   /** 여러 안 시작(누른 처리기에서 — 서버 호출은 startAlts가 한 번) */
   const openAlts = (cands: FrameChoice[], request: string, o: { sources?: { card: string[]; report: string[]; prior?: string[]; biz?: string[] }; part?: string; confirm: string | null }) =>
     setAlts(startAlts(props.uid, { alts: cands, request, sources: o.sources, part: o.part, confirm: o.confirm, progress: altProgress(cands.length, o.sources) }));
@@ -328,9 +331,9 @@ export function DraftWorkspace(
         <div className="flex min-w-0 items-center gap-3 max-md:gap-1.5">
           <PhoneBackButton href={props.back.href} label={props.back.label} />
           {(props.prev || props.next) && (
-            <nav aria-label="같은 보고서의 다른 과제" className="flex shrink-0 items-center gap-1 max-md:hidden">
-              <SibLink sib={props.prev} dir="prev" />
-              <SibLink sib={props.next} dir="next" />
+            <nav aria-label={isUnit ? UNIT_WORDS.sibNav : "같은 보고서의 다른 과제"} className="flex shrink-0 items-center gap-1 max-md:hidden">
+              <SibLink sib={props.prev} dir="prev" unit={isUnit} />
+              <SibLink sib={props.next} dir="next" unit={isUnit} />
             </nav>
           )}
           <span className="shrink-0 font-mono text-xs whitespace-nowrap text-muted" title={props.place}>
@@ -388,7 +391,7 @@ export function DraftWorkspace(
             type="button"
             aria-pressed={paneOpen && side === "sources"}
             aria-label="근거 자료"
-            title="근거 자료 — 전년 보고서 절·평가 기준·카드 전용 자료·보고서 추가자료 고르기"
+            title={isUnit ? UNIT_WORDS.sourcesTitle : "근거 자료 — 전년 보고서 절·평가 기준·카드 전용 자료·보고서 추가자료 고르기"}
             onClick={() => (paneOpen && other === "sources" ? openSide(null) : openSide("sources"))}
             className={`${T.iconLabelBtn} ${paneOpen && side === "sources" ? "border-navy bg-navy text-white" : "border-field-line text-ink hover:border-navy"}`}
           >
@@ -407,7 +410,7 @@ export function DraftWorkspace(
             {paneOpen ? <PanelRightClose size={16} aria-hidden /> : <PanelRightOpen size={16} aria-hidden />}
             <span className={T.deskOnly}>{paneOpen ? "오른쪽 창 접기" : "오른쪽 창 펴기"}</span>
           </button>
-          <MoreMenu items={props.menu} />
+          <MoreMenu items={props.menu} unit={isUnit} />
           {/* 닫기(2026-09-29 사용자 요구 — 과제원장 옆 창처럼 맨 오른쪽 ✕): 목록 아이콘과 같은 곳(이 화면을 연 곳)으로 — 링크라 고친 글은 먼저 저장(onLinkCapture) */}
           <Link href={props.back.href} aria-label={`닫기 — ${props.back.label}`} title={`닫기 — ${props.back.label}`} className={`${T.iconLabelBtn} border-field-line text-muted hover:border-navy`}>
             <X size={16} aria-hidden />
@@ -793,10 +796,10 @@ const norm = (s: string) => s.replace(/\*\*|\^\{|【확인:|】|\s+/g, "").repla
 /** 근거 약한 문장 찾기: 같은 글이거나 앞 24자가 같으면 */
 const sameSentence = (a: string, b: string) => a === b || (a.length >= 8 && b.length >= 8 && a.slice(0, 24) === b.slice(0, 24));
 
-function SibLink({ sib, dir }: { sib: Sib; dir: "prev" | "next" }) {
+function SibLink({ sib, dir, unit = false }: { sib: Sib; dir: "prev" | "next"; unit?: boolean }) {
   const Icon = dir === "prev" ? ChevronLeft : ChevronRight;
   const cls = "flex h-7 shrink-0 items-center justify-center gap-1 rounded-md border px-1.5 text-xs whitespace-nowrap no-underline max-md:w-7 max-md:px-0";
-  const word = dir === "prev" ? "앞 과제" : "다음 과제";
+  const word = unit ? (dir === "prev" ? UNIT_WORDS.prev : UNIT_WORDS.next) : dir === "prev" ? "앞 과제" : "다음 과제";
   if (!sib)
     return (
       <span aria-hidden className={`${cls} border-line text-muted opacity-40`}>
@@ -804,7 +807,7 @@ function SibLink({ sib, dir }: { sib: Sib; dir: "prev" | "next" }) {
         <span className="max-md:hidden">{word}</span>
       </span>
     );
-  const name = `${dir === "prev" ? "앞" : "다음"} 과제 ${sib.taskNo} ${sib.title}`;
+  const name = unit ? unitSibName(dir, sib.taskNo, sib.title) : `${dir === "prev" ? "앞" : "다음"} 과제 ${sib.taskNo} ${sib.title}`;
   return (
     <Link href={sib.href} aria-label={name} title={name} className={`${cls} border-field-line text-ink hover:border-navy`}>
       <Icon size={15} aria-hidden />
@@ -813,8 +816,8 @@ function SibLink({ sib, dir }: { sib: Sib; dir: "prev" | "next" }) {
   );
 }
 
-/** 머리의 더보기(… 단추): 바깥 누르기·Esc로 닫히고, 위·아래 화살표로 항목을 옮김 */
-function MoreMenu({ items }: { items: MenuItem[] }) {
+/** 머리의 더보기(… 단추): 바깥 누르기·Esc로 닫히고, 위·아래 화살표로 항목을 옮김. unit = 지표 초안(설명은 지표 메뉴 항목 이름만) */
+function MoreMenu({ items, unit = false }: { items: MenuItem[]; unit?: boolean }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -869,7 +872,7 @@ function MoreMenu({ items }: { items: MenuItem[] }) {
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         aria-label="더보기"
-        title="더보기 — 카드 보기·보고서에서 보기·HWPX 내려받기"
+        title={unit ? unitMenuTitle(items.map((it) => it.label)) : "더보기 — 카드 보기·보고서에서 보기·HWPX 내려받기"}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown" && !open) {
@@ -883,7 +886,7 @@ function MoreMenu({ items }: { items: MenuItem[] }) {
         <span className={T.deskOnly}>더보기</span>
       </button>
       {open && (
-        <div id={menuId} role="menu" aria-label="과제별 초안 더보기" onKeyDown={onMenuKey} className="absolute top-9 right-0 z-menu flex w-64 flex-col rounded-md border border-line-strong bg-paper py-1 text-ui shadow-menu">
+        <div id={menuId} role="menu" aria-label={unit ? UNIT_WORDS.menuAria : "과제별 초안 더보기"} onKeyDown={onMenuKey} className="absolute top-9 right-0 z-menu flex w-64 flex-col rounded-md border border-line-strong bg-paper py-1 text-ui shadow-menu">
           {items.map((it) => {
             const body = (
               <>

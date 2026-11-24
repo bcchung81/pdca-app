@@ -8,6 +8,7 @@ import type { Composition } from "../../../../../lib/reports/composition.ts";
 import { FIT_RANGE_TEXT } from "../../../../../lib/reports/fit.ts";
 import { storyLabel } from "../../../../../lib/reports/frameworks.ts";
 import type { ReportSectionSpec } from "../../../../../lib/reports/section.ts";
+import { unitUsedChip } from "../../../../../components/reports/unit-words.ts";
 import { sourceGroups } from "./derive.ts";
 import type { DraftRow } from "./load.ts";
 
@@ -21,6 +22,7 @@ export function ReportToolbar({
   bizStale,
   recountFail,
   broken,
+  unit = false,
 }: {
   spec: ReportSectionSpec | null;
   draft: DraftRow | null;
@@ -32,6 +34,8 @@ export function ReportToolbar({
   recountFail?: string | null;
   /** 저장된 초안이 모양 검사에 걸려 그리지 않음 */
   broken?: boolean;
+  /** 평가구분 지표 초안(「반영」 칩은 지표 파일·평가 기준 — components/reports/unit-words.ts) */
+  unit?: boolean;
 }) {
   const failTag = recountFail ? (
     <Tag tone="warnSolid" title={recountFailWarning(recountFail)}>
@@ -62,6 +66,7 @@ export function ReportToolbar({
   ]
     .filter(Boolean)
     .join("\n");
+  const unitChip = unit ? unitUsedChip(spec.sources) : null;
   return (
     <>
       {/* 막힘 경고 칩은 맨 앞 — 도구줄이 한 줄 띠라 칩이 많으면 끝이 잘려 안 보일 수 있음 */}
@@ -104,9 +109,15 @@ export function ReportToolbar({
           {word.text}
         </Tag>
       )}
-      <Tag tone={usedParts.length ? "navy" : "muted"} title={usedTitle}>
-        반영: {usedParts.length ? usedParts.join(" · ") : "카드만"}
-      </Tag>
+      {unitChip ? (
+        <Tag tone={unitChip.any ? "navy" : "muted"} title={unitChip.title}>
+          {unitChip.text}
+        </Tag>
+      ) : (
+        <Tag tone={usedParts.length ? "navy" : "muted"} title={usedTitle}>
+          반영: {usedParts.length ? usedParts.join(" · ") : "카드만"}
+        </Tag>
+      )}
     </>
   );
 }

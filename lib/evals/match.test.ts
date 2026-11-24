@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type EvalLedgerRow, type MatchUnit, MATCH_TOP, matchWords, recommendCards } from "./match.ts";
+import { type EvalLedgerRow, type MatchUnit, MATCH_STOPWORDS, MATCH_TOP, matchWords, recommendCards } from "./match.ts";
 
 // 더미 원장(공개 저장소 — 실제 과제·기관 글 아님). 주요사업·경영관리 카드 양식 하나씩 섞음 — 주요사업 묶음은 사업 사전에 없는 번호(사전의 사업 이름이 글에 끼지 않게)
 const biz = (id: string, title: string, lines: string[]): EvalLedgerRow => ({
@@ -57,7 +57,9 @@ test("추천: 같은 입력이면 같은 순서(원장 순서를 바꿔도), 점
 
 test("추천: 상한(기본 MATCH_TOP, top 인자)", () => {
   const many = Array.from({ length: MATCH_TOP + 5 }, (_, i) => biz(`9-${String(i).padStart(2, "0")}`, "더미 판로 과제", ["판로 상담회"]));
-  const all = [...many, ...LEDGERS];
+  // 「판로」가 원장 25%를 넘으면 일반 낱말로 빠지므로 무관한 원장을 채워 비율을 낮춤
+  const filler = Array.from({ length: 60 }, (_, i) => biz(`7-${String(i).padStart(2, "0")}`, "더미 무관 과제", [`무관내용${i}번`]));
+  const all = [...many, ...LEDGERS, ...filler];
   assert.equal(recommendCards({ unit: criteria, ledgers: all })[0].candidates.length, MATCH_TOP);
   assert.equal(recommendCards({ unit: criteria, ledgers: all, top: 3 })[0].candidates.length, 3);
   // 모든 원장에 다 있는 낱말만 겹치면 후보가 아님
@@ -82,4 +84,46 @@ test("추천(사업 방식): 평가내용 슬롯마다 따로, 사업명이 빈 
   assert.equal(slots[1].candidates[0].id, "3-1");
   assert.deepEqual(slots[2].candidates, []);
   assert.deepEqual(recommendCards({ unit: project, ledgers: [...LEDGERS].reverse() }), slots);
+});
+
+// 일반 낱말 걸러내기 — 더미 원장 12장
+const crowd = (extra: Array<EvalLedgerRow>) => [
+  ...Array.from({ length: 10 }, (_, i) => biz(`8-${String(i).padStart(2, "0")}`, `더미 일반 과제 ${i}`, ["추진계획 수립 체계 구축 고려 여부 점검", `고유항목${i}번 운영`])),
+  ...extra,
+];
+const generic: MatchUnit = { name: "더미 판로지원", definition: "추진계획 수립 체계 구축 등에 고려 여부 포함", evals: [], itemMode: "criteria", itemNotes: {} };
+
+test("추천: 흔한 낱말(원장 25% 넘게)만 겹친 원장은 후보가 아님", () => {
+  const slots = recommendCards({ unit: generic, ledgers: crowd([biz("9-가", "더미 협력 과제", ["다른 내용"])]) });
+  assert.deepEqual(slots[0].candidates, []);
+});
+
+test("추천: 기능어(MATCH_STOPWORDS)는 겹친 낱말에 안 나옴", () => {
+  const ledgers = crowd([biz("9-가", "더미 판로 과제", ["판로 상담 등에 고려 여부 포함"])]);
+  const slots = recommendCards({ unit: { ...generic, definition: "판로 상담 등에 고려 여부 포함 위한 관련" }, ledgers });
+  const c = slots[0].candidates[0];
+  assert.equal(c.id, "9-가");
+  assert.deepEqual(c.words.filter((w) => MATCH_STOPWORDS.has(w)), []);
+  assert.ok(c.words.includes("판로"));
+});
+
+test("추천: 배점 조각(「3.0점」→「0점」)은 겹친 낱말에 안 나옴", () => {
+  const ledgers = [biz("9-가", "더미 판로 과제", ["판로 상담 0점 배점"]), biz("9-나", "더미 다른 과제", ["내용"]), biz("9-다", "더미 또 다른", ["내용"])];
+  const unit: MatchUnit = { ...generic, definition: "판로 상담 (3.0점)" };
+  assert.ok(!recommendCards({ unit, ledgers })[0].candidates[0].words.includes("0점"));
+});
+
+test("추천: 긴 원장이 겹친 낱말 수만으로 앞서지 않음(길이 보정)", () => {
+  const fillers = Array.from({ length: 8 }, (_, i) => `채움${i}번내용`);
+  const longLines = ["판로 상담회 온라인 기획전", ...Array.from({ length: 60 }, (_, i) => `긴원장 별개 문장 항목${i}번 설명 내용`)];
+  const ledgers = [biz("1-긴", "더미 긴 과제", longLines), biz("1-짧", "더미 짧은 과제", ["판로 상담회 온라인 기획전"]), ...fillers.map((f, i) => biz(`7-${i}`, "더미 채움", [f]))];
+  const c = recommendCards({ unit: criteria, ledgers })[0].candidates;
+  assert.equal(c[0].id, "1-짧");
+  assert.ok(c.findIndex((x) => x.id === "1-긴") > 0);
+});
+
+test("추천: 흔한 낱말을 빼도 결정론(원장 순서 무관)", () => {
+  const ledgers = crowd([biz("9-가", "더미 판로 과제", ["판로 상담"])]);
+  const u = { ...generic, definition: "판로 상담 추진계획" };
+  assert.deepEqual(recommendCards({ unit: u, ledgers }), recommendCards({ unit: u, ledgers: [...ledgers].reverse() }));
 });

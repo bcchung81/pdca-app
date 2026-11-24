@@ -28,7 +28,7 @@ export default async function EvalsPage() {
     return (
       <Screen header={<PageHeader title="지표 초안" />}>
         <Empty title="평가구분 보기가 아닙니다">
-          {visible.size ? "머리띠의 보기 스위치에서 기관장평가나 동반성장을 고르면 그 평가구분의 지표 초안이 보입니다." : "지표가 적재된 평가구분이 없습니다. 평가담당·성과관리팀·관리자에게만 보입니다."}
+          {visible.size ? "머리띠의 보기 스위치에서 기관장평가나 동반성장을 고르면 그 평가구분의 지표 초안이 보입니다." : "지표를 적재한 평가구분이 없습니다. 평가담당·성과관리팀·관리자에게만 보입니다."}
         </Empty>
       </Screen>
     );

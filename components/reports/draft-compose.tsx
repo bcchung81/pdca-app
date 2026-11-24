@@ -27,6 +27,7 @@ import { T } from "../ui/kit";
 import { type DraftSelection, type SourceFile, type SourceProps, kb, selectionLine } from "./draft-workbench";
 import { type DraftPick, mergeSources, pickOf } from "../../lib/reports/draft-sources.ts";
 import { AnswerHead, AskBubble, TodoList, TurnView } from "./draft-turns";
+import { UNIT_WORDS, isUnitKey, unitExcludedLabel, unitFileKind, unitOutlineHint, unitSelectionTitle } from "./unit-words.ts";
 
 /**
  * plan = 구성안대로 집필(승인하고 집필과 같음) · revise = 자료 반영 고치기(구성안대로 쓴 초안이 있을 때 — 같은 구성안대로 새 자료·요청 글을 더해 다시 씀, 2026-10-29) ·
@@ -140,6 +141,8 @@ export function DraftCompose(props: {
   const router = useRouter();
   const { sel, busy, thread } = props;
   const hasBiz = sel.biz.length > 0;
+  // 평가구분 지표(unit:<지표 id>): 글만 지표 말로, 요청 칸 📎·끌어 놓기는 그리지 않음(카드 자료 올리기라 지표엔 안 맞음 — 지표 파일은 왼쪽 재료 열에서 올림)
+  const isUnit = isUnitKey(props.uid);
   // 기본 요청 종류: 구성안대로 쓴 초안이 있으면 「고치기」(자료 반영 고치기), 구성안이 있으면 「집필」, 없으면 「구성안」.
   // 기본이 바뀌면(구성안·초안이 새로 생기면 — 만들기 뒤 새로 고침) 기본을 따르던 요청 종류를 새 기본으로 옮김
   const defaultMode: DraftMode = props.hasOutline ? (props.hasSpec && props.draftFromOutline ? "revise" : "plan") : "outline";
@@ -163,7 +166,7 @@ export function DraftCompose(props: {
     ...(defaultMode === "revise" ? [["revise", "자료 반영 고치기", `지금 구성안${story}의 뼈대는 그대로 두고, 그 뒤에 고른 첨부와 요청 글을 더해 초안을 다시 씁니다(${rangeText(draftExpect("revise", props.mg, hasBiz))})`] as [DraftMode, string, string]] : []),
     ...(props.hasOutline ? [["plan", "구성안대로 집필", `지금 구성안${story}의 순서·그림 배치대로 초안을 씁니다. 그 뒤에 고른 첨부와 요청 글도 넣고, 구성안은 승인됩니다(${rangeText(draftExpect("plan", props.mg, hasBiz))})`] as [DraftMode, string, string]] : []),
     props.mg
-      ? ["outline", props.hasOutline ? "구성안 다시 만들기" : "구성안 만들기", `초안을 쓰기 전에 글의 뼈대(이 카드가 들어갈 평가내용·절과 절마다 쓸 내용 순서)를 먼저 만듭니다. 보고 고친 뒤 승인하면 그대로 초안을 씁니다(${rangeText(draftExpect("outline", true, hasBiz))})`]
+      ? ["outline", props.hasOutline ? "구성안 다시 만들기" : "구성안 만들기", isUnit ? unitOutlineHint(rangeText(draftExpect("outline", true, hasBiz))) : `초안을 쓰기 전에 글의 뼈대(이 카드가 들어갈 평가내용·절과 절마다 쓸 내용 순서)를 먼저 만듭니다. 보고 고친 뒤 승인하면 그대로 초안을 씁니다(${rangeText(draftExpect("outline", true, hasBiz))})`]
       : ["outline", props.hasOutline ? "구성안 다시 만들기" : "구성안 만들기", `초안을 쓰기 전에 글의 뼈대(쓸 근거·평가 논점·내용 순서·그림 자리)를 먼저 만듭니다. 보고 고친 뒤 승인하면 그대로 초안을 씁니다(${rangeText(draftExpect("outline", props.mg, hasBiz))})`],
     // 경영관리는 평가내용·대주제·절을 먼저 정해야 해 구성안 없이 바로 쓰지 않음(서버 runReportSectionDraft도 막음)
     ...(props.mg ? [] : [["draft", props.hasSpec ? "바로 다시 만들기" : "바로 만들기", props.hasOutline ? `구성안을 쓰지 않고 AI가 뼈대를 새로 정해 한 번에 초안을 씁니다(${rangeText(draftExpect("draft"))})` : `구성안 없이 한 번에 초안을 씁니다(${rangeText(draftExpect("draft"))})`] as [DraftMode, string, string]]),
@@ -255,6 +258,7 @@ export function DraftCompose(props: {
         : running.kind === "plan" || running.kind === "revise"
           ? { files: planFiles, added: addedFiles, request: running.own && sentRequest, prior: priorNames(src ? src.prior : props.prior.auto), lens: props.lensCount, inspection: props.inspection, mg: props.mg, selected: picked, consult }
           : { files: [...namesOf(props.cardFiles, src?.card ?? []), ...namesOf(props.reportFiles ?? [], src?.report ?? [])], prior: priorNames(src ? src.prior : props.prior.auto), lens: props.lensCount, inspection: props.inspection, mg: props.mg, biz: bizNo(src?.biz ?? []), selected: picked, consult, frame: running.own ? undefined : (props.outlineRun.frame ?? undefined) },
+      isUnit,
     );
 
   // 스크롤(과제원장 AI 작성지원과 같음): 요청을 보내면 맨 아래(말풍선 + 진행 줄), 끝나 새 차례가 오면 마지막 답의 첫머리, 창을 열면 마지막 답의 첫머리.
@@ -294,7 +298,7 @@ export function DraftCompose(props: {
 
   /** 끌어 놓거나 고른 파일: AI가 읽는 형식·크기만 카드 전용 자료로 올림(새로 올린 자료는 곧바로 고른 근거에 들어감 — 다음 집필·자료 반영 고치기·블록 고치기가 씀) */
   const addFiles = async (list: FileList | File[]) => {
-    if (!props.canWrite) return;
+    if (!props.canWrite || isUnit) return;
     setErr(null);
     let added = 0;
     for (const file of Array.from(list)) {
@@ -415,7 +419,7 @@ export function DraftCompose(props: {
   // 마지막 답에 붙는 것: 할 일 + 다음 단추 + 확정 링크
   const state = (
     <div className="flex min-w-0 flex-col gap-2.5 pt-1">
-      <TodoList todo={thread.todo} cardHref={props.cardHref} open={todoOpen} onToggle={setTodoOpen} />
+      <TodoList todo={thread.todo} cardHref={props.cardHref} open={todoOpen} onToggle={setTodoOpen} unit={isUnit} />
       {actions.length > 0 && <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2">{actions}</div>}
       {/* 확정은 과제별 화면에서 하지 않음 — 부서 허브(성과관리팀은 보고서 검토)로. 잠기면 다음 단추가 그리로 감 */}
       {props.hasSpec && thread.submit && !props.locked && (
@@ -432,7 +436,7 @@ export function DraftCompose(props: {
       aria-label="AI 초안"
       className="relative flex min-h-0 grow flex-col bg-paper"
       onDragOver={(e) => {
-        if (!props.canWrite || !e.dataTransfer.types.includes("Files")) return;
+        if (!props.canWrite || isUnit || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         setOver(true);
       }}
@@ -440,7 +444,7 @@ export function DraftCompose(props: {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
       }}
       onDrop={(e) => {
-        if (!props.canWrite || !e.dataTransfer.files.length) return;
+        if (!props.canWrite || isUnit || !e.dataTransfer.files.length) return;
         e.preventDefault();
         setOver(false);
         void addFiles(e.dataTransfer.files);
@@ -459,10 +463,10 @@ export function DraftCompose(props: {
             <div data-empty className="flex min-w-0 flex-col gap-2.5">
               <AnswerHead at={null} />
               <p className="text-sm leading-[1.6] break-keep text-ink">
-                {props.mg ? "경영관리는 구성안에서 이 카드가 맡을 평가내용·대주제·절을 먼저 정한 뒤 집필합니다." : "구성안부터 만들어요 — 재료·짜임을 먼저 보고 고친 뒤 승인하면 그대로 집필합니다."}
+                {isUnit ? UNIT_WORDS.emptyIntro : props.mg ? "경영관리는 구성안에서 이 카드가 맡을 평가내용·대주제·절을 먼저 정한 뒤 집필합니다." : "구성안부터 만들어요 — 재료·짜임을 먼저 보고 고친 뒤 승인하면 그대로 집필합니다."}
                 {props.canWrite && " 아래 칸에 바라는 점을 적고(선택) 보내세요."}
               </p>
-              {thread.todo.groups.length > 0 && <TodoList todo={thread.todo} cardHref={props.cardHref} open={todoOpen} onToggle={setTodoOpen} />}
+              {thread.todo.groups.length > 0 && <TodoList todo={thread.todo} cardHref={props.cardHref} open={todoOpen} onToggle={setTodoOpen} unit={isUnit} />}
               {props.canWrite && !props.mg && <div className="flex">{btn("draft", "구성안 없이 바로 만들기", () => send("draft"), "quiet", hint("draft"))}</div>}
             </div>
           )}
@@ -543,8 +547,8 @@ export function DraftCompose(props: {
           below={
             <>
               <section aria-label="초안 근거" className="flex min-w-0 items-center gap-2 text-xs">
-                <span className="min-w-0 truncate text-muted-2" title={`넣을 근거 — 원장 카드는 늘 넣음 · 보내면 ${rangeText(draftExpect(mode, props.mg, hasBiz))}`}>
-                  초안 근거 — {selectionLine(sel)}
+                <span className="min-w-0 truncate text-muted-2" title={isUnit ? unitSelectionTitle(rangeText(draftExpect(mode, props.mg, hasBiz))) : `넣을 근거 — 원장 카드는 늘 넣음 · 보내면 ${rangeText(draftExpect(mode, props.mg, hasBiz))}`}>
+                  초안 근거 — {selectionLine(sel, isUnit)}
                 </span>
                 <button type="button" onClick={props.onOpenSources} className="shrink-0 text-link hover:underline">
                   근거 자료 열기
@@ -574,7 +578,7 @@ export function DraftCompose(props: {
             (fileChips.length > 0 || uploading || excluded.length > 0) && (
               <div aria-label="첨부" className="flex min-w-0 flex-wrap items-center gap-1.5">
                 {fileChips.map(({ key, f, report }) => (
-                  <span key={key} className="flex h-7 max-w-[240px] min-w-0 items-center gap-1 rounded-md border border-navy/40 bg-paper pr-1 pl-2 text-xs text-ink" title={`${report ? "보고서 추가자료" : "카드 전용 자료"} · ${f.fileName} · ${kb(f.bytes)}`}>
+                  <span key={key} className="flex h-7 max-w-[240px] min-w-0 items-center gap-1 rounded-md border border-navy/40 bg-paper pr-1 pl-2 text-xs text-ink" title={`${isUnit ? unitFileKind(report) : report ? "보고서 추가자료" : "카드 전용 자료"} · ${f.fileName} · ${kb(f.bytes)}`}>
                     <FileText size={13} aria-hidden="true" className="shrink-0 text-navy" />
                     <span className="min-w-0 truncate">{f.fileName}</span>
                     <button type="button" disabled={Boolean(busy)} onClick={() => sel.toggle(key)} aria-label={`${f.fileName} 첨부 빼기`} className="flex size-6 shrink-0 items-center justify-center rounded text-muted hover:text-ink disabled:cursor-not-allowed disabled:text-field-line disabled:hover:text-field-line">
@@ -589,7 +593,7 @@ export function DraftCompose(props: {
                 )}
                 {excluded.length > 0 && (
                   // 목록은 화면 맨 위 층에 띄움(요청 입력줄의 높이 제한에 잘리지 않게 — components/ui/drop-menu.tsx)
-                  <DropMenu label={<>{excluded.some((x) => x.report) ? "자료" : "카드 자료"} {excluded.length} ▾</>} buttonClass="h-7 rounded-md border border-field-line bg-paper px-2 text-xs text-muted-2 hover:border-navy">
+                  <DropMenu label={<>{isUnit ? unitExcludedLabel(excluded.some((x) => x.report)) : excluded.some((x) => x.report) ? "자료" : "카드 자료"} {excluded.length} ▾</>} buttonClass="h-7 rounded-md border border-field-line bg-paper px-2 text-xs text-muted-2 hover:border-navy">
                     {(close) =>
                       excluded.map(({ key, f, report }) => (
                         <button
@@ -614,7 +618,7 @@ export function DraftCompose(props: {
               </div>
             )
           }
-          attach={{ accept: ATTACH_ACCEPT, disabled: Boolean(uploading) || Boolean(busy), title: `파일 첨부 — 카드 전용 자료로 올려 고른 근거에 넣음(다음 집필·자료 반영 고치기·블록 고치기가 씀), 끌어 놓아도 됩니다(${ATTACH_LABEL})`, onFiles: (files) => void addFiles(files) }}
+          attach={isUnit ? undefined : { accept: ATTACH_ACCEPT, disabled: Boolean(uploading) || Boolean(busy), title: `파일 첨부 — 카드 전용 자료로 올려 고른 근거에 넣음(다음 집필·자료 반영 고치기·블록 고치기가 씀), 끌어 놓아도 됩니다(${ATTACH_LABEL})`, onFiles: (files) => void addFiles(files) }}
           value={memo}
           onChange={setMemo}
           maxLength={MEMO_MAX}
@@ -631,7 +635,7 @@ export function DraftCompose(props: {
           }
         />
       ) : (
-        <p className="shrink-0 border-t border-line bg-thead px-5 py-3 text-xs leading-5 text-muted-2">{props.locked ? "확정(또는 제출)한 보고서의 과제라 고칠 수 없습니다." : "이 과제를 맡은 부서나 성과관리팀이 초안을 만듭니다."}</p>
+        <p className="shrink-0 border-t border-line bg-thead px-5 py-3 text-xs leading-5 text-muted-2">{props.locked ? "확정(또는 제출)한 보고서의 과제라 고칠 수 없습니다." : isUnit ? UNIT_WORDS.readOnly : "이 과제를 맡은 부서나 성과관리팀이 초안을 만듭니다."}</p>
       )}
       <FrameworkGallery
         open={gallery}
