@@ -38,6 +38,11 @@ type UsageRow = {
   duration_ms: number | null;
 };
 
+/** 기능별·사용자별 표 열 몫(%): 이름 · 요청 · 입력 · 출력 · 금액 · 시간 · 오류 — 합 100, 표 폭은 860~1280px 안에서 늘고 줄어 숫자 열 사이가 벌어지지 않음 */
+const COL_PCT = [30, 8, 13, 13, 12, 13, 11];
+/** 숫자 칸: 오른쪽 맞춤 · 고정폭 숫자 · 한 줄 */
+const NUM_TD = "border-b border-row-line px-4 text-right font-mono text-ui tabular-nums whitespace-nowrap";
+
 /** 걸린 시간 표기(초 — 1분 넘으면 분·초) */
 const fmtDur = (ms: number | null) => (ms == null ? "—" : ms < 60_000 ? `${Math.round(ms / 1000)}초` : `${Math.floor(ms / 60_000)}분 ${Math.round((ms % 60_000) / 1000)}초`);
 
@@ -168,20 +173,16 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
         <p className="px-5 py-6 text-center text-ui text-muted">기록 없음</p>
       ) : (
         <div className="min-w-0 overflow-x-auto">
-          <table className={T.table}>
+          <table className={`${T.table} min-w-[860px]`}>
             <colgroup>
-              <col />
-              <col className="w-[52px]" />
-              <col className="w-[82px]" />
-              <col className="w-[82px]" />
-              <col className="w-[70px]" />
-              <col className="w-[72px]" />
-              <col className="w-[44px]" />
+              {COL_PCT.map((w, i) => (
+                <col key={i} style={{ width: `${w}%` }} />
+              ))}
             </colgroup>
             <thead>
               <tr className={T.headRow}>
                 {["", "요청", "입력 토큰", "출력 토큰", "추정 금액", "시간(중앙)", "오류"].map((h, i) => (
-                  <th key={i} scope="col" className={`${T.th} bg-thead`}>
+                  <th key={i} scope="col" className={`border-b border-line bg-thead px-4 whitespace-nowrap ${i === 0 ? "text-left" : "text-right"}`}>
                     {h}
                   </th>
                 ))}
@@ -192,7 +193,7 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
                 const { name, sub } = label(k);
                 return (
                   <tr key={k} className="hover:bg-row-hover">
-                    <td className="border-b border-row-line px-3 py-1.5 align-middle">
+                    <td className="border-b border-row-line px-4 py-1.5 align-middle">
                       {link ? (
                         <Link href={link(k)} className="block truncate text-ui text-navy no-underline hover:underline" title={`${sub ? `${name} · ${sub}` : name} — 이 조건으로 최근 AI 호출 탭에서 거르기`}>
                           {name}
@@ -208,14 +209,14 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
                         </span>
                       )}
                     </td>
-                    <td className={`${T.td} font-mono text-ui`}>{g.n}</td>
-                    <td className={`${T.td} font-mono text-ui text-muted-2`}>{fmtInt(g.input)}</td>
-                    <td className={`${T.td} font-mono text-ui text-muted-2`}>{fmtInt(g.output)}</td>
-                    <td className={`${T.td} font-mono text-ui text-muted-2`}>{fmtUsd(g.usd)}</td>
-                    <td className={`${T.td} font-mono text-ui text-muted-2`} title="끝맺은 호출의 소요 시간 중앙값(2026-10-10부터 기록)">
+                    <td className={`${NUM_TD} text-ink`}>{g.n}</td>
+                    <td className={`${NUM_TD} text-muted-2`}>{fmtInt(g.input)}</td>
+                    <td className={`${NUM_TD} text-muted-2`}>{fmtInt(g.output)}</td>
+                    <td className={`${NUM_TD} text-muted-2`}>{fmtUsd(g.usd)}</td>
+                    <td className={`${NUM_TD} text-muted-2`} title="끝맺은 호출의 소요 시간 중앙값(2026-10-10부터 기록)">
                       {fmtDur(medianMs(g.rows))}
                     </td>
-                    <td className={`${T.td} font-mono text-ui ${g.errors ? "text-warn" : "text-muted"}`}>{g.errors}</td>
+                    <td className={`${NUM_TD} ${g.errors ? "text-warn" : "text-muted"}`}>{g.errors}</td>
                   </tr>
                 );
               })}
@@ -254,11 +255,11 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
       <StatPanel
         metrics={[
           { label: "요청", value: fmtInt(list.length), sub: `사용자 ${byUser.length}명` },
-          { label: "입력 토큰", value: fmtInt(sum("input_tokens")), sub: "프롬프트·근거 자료" },
-          { label: "캐시 읽기 토큰", value: fmtInt(sum("cache_read_tokens")), sub: "지침 캐시 재사용" },
-          { label: "캐시 쓰기 토큰", value: fmtInt(sum("cache_write_tokens")), sub: "지침 캐시 처음 저장" },
-          { label: "출력 토큰", value: fmtInt(sum("output_tokens")), sub: "제안·검토 결과" },
-          { label: "오류", value: errors, sub: errors ? "최근 AI 호출 탭에서 확인" : "없음", href: errors ? href({ view: "recent", status: "error", n: 0 }) : undefined, tone: errors ? "warn" : undefined },
+          { label: "입력 토큰", value: fmtInt(sum("input_tokens")), sub: "근거 자료 포함" },
+          { label: "캐시 읽기 토큰", value: fmtInt(sum("cache_read_tokens")), sub: "캐시 재사용" },
+          { label: "캐시 쓰기 토큰", value: fmtInt(sum("cache_write_tokens")), sub: "캐시 처음 저장" },
+          { label: "출력 토큰", value: fmtInt(sum("output_tokens")), sub: "결과 글" },
+          { label: "오류", value: errors, sub: errors ? "호출 탭에서 확인" : "없음", href: errors ? href({ view: "recent", status: "error", n: 0 }) : undefined, tone: errors ? "warn" : undefined },
         ]}
       />
       <StatPanel
@@ -344,21 +345,21 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
             <Empty title={loadError ? "AI 호출 기록을 읽지 못했습니다." : list.length === 0 ? `${periodLabel(period)} AI 호출이 없습니다.` : "조건에 맞는 AI 호출이 없습니다."} />
           ) : (
             <div className="min-w-0 overflow-x-auto">
-              <table className={`${T.table} min-w-[1210px]`}>
+              <table className={`${T.table} min-w-[1230px]`}>
                 <colgroup>
-                  <col className="w-[104px]" />
-                  <col className="w-[140px]" />
+                  <col className="w-[112px]" />
+                  <col className="w-[130px]" />
                   <col />
-                  <col className="w-[120px]" />
-                  <col className="w-[190px]" />
-                  <col className="w-[210px]" />
-                  <col className="w-[80px]" />
-                  <col className="w-[90px]" />
+                  <col className="w-[150px]" />
+                  <col className="w-[170px]" />
+                  <col className="w-[250px]" />
+                  <col className="w-[96px]" />
+                  <col className="w-[96px]" />
                 </colgroup>
                 <thead>
                   <tr className={T.headRow}>
-                    {["시각", "사용자", "과제", "기능", "모델", "토큰(입력/출력/캐시쓰기)", "걸린 시간", "금액"].map((h) => (
-                      <th key={h} scope="col" className={`${T.th} bg-thead`}>
+                    {["시각", "사용자", "과제", "기능", "모델", "토큰(입력/출력/캐시쓰기)", "걸린 시간", "금액"].map((h, i) => (
+                      <th key={h} scope="col" className={`${T.th} bg-thead ${i >= 5 ? "text-right" : ""}`}>
                         {h}
                       </th>
                     ))}
@@ -383,7 +384,7 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
                         </td>
                         <td className={`${T.td} truncate`}>{modeText(r)}</td>
                         <td className={`${T.td} truncate font-mono text-xs text-muted-2`} title={r.model ?? ""}>
-                          {r.model ?? "—"}
+                          {r.model ? r.model.replace(/^claude-/, "") : "—"}
                           <span className="ml-1 font-sans" title={`등급 ${tierOf(r.feature)} — lib/ai/models.ts의 기능 → 등급 표`}>
                             <Tag tone="muted">{tierOf(r.feature)}</Tag>
                           </span>
@@ -393,7 +394,7 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
                             </span>
                           )}
                         </td>
-                        <td className={`${T.td} truncate`}>
+                        <td className={`${T.td} truncate text-right`}>
                           {requestState(r, now) === "running" ? (
                             <Tag tone="link">진행 중</Tag>
                           ) : requestState(r, now) === "stalled" ? (
@@ -405,13 +406,15 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
                               <Tag tone="warn">오류</Tag>
                             </span>
                           ) : (
-                            <span className="font-mono text-xs text-muted-2" title={`입력 ${fmtInt(r.input_tokens)} / 출력 ${fmtInt(r.output_tokens)} / 캐시 쓰기 ${fmtInt(r.cache_write_tokens)}`}>
-                              {fmtInt(r.input_tokens)} / {fmtInt(r.output_tokens)} / {fmtInt(r.cache_write_tokens)}
+                            <span className="inline-grid grid-cols-3 gap-x-3 font-mono text-xs tabular-nums text-muted-2" title={`입력 ${fmtInt(r.input_tokens)} / 출력 ${fmtInt(r.output_tokens)} / 캐시 쓰기 ${fmtInt(r.cache_write_tokens)}`}>
+                              <span>{fmtInt(r.input_tokens)}</span>
+                              <span>{fmtInt(r.output_tokens)}</span>
+                              <span>{fmtInt(r.cache_write_tokens)}</span>
                             </span>
                           )}
                         </td>
-                        <td className={`${T.td} font-mono text-xs text-muted-2`}>{fmtDur(r.duration_ms)}</td>
-                        <td className={`${T.td} font-mono text-xs text-muted-2`}>{r.status !== "ok" ? "—" : usd == null ? "모름" : fmtUsd(usd)}</td>
+                        <td className={`${T.td} text-right font-mono text-xs tabular-nums text-muted-2`}>{fmtDur(r.duration_ms)}</td>
+                        <td className={`${T.td} text-right font-mono text-xs tabular-nums text-muted-2`}>{r.status !== "ok" ? "—" : usd == null ? "모름" : fmtUsd(usd)}</td>
                       </tr>
                     );
                   })}
