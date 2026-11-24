@@ -16,6 +16,8 @@ import {
   specForFeature,
   tierOf,
   tierSpec,
+  EV_OUTLINE_EFFORT,
+  outlineEffortOverride,
 } from "./models.ts";
 
 test("기본값(사용자 결정 2026-09-30): 두 등급 모두 Sonnet 5.5, light는 effort low·heavy는 xhigh, CLI 별칭은 sonnet", () => {
@@ -117,4 +119,17 @@ test("report_unit_mg(2026-10-16 R5c — 경영관리 지표 단위 부분 문장
   for (const path of ["api", "cli"] as const) assert.deepEqual(specForFeature("report_unit_mg", path, {}), { ...tierSpec("heavy", path, {}), effort: "high" }, path);
   assert.equal(FEATURE_MAX_TOKENS.report_unit_mg, 64_000);
   assert.equal(specForFeature("report_unit_mg", "api", { CLAUDE_EFFORT_HEAVY: "xhigh" }).effort, "xhigh", "환경변수 한 줄로 되돌림");
+});
+
+test("평가구분 지표 구성안 effort(2026-11-24 CE-5 실측 877초): 평가구분 입력이면 medium, 카드 입력이면 표 값 high, 환경변수가 있으면 환경변수 — 기능 키·표 값은 그대로", () => {
+  assert.equal(EV_OUTLINE_EFFORT, "medium");
+  assert.equal(FEATURE_EFFORT.report_outline, "high");
+  assert.equal(outlineEffortOverride(false), undefined);
+  assert.equal(specForFeature("report_outline", "api", {}, outlineEffortOverride(false)).effort, "high");
+  assert.equal(specForFeature("report_outline", "api", {}, outlineEffortOverride(true)).effort, "medium");
+  assert.equal(specForFeature("report_outline", "cli", {}, outlineEffortOverride(true)).effort, "medium");
+  assert.equal(specForFeature("report_outline", "api", { CLAUDE_EFFORT_HEAVY: "max" }, outlineEffortOverride(true)).effort, "max");
+  assert.equal(specForFeature("report_outline", "cli", { CLAUDE_CLI_EFFORT: "low" }, outlineEffortOverride(true)).effort, "low");
+  // 구성안 밖 기능은 그대로
+  assert.equal(specForFeature("report_section", "api", {}).effort, "high");
 });

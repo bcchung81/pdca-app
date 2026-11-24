@@ -39,7 +39,7 @@ import type { DescribeInput } from "./describe.ts";
 import { type MatchResult, matchPrompt, matchShared } from "./match.ts";
 import { API_TOTAL_MS, apiErrorKind, apiErrorMessage, deadlinePassed, remainingMs, shouldRetryApi, switchesKey } from "./api-errors.ts";
 import { canFixAgain, continueAfterFirst, draftScore, fixDeadlineMs, shouldFix } from "./fix-policy.ts";
-import { type AiFeature, type Effort, FEATURE_MAX_TOKENS, specForFeature } from "./models.ts";
+import { type AiFeature, type Effort, FEATURE_MAX_TOKENS, outlineEffortOverride, specForFeature } from "./models.ts";
 import { isMgmtCard } from "../cards/mgmt-card.ts";
 import { type LinkIndexRow, parseLinkIndex } from "../inspections/biz-links.ts";
 import { type MgDraftContext, type MgDraftOutput, type MgVolumeOpts, mgMaterialsPrompt, mgPlanPrompt, mgVolumePrompt } from "../reports/mg-draft.ts";
@@ -131,10 +131,12 @@ async function structuredApi<T extends z.ZodType>(opts: {
   ttl?: "5m" | "1h";
   /** 요청 글 앞에 붙일 이미지·PDF(base64) — 첨부 그림 설명(4단계) 전용, API 경로에서만 */
   media?: { kind: "image" | "pdf"; mime: string; data: string };
+  /** effort 덮어쓰기(환경변수 명시값이 앞섬) — 평가구분 지표 구성안 */
+  effort?: Effort;
 }): Promise<{ output: z.infer<T>; model: string; usage: Usage }> {
   const allKeys = apiKeysFrom(process.env);
   if (allKeys.length === 0) throw new AiUnavailableError("AI 키(ANTHROPIC_API_KEY)가 설정되지 않았습니다. 관리자에게 알려 주세요.");
-  const spec = specForFeature(opts.feature, "api");
+  const spec = specForFeature(opts.feature, "api", process.env, opts.effort);
   const cache = { type: "ephemeral" as const, ttl: opts.ttl ?? ("5m" as const) };
   const params = {
     model: spec.model,
@@ -210,10 +212,10 @@ function mediaBlock(m: { kind: "image" | "pdf"; mime: string; data: string }) {
  * 구조화 출력 한 번 부르기(Claude Code CLI). AI_PROVIDER=codex(평가 전용)면 같은 시스템·요청 글·스키마로 Codex CLI를 부름 —
  * 모델·effort만 CODEX_MODEL·CODEX_EFFORT(기능별 구분 없음, lib/ai/codex-cli.ts codexSpec), 답 검사(zod)는 같음
  */
-async function structuredCli<T extends z.ZodType>(opts: { system: string; prompt: string; schema: T; timeoutMs?: number; feature: AiFeature }): Promise<{ output: z.infer<T>; model: string; provider: "cli" | "codex"; usage: Usage }> {
+async function structuredCli<T extends z.ZodType>(opts: { system: string; prompt: string; schema: T; timeoutMs?: number; feature: AiFeature; effort?: Effort }): Promise<{ output: z.infer<T>; model: string; provider: "cli" | "codex"; usage: Usage }> {
   const codex = aiProvider() === "codex";
   const cx = codexSpec();
-  const spec = codex ? { cliModel: cx.model, effort: cx.effort } : specForFeature(opts.feature, "cli");
+  const spec = codex ? { cliModel: cx.model, effort: cx.effort } : specForFeature(opts.feature, "cli", process.env, opts.effort);
   const run = await (codex ? runCodexCli : runClaudeCli)({
     system: opts.system,
     prompt: opts.prompt,
@@ -250,14 +252,14 @@ const reportFiles = (docs: ReadonlyArray<MaterialDoc & Pick<ReportFile, "relatio
  * AI 한 번(API·CLI 공용) — shared = 요청 앞에 붙이는 공통 지식 덩이. 보내기 전에 입력 크기를 확인(넘치면 자르지 않고 BudgetError).
  * API는 덩이마다 캐시 표지(시스템 글과 답 스키마가 같은 호출끼리만 같은 사업 카드가 앞부분을 나눠 씀 — 스키마를 바꾸면 캐시가 무효), CLI는 같은 글을 요청 앞에 이어 붙임
  */
-async function knowledgeStructured<T extends z.ZodType>(o: { feature: AiFeature; system: string; shared: string[]; prompt: string; schema: T; files: PromptFile[]; ttl: "5m" | "1h"; timeoutMs?: number; maxTokens?: number; promptTail?: string; cachePrompt?: boolean }): Promise<{ output: z.infer<T>; model: string; provider: AiProvider; usage: Usage }> {
+async function knowledgeStructured<T extends z.ZodType>(o: { feature: AiFeature; system: string; shared: string[]; prompt: string; schema: T; files: PromptFile[]; ttl: "5m" | "1h"; timeoutMs?: number; maxTokens?: number; promptTail?: string; cachePrompt?: boolean; effort?: Effort }): Promise<{ output: z.infer<T>; model: string; provider: AiProvider; usage: Usage }> {
   const text = o.promptTail ? `${o.prompt}\n\n${o.promptTail}` : o.prompt;
   checkBudget(o.system, [...o.shared, text].join("\n\n"), o.files);
   if (aiProvider() === "api") {
-    const r = await structuredApi({ feature: o.feature, system: o.system, shared: o.shared, prompt: o.prompt, schema: o.schema, maxTokens: o.maxTokens ?? FEATURE_MAX_TOKENS[o.feature], ttl: o.ttl, promptTail: o.promptTail === undefined ? undefined : `\n\n${o.promptTail}`, cachePrompt: o.cachePrompt });
+    const r = await structuredApi({ feature: o.feature, system: o.system, shared: o.shared, prompt: o.prompt, schema: o.schema, maxTokens: o.maxTokens ?? FEATURE_MAX_TOKENS[o.feature], ttl: o.ttl, promptTail: o.promptTail === undefined ? undefined : `\n\n${o.promptTail}`, cachePrompt: o.cachePrompt, effort: o.effort });
     return { ...r, provider: "api" };
   }
-  return structuredCli({ feature: o.feature, system: o.system, prompt: [...o.shared, text].join("\n\n"), schema: o.schema, timeoutMs: o.timeoutMs });
+  return structuredCli({ feature: o.feature, system: o.system, prompt: [...o.shared, text].join("\n\n"), schema: o.schema, timeoutMs: o.timeoutMs, effort: o.effort });
 }
 
 /** 과제원장 AI(작성지원·질문·코멘트) 한 번 — 공통 지식 ①~③은 앞에 따로, 목록표는 요청 글 안(make가 받음). 캐시 5분 */
@@ -460,14 +462,14 @@ async function reportStructured<T extends z.ZodType>(
   ask: (files: ReportFile[]) => string,
   kb?: KnowledgeBundle,
   // 공통 지식 절(kb.*)을 꺼낼 묶음 — 경영관리는 report-draft-mg(_shared/knowledge-mg.md), CLI 제한 시간 — 경영관리 집필은 절이 여럿이라 길게
-  opts: { kbp?: PromptSet; timeoutMs?: number; tail?: string; cachePrompt?: boolean } = {},
+  opts: { kbp?: PromptSet; timeoutMs?: number; tail?: string; cachePrompt?: boolean; effort?: Effort } = {},
 ): Promise<{ output: z.infer<T>; model: string; provider: AiProvider; usage: Usage }> {
   const files = reportFiles(docs);
   const kbp = opts.kbp ?? reportDraftPrompts().prompts;
   const prompt = kb ? `${listText(kbp, kb)}\n\n${ask(files)}` : ask(files);
   // 캐시 수명: 블록 고치기·질문(report_block)만 1시간 — 구성안·집필·자동 고치기는 한 번 부르고 끝나거나 1~3분 안에 이어져 5분으로 충분(2026-10-12)
   const ttl = feature === "report_block" ? "1h" : "5m";
-  const r = await knowledgeStructured({ feature, system, shared: kb ? sharedTexts(kbp, kb) : [], prompt, schema, files, ttl, timeoutMs: opts.timeoutMs ?? 420_000, promptTail: opts.tail, cachePrompt: opts.cachePrompt });
+  const r = await knowledgeStructured({ feature, system, shared: kb ? sharedTexts(kbp, kb) : [], prompt, schema, files, ttl, timeoutMs: opts.timeoutMs ?? 420_000, promptTail: opts.tail, cachePrompt: opts.cachePrompt, effort: opts.effort });
   return { output: r.output, model: r.model, provider: r.provider, usage: r.usage };
 }
 
@@ -660,7 +662,7 @@ export async function callReportOutlineMg(input: MgReportInput & { memo?: string
       .join("\n\n");
   // 요청이 주요사업의 약 두 배(지표 공통 지식 ③에 전년 보고서·실사 답변이 다 들어감 — 8-1 실측 약 17.7만 자)라 CLI 제한을 집필과 같게
   // CLI 제한 15분 — 2026-11-12 측정: 참고 없음 구성안 출력 약 6만 토큰으로 10분 근처, 주요사업 2건 참고 시 10분 초과 2회·900초 제한으로 총 633.8초 성공 — 로컬 CLI만, Vercel은 api(환경변수 CLAUDE_CLI_TIMEOUT_MS가 앞섬)
-  const r = await reportStructured("report_outline", outlineSystem(prompts), schema, input.files ?? [], ask, input.kb, { kbp: draft, timeoutMs: 900_000 });
+  const r = await reportStructured("report_outline", outlineSystem(prompts), schema, input.files ?? [], ask, input.kb, { kbp: draft, timeoutMs: 900_000, effort: outlineEffortOverride(!!input.engine) });
   return { ...r, promptVersion: prompts.version };
 }
 

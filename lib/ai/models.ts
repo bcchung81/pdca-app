@@ -128,11 +128,22 @@ export const FEATURE_MAX_TOKENS: Record<AiFeature, number> = {
   material_describe: 16_000,
 };
 
-/** 기능이 쓸 모델·effort — effort는 환경변수 명시값 > 기능별 표(FEATURE_EFFORT) > 등급 기본값 순 */
-export function specForFeature(feature: string, path: "api" | "cli" = "api", env: Env = process.env): TierSpec {
+/**
+ * 평가구분 지표(기관장평가·동반성장) 구성안만 쓰는 effort — 기능 키(report_outline)·표 값(high)은 그대로.
+ * 2026-11-24 CE-5 실측: high에서 출력 13.2만 토큰(대부분 생각)·877초로 Vercel 690초·CLI 900초를 넘음. 시간은 출력 토큰에 비례.
+ */
+export const EV_OUTLINE_EFFORT: Effort = "medium";
+
+/** 구성안 호출이 쓸 effort 덮어쓰기 — 평가구분 지표 요청(MgReportInput.engine이 있음, 경영관리 카드엔 없음)일 때만 값이 있음 */
+export function outlineEffortOverride(isEvalUnit: boolean): Effort | undefined {
+  return isEvalUnit ? EV_OUTLINE_EFFORT : undefined;
+}
+
+/** 기능이 쓸 모델·effort — effort는 환경변수 명시값 > 호출이 넘긴 덮어쓰기(effortOverride) > 기능별 표(FEATURE_EFFORT) > 등급 기본값 순 */
+export function specForFeature(feature: string, path: "api" | "cli" = "api", env: Env = process.env, effortOverride?: Effort): TierSpec {
   const tier = tierOf(feature);
   const spec = tierSpec(tier, path, env);
-  const own = (FEATURE_EFFORT as Record<string, Effort | undefined>)[feature];
+  const own = effortOverride ?? (FEATURE_EFFORT as Record<string, Effort | undefined>)[feature];
   return own && !envEffort(tier, path, env) ? { ...spec, effort: own } : spec;
 }
 
