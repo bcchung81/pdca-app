@@ -1467,3 +1467,13 @@ test("문체 끝말 정리(styleTail): 예전 정규식과 같은 결과, 빈칸
   // 혼자 돌리면 약 1초. pnpm test가 시험 파일을 동시에 돌려 CPU를 나눠 쓰므로 넉넉히 — 예전(2제곱)은 20만 자면 수 분이라 10초로도 회귀를 잡음
   assert.ok(performance.now() - t < 10_000, `${Math.round(performance.now() - t)}ms`);
 });
+
+test("numberTokens: 표준·규격 번호(영문 약칭 바로 뒤 4~5자리)는 셈 밖, 수량은 그대로", () => {
+  assert.deepEqual(numberTokens("ISO 37001 인증"), []);
+  assert.deepEqual(numberTokens("부패방지･규범준수 국제표준(ISO37001･ISO37301)"), []);
+  assert.deepEqual(numberTokens("KS X 1234 적용"), []);
+  assert.deepEqual(numberTokens("5G 기지국 1,200국"), ["1,200"]);
+  assert.deepEqual(numberTokens("AI 3건"), []);
+  assert.deepEqual(numberTokens("2026년 37001건"), ["37001"]);
+  assert.deepEqual(numberTokens("KPI 1200건"), ["1200"]);
+});

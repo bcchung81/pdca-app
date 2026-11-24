@@ -686,6 +686,8 @@ export function numberTokens(text: string, opts: { dates?: boolean } = {}): stri
     if (/[’']/.test(before)) continue;
     const n = m[1].replace(/,/g, "");
     if (/^20\d\d$/.test(n) && /^\s*년/.test(text.slice(m.index + m[0].length))) continue; // 2026년
+    // 표준·규격 번호(ISO37001·ISO 37301·KS X 1234): 대문자 약칭 바로 뒤(한 칸까지)의 4~5자리 정수, 쉼표·소수·%·단위(건·명 등)가 없고 연도(20xx)가 아닐 때만 — 수량이 아니라 이름
+    if (/^\d{4,5}$/.test(n) && !m[0].includes(",") && !m[2] && !m[3] && !/^20\d\d$/.test(n) && !/^[건명억원개만천백배%]/.test(text.slice(m.index + m[0].length)) && /(?:[A-Z]{2,}|\b[A-Z]{2,}\s[A-Z])\s?$/.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
     if (n.length === 1 && !m[2] && !m[3]) continue; // 한 자리 수(1단계·3개 등)는 대조하지 않음
     // 월.일 날짜는 숫자가 아님: 물결 뒤 「~10.9」(뒤에 무엇이 오든), 괄호 속 「(9.4)」「(7.6.)」 — 카드의 「9월 4일」을 2025 표기로 줄여 쓴 것(평가 라운드 F 2/4-다).
     // 카드·초안 모두 같은 규칙으로 걸러야 대조가 맞음(H 3/4-나: 카드 「~10.9)」는 빼고 초안 「~10.9 운영」은 세어 없는 숫자로 잡혔음)
