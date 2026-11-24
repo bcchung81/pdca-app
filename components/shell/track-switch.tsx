@@ -1,7 +1,8 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useTransition } from "react";
+import { isEvalKind } from "../../lib/evals/kinds.ts";
 import { TRACK_COOKIE, type TrackId } from "../../lib/tracks/index.ts";
 import type { EvalView } from "../../lib/tracks/views.ts";
 
@@ -16,14 +17,20 @@ function rememberTrack(t: EvalView) {
  * 머리띠 로고 옆 트랙 전환(경영관리 | 주요사업, 지표가 있는 평가구분이 보이면 + 기관장평가·동반성장 — views). 고른 값은 쿠키에 1년 기억 — 서버 화면이 읽어 목록·집계를 거르고(lib/tracks/current.ts),
  * 경영관리가 아직 지원하지 않는 화면은 「준비 중」을 보임. 화면 선택 세그먼트(GroupSeg, 네이비 사각)와 헷갈리지 않게 둥근 알약·청록 강조.
  * 좁은 폭(md 미만)에서는 앞 두 글자(경영·주요)만 보이고 단추를 키움 — 단추 이름(aria-label)은 늘 전체 이름. 보기가 3개 이상이면 좁은 폭에서는 선택 상자(데스크톱 모양은 그대로)
+ * 평가구분을 고르면 지표 초안(/evals)으로, 지표 화면에서 카드 트랙을 고르면 첫 화면(/ — 역할·보기별 첫 화면으로 보냄)으로 이동(2026-11-24 사용자 요청).
+ * 이동은 전체 불러오기(location.assign) — 클라이언트 이동은 공유 레이아웃(머리띠·메뉴)을 다시 그리지 않아 바뀐 보기가 머리띠에 안 보임(Next 부분 렌더링)
  */
 export function TrackSwitch({ track, views = ORDER }: { track: EvalView; views?: readonly EvalView[] }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [pending, start] = useTransition();
   const pick = (t: EvalView) => {
     if (t === track) return;
     rememberTrack(t);
-    start(() => router.refresh());
+    const onEvals = pathname === "/evals" || pathname.startsWith("/evals/");
+    const to = isEvalKind(t) ? (pathname === "/evals" ? null : "/evals") : onEvals ? "/" : null;
+    if (to) window.location.assign(to);
+    else start(() => router.refresh());
   };
   const many = views.length > 2;
   const group = (
