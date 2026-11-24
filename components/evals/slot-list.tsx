@@ -161,9 +161,9 @@ export function SlotList({ unitId, slots, searchable, project, canEdit, settings
               (사업명이 없으면 이 슬롯은 추천을 내지 않습니다)
             </p>
           )}
+          {canEdit && <SlotSearch slot={s} cards={searchable} busy={pending} onPick={pick} />}
           <List unitId={unitId} rows={s.confirmed} canEdit={canEdit} busy={pending} onDecide={decide} />
           <List unitId={unitId} rows={s.pending} canEdit={canEdit} busy={pending} onDecide={decide} empty={s.needsTitle ? undefined : "추천 후보가 없습니다."} />
-          {canEdit && <SlotSearch slot={s} cards={searchable} busy={pending} onPick={pick} />}
           {s.rejected.length > 0 && (
             <details className="min-w-0">
               <summary className="cursor-pointer text-xs text-muted-2">제외한 과제 {s.rejected.length}건</summary>
