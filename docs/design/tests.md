@@ -551,6 +551,7 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `scripts/e2e/eval-plan.test.ts` | 평가구분 e2e 기대값 표(보기 규칙·권한 표 §4.6)가 앱의 `canReadEval`·`canManageEval`과 어긋남, 카드 화면 가드 목록(안내 12·404 3·일괄 액션 4)이 앱 가드와 어긋나 새 가드가 e2e에서 빠짐, 시험 데이터를 만드는 표와 지우는 표가 일대일이 아니거나 FK 순서가 틀림, 평가구분 e2e·캡처가 `guardProduction` 앞에서 DB에 닿음, 캡처 계획(`--evals`·`opts.track`·`evalmgr`) 검증·미리보기 |
 | `lib/db/migrations.test.ts` 「PostgREST 다대다 방지」(원본 없이 늘 돎) | 한 표가 `cards`·`eval_units`를 둘 다 외래키로 잇고 그 열들이 PK·unique에 함께 들면 PostgREST 묶어 읽기가 모호해져 /my·/cards·/dashboard 등이 깨짐(2026-11-23 운영 장애) — 모든 공개 표 대상, 매칭 표의 과제 참조는 트리거(`20261123150000`) |
 | `lib/evals/engine.test.ts` 「보강 목표(evFillVolume)」 | 지표 초안 보강 목표가 「자료 필요」 평가내용 몫까지 잡혀 규정을 넘은 절을 더 늘리던 회귀(2026-11-24 표본 SG-3) — 목표 = 절 있는 평가내용 쪽 합, 규정 넘은 평가내용은 hold |
+| `lib/evals/engine.test.ts` 「보강 평가내용별 부족」·`lib/reports/mg-fill.test.ts` 「고르기 lack」·「라운드 lack」·「받기(평가구분)」(2026-11-25) | 다른 평가내용이 넘쳐 전체가 차면 모자란 평가내용(−25% 밖)이 보강되지 않던 것 — `lack`을 내는 조건·절 열쇠별 mm, 그 절 블록이 몫을 받고 다른 절은 안 뽑힘, 전체도 부족하면 먼저 받고 남은 분량이 안 겹침, 절이 많아도 shareMin 이상으로 모음, 전체는 차고 lack만 남은 라운드 2회까지, 125% 넘는 판 거절 · 분량 함수가 없으면(경영관리) 고르기·몫·받기 그대로 · 앱이 뺀 데이터 블록을 되살린 뒤 「21블록 중 21블록만」 경고가 남던 것 |
 | `lib/evals/page-format.test.ts` 「판형(위 15·머리말 15) → 개조식 원고 → 다시 읽기」 | kordoc 머리말 12.7mm 이중 계산(본문 42.7mm 시작) 회귀 · 본문 = `gongmunBodyMm` = `volumeScale` 가정 |
 | `lib/reports/mg-outline.test.ts` 「대주제 더함·빠짐(mgThemeIssues)」 | 평가구분 지표 구성안·초안이 설정 대주제를 더하거나 빠뜨려도 경고 없던 회귀 · 카드 경로 불변 |
 | `lib/evals/materials.test.ts`(evRole) | 근거 아닌 지표 파일 출처 수치에 「연결하면 근거」 안내가 붙던 회귀, planSubject 계획 파일은 「자료 필요」로 가리지 않음, 카드 경로 문구 불변 |

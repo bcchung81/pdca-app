@@ -112,6 +112,9 @@ export function evItemVolumeWarnings(spec: ReportSectionSpec, items: readonly Ev
  * 규정이 아니어도 이미 배정 쪽을 채우거나 넘은 평가내용의 절은 hold(목표 셈은 예전 그대로) — 2026-11-25 C2 r2: 쪽 근거 「전년 기준」인 CE-5 평가내용 2가 이미 배정을 넘었는데
  * 보강이 그 블록에 +85mm를 더 줘 +25%가 되고, 모자란 평가내용 1(−40%)은 그대로였음.
  * 평가내용별 쪽이 하나도 없거나 쪽 있는 평가내용에 절이 하나도 없으면 null(지금 셈). 한 쪽 높이 = pageMm → spec.mg.pageMm → 판면 높이(evItemVolumeWarnings와 같음).
+ * lack(2026-11-25 사용자 결정 — CE-5 a8 평가내용 1·2·3 = −29%·+12%·−11%인데 전체 94%라 평가내용 1이 한 번도 보강되지 않음): 쪽 있고 절이 선 평가내용 중 어림이 배정의 −25%(MG_VOLUME_BAND) 밖으로
+ * 모자란 것의 절마다 (배정 − 어림) ÷ 절 수(mm). 쪽 근거가 「규정」이면(규정은 넘는 것만 봄 — evItemVolumeWarnings와 같음) 안 내고, 쪽 있고 절이 선 평가내용이 하나뿐이면(전체 판정과 같은 셈) 안 냄.
+ * over = 어림이 배정의 125%를 넘은 평가내용의 절(받기가 보강 판을 거절 — acceptFill). 둘 다 없으면 열쇠 없음.
  * 쪽 있는 평가내용이 하나뿐이고 그 평가내용별 분량 경고(evItemVolumeWarnings)가 나면 itemOnly(전체 분량 경고를 내지 않음 — 같은 셈이 두 번 뜸, 2026-11-24 표본 SG-9). 보강 목표·hold는 그대로
  */
 export function evFillVolume(items: readonly EvItemBudget[], basis: string | null | undefined, pageMm?: number): (spec: ReportSectionSpec) => (FillVolume & { itemOnly?: true }) | null {
@@ -119,24 +122,29 @@ export function evFillVolume(items: readonly EvItemBudget[], basis: string | nul
   return (spec) => {
     const page = pageMm || spec.mg?.pageMm || PAGE_MM.height;
     let room = 0;
-    let any = false;
+    let stood = 0;
     const hold: string[] = [];
+    const over: string[] = [];
+    const lack: Record<string, number> = {};
     for (const it of items) {
       if (!(typeof it.pages === "number" && it.pages > 0)) continue;
       const sub = itemSpec(spec, it.no);
       if (!sub) continue;
-      any = true;
+      stood += 1;
       const mm = mgSpecHeight(sub);
       const budget = it.pages * page;
-      if (basis === "규정" && mm > budget) hold.push(...sub.mg!.parts.map((p) => p.key));
+      const keys = sub.mg!.parts.map((p) => p.key);
+      if (mm > budget * (1 + MG_VOLUME_BAND)) over.push(...keys);
+      if (basis !== "규정" && mm < budget * (1 - MG_VOLUME_BAND)) for (const k of keys) lack[k] = Math.round((budget - mm) / keys.length);
+      if (basis === "규정" && mm > budget) hold.push(...keys);
       else {
         room += budget - mm;
         // 규정이 아니어도 이미 배정을 채운 평가내용은 보태지 않음(목표 셈은 예전 그대로 — 넘은 만큼은 전체 목표에서 빠져 전체 분량 경고가 그대로 남음)
-        if (mm >= budget) hold.push(...sub.mg!.parts.map((p) => p.key));
+        if (mm >= budget) hold.push(...keys);
       }
     }
-    if (!any) return null;
-    const out = { target: Math.round(mgSpecHeight(spec) + room), hold };
+    if (!stood) return null;
+    const out: FillVolume = { target: Math.round(mgSpecHeight(spec) + room), hold, ...(stood > 1 && Object.keys(lack).length ? { lack } : {}), ...(over.length ? { over } : {}) };
     return paged === 1 && evItemVolumeWarnings(spec, items, basis, pageMm).length ? { ...out, itemOnly: true as const } : out;
   };
 }

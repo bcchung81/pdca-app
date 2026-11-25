@@ -179,6 +179,36 @@ test("보강 목표(evFillVolume — 2026-11-24 SG-3 결함): 절이 선 평가�
   assert.equal(mgFillReasons(s, card, undefined, [], evFillVolume([], "규정")).target, Math.round(8 * page));
 });
 
+test("보강 평가내용별 부족(evFillVolume lack — 2026-11-25 CE-5 a8): 전체는 찼는데 −25% 밖으로 모자란 평가내용만 절 열쇠마다 (배정 − 어림) ÷ 절 수 — 규정 근거·hold·쪽 없음·절 없음·쪽 있는 평가내용 하나·−25% 안이면 열쇠 없음", () => {
+  const s0 = draft();
+  const page = PAGE_MM.height;
+  const mm1 = mgSpecHeight(only(s0, 1));
+  const mm2 = mgSpecHeight(only(s0, 2));
+  const items = (a: number, b: number) => [{ no: 1, title: "가", pages: (mm1 / page) * a }, { no: 2, title: "나", pages: (mm2 / page) * b }];
+  // 평가내용 1(절 2개)이 −29%, 2가 넘쳐 전체는 참
+  const under = items(1 / 0.71, 0.5);
+  const v = evFillVolume(under, "전년 기준")(s0)!;
+  const per = Math.round((mm1 / 0.71 - mm1) / 2);
+  assert.deepEqual(v.lack, { "1.1.0": per, "1.2.0": per }, "모자란 평가내용 1의 두 절에 고르게 — 2의 절은 없음");
+  assert.deepEqual(v.hold, ["2.1.0"]);
+  assert.deepEqual(v.over, ["2.1.0"], "배정의 125%를 넘은 평가내용");
+  const card = { outcome: { quantitative: [], qualitative: [] }, do: { lines: [], monthly: [] }, kpi: { rows: [] } };
+  assert.deepEqual(mgFillReasons(s0, card, undefined, [], evFillVolume(under, "전년 기준")).lack, v.lack);
+  // 절 하나인 평가내용 2가 모자라면 그 절 하나에 전부
+  assert.deepEqual(evFillVolume(items(0.95, 2), "내부 배정")(s0)!.lack, { "2.1.0": Math.round(mm2) });
+  // 열쇠 없음: −25% 안 · 규정 근거 · 쪽 없음 · 쪽 있는 평가내용이 하나(절이 선 것이 하나인 것도) · 배정을 채움(hold)
+  assert.ok(!("lack" in evFillVolume(items(1 / 0.76, 0.9), "전년 기준")(s0)!), "−24%");
+  assert.ok(!("lack" in evFillVolume(under, "규정")(s0)!), "규정은 넘는 것만 봄(evItemVolumeWarnings와 같음)");
+  assert.ok(!("lack" in evFillVolume([{ ...under[0], pages: null }, under[1]], "전년 기준")(s0)!), "모자란 평가내용에 쪽이 없음");
+  assert.ok(!("lack" in evFillVolume([under[0]], "전년 기준")(s0)!), "쪽 있는 평가내용이 하나 — 전체 판정과 같은 셈");
+  assert.ok(!("lack" in evFillVolume([under[0], { no: 3, title: "절 없음", pages: 3 }], "전년 기준")(s0)!), "절이 선 평가내용이 하나 — 절 없는 3도 열쇠에 없음");
+  assert.deepEqual(Object.keys(evFillVolume([...under, { no: 3, title: "절 없음", pages: 3 }], "전년 기준")(s0)!.lack!), ["1.1.0", "1.2.0"]);
+  const ok = evFillVolume(items(1, 1), "전년 기준")(s0)!;
+  assert.ok(!("lack" in ok) && !("over" in ok), "배정과 맞으면 열쇠 없음");
+  // 한 쪽 높이(pageMm) 환산도 같은 셈
+  assert.deepEqual(evFillVolume(under.map((x) => ({ ...x, pages: x.pages * 2 })), "전년 기준", page / 2)(s0)!.lack, v.lack);
+});
+
 test("전체 분량 경고(2026-11-24 SG-3 결함): 평가구분 지표는 보강 목표와 같은 셈(evFillVolume — 절이 선 평가내용만)과 견줌 — 절 없는 평가내용 몫으로 「보태 주세요」를 내지 않음, 분량 함수가 없으면 배정 쪽 전체(카드 경로 그대로)", () => {
   const s0 = draft();
   const s: ReportSectionSpec = { ...s0, mg: { ...s0.mg!, pages: 8 } };

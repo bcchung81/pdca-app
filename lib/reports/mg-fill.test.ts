@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { evFillVolume } from "../evals/engine.ts";
 import { blockEditPrompt, blockRoom } from "./block-edit.ts";
 import type { Block, BlockOutput } from "./blocks.ts";
 import { mgSpecHeight } from "./business-layout.ts";
@@ -1057,6 +1058,18 @@ test("되살리기: 데이터 블록 먼저 구성안 자리에 끼워 채우고
   assert.deepEqual(patch.spec.plan, { story: "", matched: 5, total: 5 });
 });
 
+test("되살리기: 앱이 모양 조건으로 뺀 데이터 블록을 되살렸으면 「앱이 뺀 블록」에서 덜고 다시 셈 — 다 맞으면 「5블록 중 …만」 경고가 남지 않음(2026-11-25 CE-5 a9 「21블록 중 21블록만」)", async () => {
+  const dropped = [{ kind: "table", variant: "bars" }];
+  const spec = missSpec();
+  const run = (await runMgFill(spec, { ...missInput, dropped }, deps(reviveCall(byShape))))!;
+  assert.ok(run.revived.length === 2 && run.revived.every((r) => r.ok), JSON.stringify(run.revived));
+  const a = planAdherence(missPlan, spec.blocks!, dropped);
+  const first = { spec: { ...spec, plan: { story: "", matched: a.matched, total: a.total } }, warnings: [mgAdherenceWarning(a)!] };
+  const patch = mgFillPatch(first, { ...run, spec: { ...run.spec, plan: first.spec.plan } }, { ...missInput, dropped });
+  assert.ok(!patch.warnings.some((w) => w.startsWith("구성안: 승인한 짜임")), patch.warnings.join("\n"));
+  assert.deepEqual(patch.spec.plan, { story: "", matched: 5, total: 5 });
+});
+
 test("되살리기 받기: 하나만 받으면 경고는 새 셈(5블록 중 4블록), 빈 칸이 남거나·근거 밖 숫자·모양이 바뀌거나·배정 125%를 넘으면 빈 모양을 빼고 원래 초안 그대로", async () => {
   const spec = missSpec();
   const one = (await runMgFill(spec, missInput, deps(reviveCall((sh) => (sh.includes("막대") ? SAT : null)))))!;
@@ -1202,4 +1215,158 @@ test("빠진 절 되살리기(runMgFill): 평가구분은 그 절 첫 구성안 
   const mgRun = await runMgFill(partSpec(), { ...input, plan: partPlan }, deps(reviveCall(fillPart)));
   assert.ok(!mgRun || mgRun.spec.mg!.parts.length === 2);
   assert.ok(!mgRun || !mgRun.revived.some((x) => x.part));
+});
+
+// ---------------------------------------------------------------------------
+// 평가구분 평가내용별 부족(lack — 2026-11-25 CE-5 a8: 평가내용 1·2·3 = −29%·+12%·−11%인데 전체 94%라 평가내용 1이 한 번도 보강되지 않음)
+
+/** 안 쓴 원장 사실이 없는 카드(분량 사유만 봄) */
+const bare = { ...card, outcome: { quantitative: [], qualitative: [] } };
+const D = part("5.1.가", 5, "가");
+const MANY = ["계약 공고 기간을 늘려 중소업체 입찰 기회를 넓히고 서류를 간소화함", "청사 에너지 사용량을 층마다 재어 냉난방 시간을 조정함", "노후 장비 교체 순서를 정해 예산을 나누고 고장 이력을 관리함", "감사 지적 이력을 자료실에 올려 같은 실수를 막음", "회의 자료를 전자문서로 바꿔 종이 사용을 줄임", "협력업체 대금을 빨리 지급하고 하도급 실태를 살핌"];
+/** A(평가내용 3)는 짧고 B(평가내용 4)는 길고 D(평가내용 5)는 짧음 */
+const lackRows: Array<[MgPart, Block]> = [
+  [A, bullets("추진배경", ["체계 개편 추진"])],
+  [A, bullets("추진내용", ["과정 개편안을 마련하고 담당 부서를 정함", "일정표를 나눔"])],
+  [B, bullets("추진내용", MANY.slice(0, 3).flatMap((t) => Array.from({ length: 8 }, () => t)))],
+  [B, bullets("향후계획", MANY.slice(3).flatMap((t) => Array.from({ length: 8 }, () => t)))],
+  [D, bullets("추진내용", ["민원 창구를 한곳으로 모음", "처리 기한을 새로 정함"])],
+];
+/** 한 평가내용만 남긴 어림(mm) */
+const itemMm = (s: ReportSectionSpec, p: MgPart) => {
+  const keep = s.mg!.at.flatMap((k, i) => (k === p.key ? [i] : []));
+  return mgSpecHeight({ ...s, blocks: keep.map((i) => s.blocks![i]), mg: { ...s.mg!, parts: [p], at: keep.map(() => p.key) } });
+};
+/** 평가내용별 배정(mm) → 분량 함수(쪽 근거 「전년 기준」) */
+const itemVol = (mm: Array<[MgPart, number]>) => evFillVolume(mm.map(([p, x]) => ({ no: p.evalNo, title: p.evalTitle, pages: x / PAGE_MM.height })), "전년 기준");
+const lackReasons = (s: ReportSectionSpec, mm: Array<[MgPart, number]>) => mgFillReasons(s, bare, undefined, [], itemVol(mm));
+/** 평가내용 3(A)은 need mm 모자라고 5(D)는 맞고, 4(B)가 넘쳐 전체는 배정의 rate — B 배정 = 전체 배정에서 나머지를 뺀 값 */
+const lackPlan = (s: ReportSectionSpec, need: number, rate: number): Array<[MgPart, number]> => {
+  const a = itemMm(s, A) + need;
+  const d = itemMm(s, D) * 1.02;
+  return [[A, a], [B, mgSpecHeight(s) / rate - a - d], [D, d]];
+};
+
+test("고르기 lack(평가구분): 전체는 94%로 차도 모자란 평가내용의 절 블록을 골라 모자란 mm를 몫으로 줌 — 다른 절은 안 뽑힘 · 배정 125%를 넘었거나 반복 정리면 안 뽑힘 · lack이 비면 지금 고르기", () => {
+  const spec = mgSpec(lackRows);
+  const need = 80;
+  const r = lackReasons(spec, lackPlan(spec, need, 0.94));
+  assert.equal(r.short, false, JSON.stringify([r.height, r.target]));
+  assert.deepEqual(Object.keys(r.lack ?? {}), [A.key]);
+  assert.deepEqual(r.hold, [B.key], "넘친 평가내용");
+  const ts = pickFillTargets(spec, r, [], { over: true });
+  assert.deepEqual(ts.map((t) => [t.index, t.why, t.share]), [[0, "short", need / 2], [1, "short", need / 2]], "모자란 평가내용의 두 블록이 shareMin 이상 몫 — B·D절 블록은 안 뽑힘");
+  const own = ts[0].part!.share - need;
+  assert.ok(ts.every((t) => t.part?.short === need), "요청 글 fill.short 값 = 그 절의 모자람");
+  assert.ok(own > 0 && own < itemMm(spec, A), "절 몫 = 지금 절 블록 높이 + 모자람");
+  assert.match(fillRequestText(P, ts[0], blockRoom(spec, 0, ts[0].share!)), new RegExp(`절 몫\\(약 ${own + need}mm\\)보다 약 80mm 모자랍니다`));
+  // 모자람이 shareMin 두 배보다 작으면 줄 수 적은 블록 하나에 모음
+  assert.deepEqual(pickFillTargets(spec, lackReasons(spec, lackPlan(spec, 50, 0.94))).map((t) => [t.index, t.share]), [[0, 50]]);
+  // 전체가 125%를 넘으면 안 뽑힘, 반복 정리 라운드는 lack을 보지 않음
+  const full = { ...r, target: Math.round(r.height / 1.3) };
+  assert.deepEqual(pickFillTargets(spec, full, [], { over: true }), []);
+  assert.deepEqual(pickFillTargets(spec, full), [], "over를 안 줘도");
+  assert.deepEqual(pickFillTargets(spec, r, [], { over: true, repeat: true }), []);
+  // lack이 비면(열쇠 없음) 사유도 고르기도 지금 그대로
+  assert.deepEqual(pickFillTargets(spec, { ...r, lack: undefined }, [], { over: true }), []);
+});
+
+test("고르기 lack: 전체도 부족하면 모자란 평가내용이 먼저 몫을 받고 나머지 남은 분량만 다른 절로(합이 남은 분량을 넘지 않음) · 다른 까닭으로 고른 블록은 까닭 그대로 몫만 · 절에 빈 칸 블록뿐이면 그 블록이 몫을 받음", () => {
+  const spec = mgSpec(lackRows);
+  const a = itemMm(spec, A) + 70;
+  const d = itemMm(spec, D) + 35;
+  const mm: Array<[MgPart, number]> = [[A, a], [B, itemMm(spec, B) + 1], [D, d]];
+  const r0 = lackReasons(spec, mm);
+  const r = { ...r0, lack: { [A.key]: r0.lack![A.key] } };
+  assert.equal(r.short, true);
+  const room = r.target! - r.height;
+  const ts = pickFillTargets(spec, r, [], { over: true });
+  const inA = ts.filter((t) => spec.mg!.at[t.index] === A.key);
+  const sumA = inA.reduce((n, t) => n + t.share!, 0);
+  assert.equal(sumA, 70, "모자란 평가내용이 먼저");
+  const others = ts.filter((t) => spec.mg!.at[t.index] !== A.key);
+  assert.deepEqual(others.map((t) => t.share), [room - 70], "나머지 남은 분량은 다른 절 한 블록에");
+  assert.ok(sumA + others.reduce((n, t) => n + t.share!, 0) <= room, "두 번 주지 않음");
+  // 다른 까닭으로 이미 고른 블록(값 충돌) — 까닭은 그대로, 몫만
+  const conflict = { item: "과정", drop: "체계 개편", keep: "제도 개편", why: "" };
+  const c = pickFillTargets(spec, { ...r, conflicts: [{ index: 0, conflict }] }, [], { over: true }).find((t) => t.index === 0)!;
+  assert.deepEqual([c.why, c.share, c.part], ["conflict", 35, undefined]);
+  // 절에 고를 블록이 빈 칸 블록뿐이면 그 블록이 몫을 받음(다른 블록이 있으면 빈 칸 블록은 몫 0)
+  const only = mgSpec([[A, hollowCards], ...lackRows.slice(2)]);
+  const h = pickFillTargets(only, lackReasons(only, lackPlan(only, 60, 0.94)), [], { over: true }).find((t) => t.index === 0)!;
+  assert.deepEqual([h.why, h.share], ["hollow", 60]);
+  const both = mgSpec([[A, hollowCards], [A, lackRows[0][1]], ...lackRows.slice(2)]);
+  const bt = pickFillTargets(both, lackReasons(both, lackPlan(both, 60, 0.94)), [], { over: true });
+  assert.deepEqual(bt.filter((t) => t.index < 2).map((t) => [t.index, t.why, t.share]), [[0, "hollow", 0], [1, "short", 60]]);
+});
+
+test("고르기 lack: 한 평가내용의 절이 많고 모자람이 적으면 절마다 흩지 않고 shareMin 이상으로 모음(줄 수 적은 블록 먼저)", () => {
+  const parts = ["가", "나", "다", "라"].map((m, i): MgPart => ({ ...part(`3.${i + 1}.${m}`, 3, m), themeNo: i + 1 }));
+  const spec = mgSpec([...parts.map((p, i): [MgPart, Block] => [p, bullets(`내용${i}`, i === 2 ? [EXTRA[0]] : [EXTRA_ODD[i], "짧은 줄"])]), ...lackRows.slice(2)]);
+  const base = lackReasons(spec, [[B, itemMm(spec, B)], [D, itemMm(spec, D)]]);
+  const r = { ...base, target: Math.round(mgSpecHeight(spec)), short: false, hold: [B.key], lack: Object.fromEntries(parts.map((p) => [p.key, 14])) };
+  const ts = pickFillTargets(spec, r, [], { over: true });
+  assert.deepEqual(ts.map((t) => [t.index, t.share]), [[2, 56]], "14mm × 4절 = 56mm를 줄 수 적은 블록 하나에(호출 4번 대신 1번)");
+  assert.equal(ts[0].part!.short, 56, "요청 글의 모자람도 준 몫");
+  // 절마다 shareMin 이상이면 절마다 하나씩
+  const wide = pickFillTargets(spec, { ...r, lack: Object.fromEntries(parts.map((p) => [p.key, 40])) }, [], { over: true });
+  assert.deepEqual(wide.map((t) => [t.index, t.share]), [[0, 40], [1, 40], [2, 40], [3, 40]]);
+});
+
+test("라운드 lack(runMgFill): 전체는 차고 모자란 평가내용만 남으면 최대 2회(2회차는 그 몫을 받은 블록만 — 빈 칸 블록을 다시 안 부름), 풀리면 1회, 라운드 상한 1이면 1회 · 반복 정리는 예전대로 몫 0", async () => {
+  const spec = mgSpec([...lackRows, [D, hollowCards]]);
+  const vol = (mm: Array<[MgPart, number]>) => ({ ...input, card: bare, volume: itemVol(mm) });
+  // B가 넘쳐 전체는 찬 채 A만 크게 모자람(한 줄씩 늘어도 −25% 밖)
+  const run = (await runMgFill(spec, vol(lackPlan(spec, 200, 0.96)), deps(growCall(spec, (i) => i <= 1))))!;
+  const fills = run.rounds.filter((r) => !r.cleanup);
+  assert.equal(fills.length, 2, JSON.stringify(run.rounds.map((r) => [r.round, r.reasons.short, r.reasons.lack, r.targets.map((t) => t.index)])));
+  assert.ok(fills.every((r) => !r.reasons.short && r.reasons.lack), "두 라운드 모두 전체는 참");
+  assert.ok(fills[0].targets.some((t) => t.index === 5 && t.why === "hollow"), "1회차는 빈 칸 블록도");
+  assert.deepEqual(fills[1].targets.map((t) => t.index).sort(), [0, 1], "2회차는 모자란 평가내용 블록만");
+  assert.ok(fills[1].results.every((r) => r.ok), JSON.stringify(fills.map((r) => r.results.map((x) => [x.index, x.ok, x.mm, x.reason]))));
+  assert.ok(itemMm(run.spec, A) > itemMm(spec, A));
+  assert.equal(itemMm(run.spec, B), itemMm(spec, B), "넘친 평가내용은 그대로");
+  // 1회로 풀리면(−25% 안) 2회차 없음
+  const need = Math.ceil(itemMm(spec, A) / 3) + 2;
+  const once = (await runMgFill(spec, vol(lackPlan(spec, need, 0.96)), deps(growCall(spec, (i) => i <= 1))))!;
+  assert.ok(once.rounds[0].reasons.lack, "1회차에는 모자람");
+  assert.equal(once.rounds.filter((r) => !r.cleanup).length, 1);
+  assert.ok(!mgFillReasons(once.spec, bare, undefined, [], vol(lackPlan(spec, need, 0.96)).volume).lack);
+  // 최소 짜임의 라운드 상한(1)은 그대로
+  const min = (await runMgFill(spec, { ...vol(lackPlan(spec, 200, 0.96)), rounds: 1 }, deps(growCall(spec, (i) => i <= 1))))!;
+  assert.equal(min.rounds.filter((r) => !r.cleanup).length, 1);
+  // 모자란 평가내용이 남아도 반복 정리 라운드는 반복 블록만 몫 0(lack 블록을 더 부르지 않음)
+  const rep = mgSpec([...lackRows, ...[A, B, D].map((p, i): [MgPart, Block] => [p, bullets(`반복${i}`, [["교육 340명이 마침", "수료 인원 340명을 넘김", "과정에 340명이 참여"][i]])])].sort((x, y) => x[0].evalNo - y[0].evalNo));
+  const rr = (await runMgFill(rep, vol(lackPlan(rep, 200, 0.96)), deps(async () => ({ ok: false, stop: false, message: "가짜 실패" }))))!;
+  const clean = rr.rounds.filter((r) => r.cleanup);
+  assert.equal(clean.length, 1);
+  assert.ok(clean[0].reasons.lack && clean[0].targets.length > 0 && clean[0].targets.every((t) => t.repeats.length > 0 && t.share === 0));
+  assert.equal(rr.rounds.length, 3, "보강 2회 + 반복 정리");
+});
+
+test("경영관리(분량 함수 없음)는 lack과 무관: 사유에 lack 열쇠가 없고 고르기·몫이 예전 셈(남은 분량 ÷ 늘릴 블록) 그대로, 받기도 평가내용별 125%를 보지 않음", () => {
+  const spec = mgSpec(lackRows, 2);
+  const r = mgFillReasons(spec, card);
+  assert.ok(!("lack" in r) && !("hold" in r));
+  const ts = pickFillTargets(spec, r);
+  assert.deepEqual(pickFillTargets(spec, { ...r, lack: {} }), ts, "빈 lack = 지금 고르기");
+  const room = r.target! - r.height;
+  const grow = ts.filter((t) => t.why !== "hollow" && t.share! > 0);
+  assert.ok(grow.length > 0);
+  assert.ok(grow.every((t) => t.share === Math.floor(room / grow.length)));
+  const b0 = spec.blocks![0];
+  assert.equal(acceptFill(spec, 0, out({ ...b0, items: [...b0.items, ...EXTRA] }), input, () => true, r.target).ok, true);
+});
+
+test("받기(평가구분): 늘려서 그 평가내용이 배정의 125%를 넘게 되면 안 받음 — 그 안이면 받음, 높이가 그대로면 보지 않음", () => {
+  const spec = mgSpec(lackRows);
+  const b0 = spec.blocks![0];
+  const more = out({ ...b0, items: [...b0.items, ...EXTRA] });
+  const a = itemMm(spec, A);
+  const grown = itemMm({ ...spec, blocks: spec.blocks!.map((b, i) => (i === 0 ? { ...b, items: [...b.items, ...EXTRA] } : b)) }, A);
+  assert.ok(grown > (a + 1) * 1.25);
+  const target = Math.round(mgSpecHeight(spec) * 2);
+  const vol = (mm: number) => ({ ...input, volume: itemVol([[A, mm], [B, 1000], [D, 1000]]) });
+  assert.deepEqual(acceptFill(spec, 0, more, vol(a + 1), () => true, target), { ok: false, reason: "평가내용 분량이 배정의 125%를 넘음" });
+  assert.equal(acceptFill(spec, 0, more, vol(grown), () => true, target).ok, true);
 });
