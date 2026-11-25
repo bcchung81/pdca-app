@@ -42,7 +42,8 @@ export function tierOf(feature: string): Tier {
  * 질문 −41%(품질 미심사) · 코멘트·블록 고치기는 측정 없이 범위가 좁고(코드가 숫자·칸을 검증, 수정 이력으로 되돌림) 같은 종류의 일이라 따라 낮춤.
  * 경평 구성안·집필·고치기도 high(2026-10-10 B4 사용자 결정 — 같은 9장 평가 라운드 Z: 판면·근거·편람 논점·도식 다양성이 xhigh(T)와 같거나 낫고 문장 문제 1/9 → 3/9,
  * 구성안 226~535 → 69~175초·1차 집필 148~325 → 34~63초, docs/plan/코드-개선-계획.md 「B4 실험 결과」). 두 트랙이 같은 기능 키라 경영관리 경평도 high.
- * xhigh 유지: 월간 점검(공식 점검표 판정 — B4에서 판정 98/100 일치였지만 ★핵심 항목 1건이 달라 유지).
+ * 월간 점검도 high(2026-11-25 — 로컬 CLI 4장 × xhigh 2회·high 1회: 행 판정 일치 xhigh끼리 69/80 · xhigh↔high 73·72/80로 실행마다의 차이보다 작고,
+ * 판정 상태·집중보완·★핵심 3항목 12건 모두 같음, 시간 306~413 → 153~217초. docs/analysis/eval/2026-11-25-effort, 그 전 B4는 ★핵심 1건 차이로 xhigh 유지했음).
  * 운영자가 CLAUDE_EFFORT_HEAVY·CLAUDE_EFFORT_LIGHT를 명시하면 이 표보다 앞서므로 한 줄로 전체를 되돌릴 수 있음.
  */
 export const FEATURE_EFFORT: Partial<Record<AiFeature, Effort>> = {
@@ -56,6 +57,8 @@ export const FEATURE_EFFORT: Partial<Record<AiFeature, Effort>> = {
   report_fix: "high",
   // 경영관리 지표 단위 부분 문장 칸(R5c — 설계 docs/plan/경영관리-R5-지표단위-설계.md §3.7: 경평 기능과 같이 high)
   report_unit_mg: "high",
+  // 월간 점검(2026-11-25 effort 비교 — 위 주석)
+  inspection: "high",
 };
 
 type Env = Record<string, string | undefined>;

@@ -52,8 +52,8 @@ export const overdue = (sec: number, e: ProgressExpect) => sec > e.max;
 
 /** 요청 종류·질문 모두 「보통 30초~2분」(예전 표시 그대로) */
 export const ASSIST_EXPECT: ProgressExpect = { min: 30, max: 120 };
-/** 월간 점검 AI 초안 한 건 — 2026-10 실측 출력 5.0~5.9만 토큰(로컬 CLI 약 6~7분, effort xhigh) */
-export const INSPECT_EXPECT: ProgressExpect = { min: 300, max: 480 };
+/** 월간 점검 AI 초안 한 건 — 2026-11-25 effort high 실측 출력 2.2만~3.3만 토큰(로컬 CLI 153~217초, 예전 xhigh 5~7분) */
+export const INSPECT_EXPECT: ProgressExpect = { min: 120, max: 240 };
 /** 보완 점검(미흡 행마다 답) — 실측 CLI 4행 117초 · 20행 248초 */
 export const FOLLOWUP_EXPECT: ProgressExpect = { min: 60, max: 240 };
 
@@ -194,7 +194,7 @@ const DRAFT_EXPECT_MG_BIZ: Partial<Record<DraftRunKind, ProgressExpect>> = {
 
 /** 경평 초안 요청의 보통 걸리는 시간(진행 줄·단추 글이 함께 씀). biz = 경영관리에 주요사업 초안을 참고로 넣음(있을 때만 늘림) */
 export const draftExpect = (kind: DraftRunKind, mg = false, biz = false): ProgressExpect => (mg && biz ? DRAFT_EXPECT_MG_BIZ[kind] : undefined) ?? (mg ? DRAFT_EXPECT_MG[kind] : undefined) ?? DRAFT_EXPECT[kind];
-/** 단추·안내 글의 시간(「5~8분」 — 「보통」 없이) */
+/** 단추·안내 글의 시간(「2~4분」 — 「보통」 없이) */
 export const rangeText = (e: ProgressExpect) => expectLabel(e).replace(/^보통 /, "");
 const DRAFT_TITLE: Record<DraftRunKind, string> = {
   outline: "구성안 만드는 중",

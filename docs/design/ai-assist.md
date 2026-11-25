@@ -108,7 +108,7 @@ report-harness 리뷰어의 사용법(드래그 → 유형 → 코멘트 → 5�
 - **부서 화면 보기에서 거절**: 카드 AI 액션(작성지원·질문·코멘트)은 요청을 보낸 화면 주소(Referer)가 부서 화면 보기면 성과관리팀·관리자의 요청을 거절함(`lib/auth/preview.ts` `previewWriteBlocked`). 권한 장치가 아니라 미리보기에서 실수로 AI를 부르는 것을 막는 이중 장치.
 
 ### 2026-10-10 B4 — 경평 구성안·집필·고치기 effort high(사용자 결정)
-- `FEATURE_EFFORT`에 `report_outline`·`report_section`·`report_fix` = high(두 트랙 같은 기능 키라 경영관리 경평도). 월간 점검(`inspection`)은 xhigh 유지. 되돌리기는 환경변수 `CLAUDE_EFFORT_HEAVY=xhigh` 한 줄(모든 heavy 기능).
+- `FEATURE_EFFORT`에 `report_outline`·`report_section`·`report_fix` = high(두 트랙 같은 기능 키라 경영관리 경평도). 월간 점검(`inspection`)은 xhigh 유지 → **2026-11-25 high**(로컬 CLI 4장 × xhigh 2회·high 1회: 행 판정 일치 xhigh끼리 69/80 · xhigh↔high 73·72/80 — 실행마다의 차이보다 작음, 판정 상태·집중보완·★핵심 12건 모두 같음, 153~217초로 절반. 같은 비교에서 경평 구성안·작성지원·질문 medium은 블라인드 심사 품질이 잡음보다 크게 떨어져 비채택 — `docs/analysis/eval/2026-11-25-effort`). 되돌리기는 환경변수 `CLAUDE_EFFORT_HEAVY=xhigh` 한 줄(모든 heavy 기능).
 - 근거(로컬 CLI, `docs/plan/코드-개선-계획.md` 「B4 실험 결과」): 경평 같은 9장 — 판면 0.972→0.957·근거 약한 문장 0.013→0.003·편람 논점 3.78→4.00·도식 종류 3.33→3.67·틀 엔트로피 3.42→3.68, 문장 문제가 있는 초안 1/9→3/9, 구성안 226~535→69~175초·1차 집필 148~325→34~63초. 점검 5장 — 판정 98/100 일치·판정 상태·집중보완 5/5 같음, 질의패턴 5(★핵심) 1건 미흡→해당 없음, 시간 45~69%·출력 40~71% 감소.
 
 ### 2026-10-21 평가 전용 codex 제공자(경평 초안 모델 비교)

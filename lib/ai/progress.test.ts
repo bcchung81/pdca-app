@@ -136,8 +136,8 @@ test("경평 초안 보통 걸리는 시간: 한곳(draftExpect)에서 — 경�
   assert.equal(expectLabel(draftProgress("outline", { files: [], prior: [], lens: 0, mg: true }).expect), "보통 1~4분");
 });
 
-test("월간 점검 AI 초안 보통 걸리는 시간(INSPECT_EXPECT): 출력 5~5.9만 토큰(약 6~7분) 실측 — 화면 글은 rangeText", () => {
-  assert.equal(rangeText(INSPECT_EXPECT), "5~8분");
+test("월간 점검 AI 초안 보통 걸리는 시간(INSPECT_EXPECT): effort high 출력 2.2만~3.3만 토큰(153~217초, 2026-11-25) 실측 — 화면 글은 rangeText", () => {
+  assert.equal(rangeText(INSPECT_EXPECT), "2~4분");
 });
 
 test("경평 초안 짜임 고르기·여러 안 진행 줄(2026-10-12): 고른 구성 패턴·2025 예시 절은 「근거 아님」으로, 여러 안은 안 수·동시에·저장 안 함 — 점검 보완 요청도 넣음", () => {

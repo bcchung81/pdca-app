@@ -67,10 +67,9 @@ test("effort: 등급별 환경변수, 허용값(low·medium·high·xhigh·max)�
   assert.equal(tierSpec("heavy", "cli", { CLAUDE_EFFORT_HEAVY: "high", CLAUDE_CLI_EFFORT: "medium" }).effort, "high", "새 변수가 옛 변수보다 앞");
 });
 
-test("기능별 effort(2026-10-07, 경평 2026-10-10 B4): 작성지원·질문·코멘트·블록 고치기·경평 구성안·집필·고치기는 high, 월간 점검은 xhigh 유지, light는 low — 모델은 등급 그대로", () => {
+test("기능별 effort(2026-10-07, 경평 2026-10-10 B4): 작성지원·질문·코멘트·블록 고치기·경평 구성안·집필·고치기·월간 점검(2026-11-25)은 high, light는 low — 모델은 등급 그대로", () => {
   const eff = (f: string, path: "api" | "cli" = "api", env: Record<string, string | undefined> = {}) => specForFeature(f, path, env).effort;
-  for (const f of ["card_assist", "card_chat", "card_comment", "report_block", "report_outline", "report_section", "report_fix"]) assert.equal(eff(f), "high", f);
-  assert.equal(eff("inspection"), "xhigh", "월간 점검은 공식 판정이라 유지(B4: 판정 98/100 일치, ★핵심 1건 차이)");
+  for (const f of ["card_assist", "card_chat", "card_comment", "report_block", "report_outline", "report_section", "report_fix", "inspection"]) assert.equal(eff(f), "high", f);
   for (const f of ["prep_match", "material_describe"]) assert.equal(eff(f), "low", f);
   assert.equal(eff("옛 기능 이름"), "xhigh", "표에 없는 기능은 등급 기본값(heavy)");
   assert.deepEqual(specForFeature("card_chat", "api", {}), { ...tierSpec("heavy", "api", {}), effort: "high" }, "effort만 갈리고 모델·CLI 별칭은 등급 그대로");
@@ -79,7 +78,7 @@ test("기능별 effort(2026-10-07, 경평 2026-10-10 B4): 작성지원·질문·
 
 test("기능별 effort 우선순위: 환경변수로 명시한 등급 effort > 기능별 표 > 등급 기본값, 잘못된 값은 표로", () => {
   assert.equal(specForFeature("card_chat", "api", { CLAUDE_EFFORT_HEAVY: "xhigh" }).effort, "xhigh", "운영자가 xhigh를 명시하면 표(high)보다 앞 — 한 줄로 전체 복구");
-  assert.equal(specForFeature("inspection", "api", { CLAUDE_EFFORT_HEAVY: "medium" }).effort, "medium", "xhigh 유지 기능도 명시값을 따름");
+  assert.equal(specForFeature("inspection", "api", { CLAUDE_EFFORT_HEAVY: "medium" }).effort, "medium", "월간 점검도 명시값을 따름");
   assert.equal(specForFeature("card_assist", "api", { CLAUDE_EFFORT_HEAVY: "xhihg" }).effort, "high", "오타는 명시로 안 치고 표를 따름");
   assert.equal(specForFeature("card_chat", "api", { CLAUDE_EFFORT_HEAVY: "" }).effort, "high");
   assert.equal(specForFeature("card_chat", "cli", { CLAUDE_CLI_EFFORT: "medium" }).effort, "medium", "옛 CLI 변수도 CLI 경로에서는 명시값");
