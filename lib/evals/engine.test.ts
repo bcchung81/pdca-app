@@ -219,6 +219,18 @@ test("-ev 구성안 글(2026-11-24 G1): 평가내용마다 설정의 대주제�
   assert.doesNotMatch(mg.system.system + mg.request["items.tail"], /대주제를 빠짐없이/);
 });
 
+test("-ev 구성안 글(2026-11-25 사용자 결정): 재료 있는 평가내용은 올해 실적이 없어도 「자료 필요」로 비우지 않고 최근 근거·올해 계획으로 절을 세움 — 예전 「억지로 절을 세우지 않습니다」는 평가구분에 없고 경영관리에는 그대로", () => {
+  const ev = reportOutlinePromptsEv().prompts;
+  assert.match(ev.request["items.tail"], /재료가 있는 항목은 「자료 필요」로 비우지 않습니다 — 올해 실적이 아직 없어도 절을 세웁니다/);
+  assert.match(ev.request["items.tail"], /가장 최근 근거\(전년 실적·진단 — 시점을 붙임\)와 올해 계획\(「계획」·「예정」으로 밝힘\)/);
+  assert.match(ev.request["items.tail"], /그 한 칸만 【확인: …】로 둡니다/);
+  assert.match(ev.system.system, /재료가 있는 평가내용은 올해 실적이 아직 없어도 「자료 필요」로 비우지 않고/);
+  for (const t of [ev.request["items.tail"], ev.system.system]) assert.doesNotMatch(t, /억지로 절을|올해 실적이 없는 평가내용에 계획·필요한 자료만으로 절을 세우기/);
+  const mg = reportOutlinePromptsMg().prompts;
+  assert.match(mg.request["items.tail"], /실적이 없는 항목에 억지로 절을 세우지 않습니다/);
+  assert.doesNotMatch(mg.system.system + mg.request["items.tail"], /「자료 필요」로 비우지 않/);
+});
+
 test("구성안 분량 안내(2026-11-24 표본 SG-3): 재료 없는 평가내용(need)의 쪽은 쪽·높이·블록 수·절 수에서 빠지고 그 줄도 없음 — 재료 있는 평가내용만 준 글과 같음", () => {
   const op = reportOutlinePromptsEv().prompts;
   const dp = reportDraftPromptsEv().prompts;

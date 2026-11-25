@@ -35,6 +35,7 @@ import { writeDraft, writeUnitDraft } from "./draft-write.ts";
 import { type DraftPick, type PlanRevise, mergeSources, readPick } from "../../../../lib/reports/draft-sources.ts";
 import { UNIT_DRAFT_CONFLICT_MSG } from "../../../../lib/reports/draft-store.ts";
 import { evPlanTrim, evPlanVolumeWarnings } from "../../../../lib/evals/engine.ts";
+import { evEmptyItemWarnings } from "../../../../lib/evals/materials.ts";
 import { evItemPages } from "../../../../lib/evals/unit-card.ts";
 import { type UnitPrepared, beginUnitJob, launchUnitJob, loadUnitOutline, mergeUnitPick, prepareUnitDraft, recordedUnitModel, refreshUnit, saveUnitDraft, unitCompositionSources, unitFileIds, unitGate, unitOf, unitOutlineSources } from "../../evals/prepare-unit.ts";
 
@@ -690,7 +691,7 @@ async function runUnitReportOutline(unitId: string, sources: DraftSources | unde
       const items = evItemPages(jp.unit.view);
       const trim = evPlanTrim(data.composition, items, { pageMm: jp.mg.pageMm ?? undefined });
       const composition: Composition = { ...trim.composition, memo: (memo ?? "").slice(0, 500), module: 1, head: "all", sources: unitCompositionSources(jp) };
-      const warnings = [...cleaned.warnings, ...data.notes, ...trim.notes, ...evPlanVolumeWarnings(composition, items, jp.mg.pageMm ?? undefined), ...mgItemIssues(composition, jp.mg.items ?? [], { evals: jp.mg.evals, taskNo: jp.mg.taskNo, prior: jp.mg.prior }), ...mgCompositionIssues(composition, mgPdcaSkeleton(jp.card.data))];
+      const warnings = [...evEmptyItemWarnings(composition.mg?.parts ?? [], jp.unit.view, jp.unit.files, jp.unit.ledgers), ...cleaned.warnings, ...data.notes, ...trim.notes, ...evPlanVolumeWarnings(composition, items, jp.mg.pageMm ?? undefined), ...mgItemIssues(composition, jp.mg.items ?? [], { evals: jp.mg.evals, taskNo: jp.mg.taskNo, prior: jp.mg.prior }), ...mgCompositionIssues(composition, mgPdcaSkeleton(jp.card.data))];
       const saved = await saveUnitOutlineRow(jp.supabase, unitId, jp.year, composition, warnings, modelLabel(oc), jp.base);
       if (!saved.ok) {
         if (!saved.conflict) console.error("runUnitReportOutline save", saved.message);

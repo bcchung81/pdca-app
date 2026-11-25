@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { type MaterialMeter, matchCardHref } from "../../app/(app)/evals/settings/match-model.ts";
+import { UNIT_GUIDE } from "../../lib/evals/guide-view.ts";
 import { fmtDateTime } from "../../lib/format.ts";
 import { Tag } from "../ui/kit";
 import { type FileAreaUnit, FileArea } from "./file-area";
@@ -22,7 +23,7 @@ export interface UnitSideMatch {
 
 /**
  * 지표 초안 화면의 왼쪽 재료 열(서버 컴포넌트가 조립 — 확정·풀기 단추는 slot으로 받음, 접기·펼치기는 SideFold).
- * 순서: 분량 → 확정·풀기 → 「집필 뒤 재료가 바뀜」(있을 때만) → 확정 매칭 과제 → 자료 파일(목록 → 「파일 올리기」) → 재료 크기(80% 넘으면 경고 상자, 평소 한 줄).
+ * 순서: 분량 → 확정·풀기 → 「집필 뒤 재료가 바뀜」(있을 때만) → 지표 작성 지침 보기 → 확정 매칭 과제 → 자료 파일(목록 → 「파일 올리기」) → 재료 크기(80% 넘으면 경고 상자, 평소 한 줄).
  * 쓰기 단추(올리기·칸 고치기·삭제)는 canEdit일 때만 — 성과관리팀·확정 중에는 목록만. 좁은 폭(lg 미만)에서는 숨김(근거 자료 창에서 고름)
  */
 export function UnitSide({
@@ -32,6 +33,7 @@ export function UnitSide({
   confirmedAt,
   volume,
   changed,
+  guideHref,
   matches,
   missing,
   matchHref,
@@ -48,6 +50,8 @@ export function UnitSide({
   volume: { text: string; title: string; off: boolean } | null;
   /** 집필 뒤 재료가 바뀐 것 한 줄씩(참고 등급 알림) */
   changed: string[];
+  /** 「지표 작성 지침」 옆 창 주소(같은 화면) */
+  guideHref: string;
   matches: UnitSideMatch[];
   /** 확정했는데 원장을 못 읽은(보관·삭제) 과제 수 */
   missing: number;
@@ -98,6 +102,15 @@ export function UnitSide({
           </ul>
         </section>
       )}
+
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-semibold text-muted" title={UNIT_GUIDE.help}>
+          {UNIT_GUIDE.label}
+        </h3>
+        <Link href={guideHref} scroll={false} className="text-xs font-medium text-link no-underline hover:underline">
+          보기 →
+        </Link>
+      </div>
 
       <section className="flex min-w-0 flex-col gap-2">
         <div className="flex items-center justify-between gap-2">

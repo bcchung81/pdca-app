@@ -56,6 +56,6 @@ export function changedLines(spec: ReportSectionSpec, now: UnitNow): string[] {
   // 설정
   if (ev.pages !== undefined && (now.pages ?? null) !== ev.pages) line(now.pages === null ? `${ev.pages}쪽이던 배정 쪽수가 없어졌습니다.` : `배정 쪽수가 ${ev.pages}쪽에서 ${now.pages}쪽으로 바뀌었습니다.`);
   if (ev.guides?.kind !== undefined && ev.guides.kind !== now.guides.kind) line("평가구분 공통 지침이 집필 뒤 바뀌었습니다.");
-  if (ev.guides?.unit !== undefined && ev.guides.unit !== now.guides.unit) line("지표 지침이 집필 뒤 바뀌었습니다.");
+  if (ev.guides?.unit !== undefined && ev.guides.unit !== now.guides.unit) line("지표 작성 지침이 집필 뒤 바뀌었습니다.");
   return out;
 }

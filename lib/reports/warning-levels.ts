@@ -99,6 +99,7 @@ export const WARNING_RULES: ReadonlyArray<{ test: RegExp; level: WarningLevel }>
   { test: /^판면: .*넘칩니다/, level: "block" },
   { test: /^분량: .*대비 \+\d+%/, level: "block" },
   { test: /^분량: /, level: "info" },
+  { test: /^재료: 평가내용 \d+에 재료.*절이 없습니다/, level: "block" }, // 평가구분 구성안: 재료 있는 평가내용에 절이 없음(lib/evals/materials.ts evEmptyItemWarnings, 2026-11-25)
   { test: /^구성안: 승인한 절 \d+개 중 \d+개/, level: "block" },
   // 앞머리 없는 글
   { test: /에 없는 숫자 \d+개/, level: "block" }, // 「카드·근거 자료에 없는 숫자 N개」(초안)·「근거에 없는 숫자 N개」

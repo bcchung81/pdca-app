@@ -278,7 +278,7 @@ export function draftProgress(
  * 공통 지식·카드 전용 자료·전년 절 글·주요사업 초안·컨설팅 의견·월간 점검은 넣지 않음(D8·금기 4). 분량 보강은 지표도 집필 뒤 같은 보강을 돎(draft-write.ts writeUnitDraftWork → runMgFill)
  */
 function unitDraftSources(kind: DraftRunKind, o: { files: string[]; lens: number; frame?: { pattern?: string; example?: string }; alts?: number; added?: string[]; request?: boolean }): ProgressSource[] {
-  const sources: ProgressSource[] = [{ label: "지침", detail: "평가구분 공통 지침·지표 지침(적혀 있을 때) — 쓰는 방식 지시로만 씀(근거 아님)" }];
+  const sources: ProgressSource[] = [{ label: "지침", detail: "지표 작성 지침·평가구분 공통 지침(적혀 있을 때) — 쓰는 방식 지시로만 씀(근거 아님)" }];
   if (o.files.length) sources.push({ label: `자료 파일 ${o.files.length}건`, detail: `${o.files.join(" · ")} — 평가구분 공통 파일 → 지표 파일(평가내용별) 순, 파일마다 붙은 표지(수치 근거·기준 문서·계획 등)대로 씀` });
   sources.push(
     { label: "매칭 과제 원장", detail: "평가담당이 이 지표(평가내용)에 확정한 과제의 원장 글(추천만 된 과제·뺀 과제는 넣지 않음)" },

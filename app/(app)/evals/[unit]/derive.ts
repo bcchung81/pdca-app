@@ -5,8 +5,10 @@ import type { EvalMaterialItem } from "../../../../components/evals/file-row";
 import type { SourceFile } from "../../../../components/reports/draft-workbench";
 import type { MenuItem } from "../../../../components/reports/draft-workspace";
 import { type PageFormat, volumeScale } from "../../../../lib/evals/page-format.ts";
+import { UNIT_GUIDE } from "../../../../lib/evals/guide-view.ts";
 import { unitKey } from "../../../../lib/evals/subject.ts";
 import { evPageMm } from "../../../../lib/evals/engine.ts";
+import { withReturn } from "../../../../lib/nav/return-to.ts";
 import { mgSpecHeight } from "../../../../lib/reports/business-layout.ts";
 import { PAGE_MM } from "../../../../lib/reports/fit.ts";
 import type { ReportSectionSpec } from "../../../../lib/reports/section.ts";
@@ -70,11 +72,17 @@ export function volumeLine(spec: ReportSectionSpec | null, assigned: number | nu
   };
 }
 
+/** 「지표 작성 지침」 옆 창을 여닫는 주소 — 돌아갈 주소(from)를 이어 둠 */
+export function guideHrefs(unitId: string, from: string | null): { open: string; close: string } {
+  const base = `/evals/${encodeURIComponent(unitId)}`;
+  return { open: withReturn(`${base}?guide=1`, from), close: withReturn(base, from) };
+}
+
 /**
  * 머리 더보기 메뉴(지표에 없는 기능 — 카드 보기·보고서·사업 조판 — 은 없음). 기본은 개조식 원고, 둘째가 화면 그대로(dom — 초안 판 version이 있을 때).
  * 화면 그대로가 실패하면 개조식으로 안내.
  */
-export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: string | null; settingsHref: string }): MenuItem[] {
+export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: string | null; guideHref: string; settingsHref: string }): MenuItem[] {
   const hwpx = `/evals/${o.unitId}/hwpx`;
   const gaejo = { href: hwpx, label: "HWPX(개조식)" };
   return [
@@ -82,6 +90,7 @@ export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: strin
     ...(o.hasSpec && o.version
       ? [{ href: hwpx, label: "HWPX(화면 그대로)", hint: "화면 그대로(HWPX) — 미리보기 배치대로 옮김, 여러 쪽은 한글이 나눔", dom: { uid: unitKey(o.unitId), version: o.version, limitMm: null, fallback: gaejo } }]
       : []),
+    { href: o.guideHref, label: `${UNIT_GUIDE.label} 보기`, hint: "이 지표 보고서를 쓰는 방법 — AI의 주 작성 지시" },
     { href: o.settingsHref, label: "지표 설정", hint: "쪽수·지침·과제 매칭·자료 파일" },
     { href: "/help#report-fonts", label: "글꼴 안내", hint: "화면·한글을 같은 글꼴로 — KoPub 2.0 설치" },
   ];

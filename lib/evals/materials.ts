@@ -12,6 +12,7 @@ import { type PromptSet, fillFrom } from "../prompts/template.ts";
 import type { YearActuals } from "../reports/actuals.ts";
 import type { LensRef } from "../reports/lens.ts";
 import { type MgDraftContext, mgMaterialsPrompt } from "../reports/mg-draft.ts";
+import type { MgPart } from "../reports/mg-types.ts";
 import type { ReportFile, ReportSource } from "../reports/section.ts";
 import { fileNoteOf, isEvalDocType } from "./files.ts";
 import { type EvalGuides, guideBlocks } from "./guide.ts";
@@ -104,6 +105,18 @@ export function evVolumeItems(unit: EvUnit, files: readonly EvFile[], ledgers: r
   return has.size ? items.map((it) => (has.has(it.no) ? it : { ...it, need: true })) : items;
 }
 
+/**
+ * 재료가 있는데(evItemHasMaterial) 구성안에 절이 하나도 없는 평가내용(막힘 — warning-levels.ts 규칙, 2026-11-25 사용자 결정: 재료 있는 평가내용을 「자료 필요」로 비우지 않음 —
+ * 표본 a5 CE-5: 올해 실적이 없다고 평가내용 2(2쪽)를 비워 5쪽 중 2.8쪽). 경고만 냄(다시 만들기는 사람이 — AI 호출을 늘리지 않음).
+ * 앞머리 「재료:」는 저장된 구성안 경고에서 화면·절 다시 짜기·사람 편집이 이어받는 앞머리(편집은 절을 더하지 못해 이어받아도 맞음). files는 이 지표·공통 파일 모두 받아 이 지표 것만 셈
+ */
+export function evEmptyItemWarnings(parts: readonly Pick<MgPart, "evalNo">[], unit: Pick<EvUnit, "itemMode" | "itemNotes" | "evals">, files: readonly EvFile[], ledgers: readonly EvLedger[]): string[] {
+  const own = files.filter((f) => f.unitId !== null);
+  return unit.evals
+    .filter((e) => evItemHasMaterial(unit, e.no, own, ledgers) && !parts.some((p) => p.evalNo === e.no))
+    .map((e) => `재료: 평가내용 ${e.no}에 재료(지표 파일·확정 매칭 원장)가 있는데 구성안에 절이 없습니다 — 구성안을 다시 만들어 주세요.`);
+}
+
 /** 원장 목록 한 줄(코드가 만드는 자료 줄 — 출처 표지·과제명·부서) */
 const ledgerLine = (l: EvLedger, itemMode: EvUnit["itemMode"]) => `- ${ledgerTag(l, itemMode)} ${dataText(l.title)}${l.team ? ` · ${dataText(l.team)}` : ""}`;
 
@@ -141,6 +154,9 @@ export function evMaterialsPrompt(p: PromptSet, input: EvMaterialsInput, files?:
   if (!project) {
     if (own.length) section(r("files.unit.head", { count: own.length }), ...fileLines(own));
     if (input.ledgers.length) section(r("ledgers.head", { count: input.ledgers.length }), ...input.ledgers.map((l) => ledgerLine(l, unit.itemMode)));
+    // 재료 없는 평가내용 표지(2026-11-25 사용자 결정 — 구성안이 절 없이 「자료 필요」로 둘 수 있는 평가내용을 AI가 알게). 재료 있는 평가내용이 하나도 없거나(공통 파일만) 계획 평가 지표(계획이 공통 파일)면 달지 않음
+    const bare = unit.planSubject ? [] : unit.evals.filter((e) => !evItemHasMaterial(unit, e.no, own, input.ledgers));
+    if (bare.length < unit.evals.length) section(...bare.map((e) => r("items.group.none", { no: e.no, title: dataText(e.title) })));
   } else {
     if (own.length) section(r("files.unit.head", { count: own.length }));
     if (input.ledgers.length) section(r("ledgers.head", { count: input.ledgers.length }));

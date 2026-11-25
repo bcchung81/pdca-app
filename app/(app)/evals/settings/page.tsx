@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { FileArea } from "../../../../components/evals/file-area";
+import { GuideView } from "../../../../components/evals/guide-view";
 import { MatchTable, type MatchRowView } from "../../../../components/evals/match-table";
 import { KindGuideForm, UnitSettingsForm } from "../../../../components/evals/settings-forms";
 import { SizeMeter } from "../../../../components/evals/size-meter";
@@ -11,12 +12,14 @@ import { CardSplit } from "../../../../components/workspace/card-split";
 import { Empty, LinkTabs, PageHeader, Panel, Peek, Screen, T, Tag, Toolbar } from "../../../../components/ui/kit";
 import { requireUser } from "../../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../../lib/evals/access.ts";
+import { KIND_GUIDE, UNIT_GUIDE } from "../../../../lib/evals/guide-view.ts";
 import { EVAL_KINDS, EVAL_YEAR, isEvalKind } from "../../../../lib/evals/kinds.ts";
 import { GUIDE_MAX, PAGES_MAX, TITLE_MAX, type UnitSettingsView, loadKindSettings, loadUnitSettings } from "../../../../lib/evals/settings.ts";
 import { getView, visibleEvalKinds } from "../../../../lib/tracks/current.ts";
 import { materialSizes } from "../../../../lib/evals/files.ts";
 import { currentPeriod } from "../../../../lib/cards/view.ts";
 import { fmtDateTime, monthLabel } from "../../../../lib/format.ts";
+import { safeReturn } from "../../../../lib/nav/return-to.ts";
 import { ledgerInfo, loadCardView, loadEvalMaterialItems, loadLedgers, loadStoredMatches, searchCardsOf } from "./data.ts";
 import { buildSlots, confirmedCardIds, matchCardHref, materialMeter } from "./match-model.ts";
 import { recommendFor } from "./match-recs.ts";
@@ -42,14 +45,10 @@ function Facts({ rows }: { rows: Array<{ label: string; value: ReactNode }> }) {
   );
 }
 
-function Plain({ text }: { text: string | null }) {
-  return text ? <p className="text-sm leading-6 break-keep whitespace-pre-wrap text-ink">{text}</p> : <p className="text-sm text-muted">없음</p>;
-}
-
 function UnitPeek({ unit, kindName, canManage, closeHref, materials }: { unit: UnitSettingsView; kindName: string; canManage: boolean; closeHref: string; materials: EvalMaterialItem[] }) {
   const project = unit.itemMode === "project";
   return (
-    <Peek label="지표 설정" title={unit.name} eyebrow={`${kindName} · ${unit.officialNo ?? unit.id}`} closeHref={closeHref} width={640}>
+    <Peek label="지표 설정" title={unit.name} eyebrow={`${kindName} · ${unit.officialNo ?? unit.id}`} closeHref={closeHref} width={760}>
       <div className="flex flex-col gap-5 p-6 max-md:p-4">
         <Facts
           rows={[
@@ -71,8 +70,8 @@ function UnitPeek({ unit, kindName, canManage, closeHref, materials }: { unit: U
         ) : (
           <div className="flex flex-col gap-3 border-t border-line pt-4">
             <Facts rows={[{ label: "쪽수", value: unit.pages !== null ? `${unit.pages}쪽` : "—" }]} />
-            <h3 className="text-xs font-semibold text-muted">지표 지침</h3>
-            <Plain text={unit.guide} />
+            <h3 className="text-xs font-semibold text-muted">{UNIT_GUIDE.label}</h3>
+            <GuideView help={UNIT_GUIDE.help} text={unit.guide} />
             <p className="text-xs text-muted">이 평가구분의 설정은 평가담당·관리자만 고칩니다(성과관리팀은 보기만).</p>
           </div>
         )}
@@ -216,7 +215,7 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
 
   return (
     <Screen
-      peek={tab === "unit" && open ? <UnitPeek unit={open} kindName={kind} canManage={canManage} closeHref={`${base}?tab=unit`} materials={materials.items} /> : tab === "match" ? matchPeek : undefined}
+      peek={tab === "unit" && open ? <UnitPeek unit={open} kindName={kind} canManage={canManage} closeHref={safeReturn(sp.from) ?? `${base}?tab=unit`} materials={materials.items} /> : tab === "match" ? matchPeek : undefined}
       header={<PageHeader title={`${kind} 설정`} />}
     >
       <Toolbar>
@@ -289,12 +288,12 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
         </section>
       ) : kindView ? (
         <div className="flex min-w-0 flex-col gap-3">
-          <Panel title="공통 지침" aside={kindView.updatedAt && kindView.editedByScreen ? `화면에서 고침 ${fmtDateTime(kindView.updatedAt)}` : undefined}>
+          <Panel title={KIND_GUIDE.label} aside={kindView.updatedAt && kindView.editedByScreen ? `화면에서 고침 ${fmtDateTime(kindView.updatedAt)}` : undefined}>
             {canManage ? (
               <KindGuideForm key={`${kindView.kind}:${kindView.updatedAt}`} kind={kindView.kind} guide={kindView.guide} limits={LIMITS} />
             ) : (
               <div className="p-5 max-md:p-4">
-                <Plain text={kindView.guide} />
+                <GuideView help={KIND_GUIDE.help} text={kindView.guide} />
               </div>
             )}
           </Panel>

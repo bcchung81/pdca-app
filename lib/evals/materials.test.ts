@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { reportDraftPromptsEv } from "../prompts/sets.ts";
 import { cleanMaterials } from "../reports/composition.ts";
+import { warningLevel } from "../reports/warning-levels.ts";
 import { BIZ_ROW, MG_ROW, UNIT_C, UNIT_P, file } from "./fixtures/ev-dummy.ts";
-import { type EvMaterialsInput, evDraftFiles, evItemHasMaterial, evMaterialChars, evMaterials, evMaterialsPrompt, evOrderFiles, evSourceIds, evSources, evVolumeItems } from "./materials.ts";
+import { type EvMaterialsInput, evDraftFiles, evEmptyItemWarnings, evItemHasMaterial, evMaterialChars, evMaterials, evMaterialsPrompt, evOrderFiles, evSourceIds, evSources, evVolumeItems } from "./materials.ts";
 import { confirmedLedgers, evActuals, evCardJson, evContext } from "./unit-card.ts";
 
 const p = reportDraftPromptsEv().prompts;
@@ -167,4 +168,33 @@ test("사업 방식 + 평가내용별 파일(예전 판정 그대로): 자기 �
   assert.ok(text.includes("「평가내용 2 — 더미 사업 둘」 이 평가내용 전용 파일·원장은 없습니다"), "사업명 있음 + 공통 파일만 — 공통 몫");
   assert.match(text, /「평가내용 3 — 과제 3」 재료 없음/, "사업명 칸을 쓰는 지표에서 사업명이 없으면 공통 파일이 있어도 자료 필요(AI가 사업을 고르지 않음)");
   assert.deepEqual(evVolumeItems(UNIT_P, inp.files, []).map((it) => [it.no, Boolean(it.need)]), [[1, false], [2, false], [3, true]]);
+});
+
+test("재료 있는 평가내용을 비우지 않음(2026-11-25 사용자 결정): 구성안에 절이 0개인 평가내용은 재료가 있으면 막힘 경고, 재료가 없으면(사업명 없음·그 번호 재료 없음) 경고 없음 — 절이 있으면 없음, 공통 파일은 안 셈", () => {
+  const parts = (...nos: number[]) => nos.map((evalNo) => ({ evalNo }));
+  // 평가 기준 방식: 지표 전체(0) 파일이면 모든 평가내용 몫 — 2에 절이 없으면 경고(a5 CE-5 모양)
+  const whole = [file({ id: "u0", text: "지표 전체 전년 진단 글" })];
+  const w = evEmptyItemWarnings(parts(1), UNIT_C, whole, []);
+  assert.deepEqual(w, ["재료: 평가내용 2에 재료(지표 파일·확정 매칭 원장)가 있는데 구성안에 절이 없습니다 — 구성안을 다시 만들어 주세요."]);
+  assert.equal(warningLevel(w[0]), "block");
+  assert.equal(warningLevel("재료: 근거에 없는 숫자가 든 수치 재료 1개(m1)."), "info", "다른 「재료:」 경고는 참고 그대로");
+  assert.deepEqual(evEmptyItemWarnings(parts(1, 1, 2), UNIT_C, whole, []), []);
+  // 확정 원장만 있어도 재료 있음
+  assert.equal(evEmptyItemWarnings(parts(1), UNIT_C, [], input(UNIT_C).ledgers).length, 1);
+  // 평가내용 1 파일만: 2는 재료 없음 → 경고 없음. 평가구분 공통 파일만: 재료 없음
+  assert.deepEqual(evEmptyItemWarnings(parts(1), UNIT_C, [file({ id: "u1", evalNo: 1, text: "글" })], []), []);
+  assert.deepEqual(evEmptyItemWarnings([], UNIT_C, [file({ id: "c", unitId: null, text: "공통" })], []), []);
+  // 사업 방식: 3은 사업명이 없어 공통 몫 파일이 있어도 재료 없음 → 2만 경고
+  const p0 = [file({ id: "s0", unitId: "SG-92", evalNo: 0, text: "공통 몫" })];
+  assert.deepEqual(evEmptyItemWarnings(parts(1), UNIT_P, p0, []).map((x) => x.slice(0, 11)), ["재료: 평가내용 2에"]);
+});
+
+test("평가 기준 방식 재료 없음 표지(2026-11-25): 재료 있는 평가내용과 없는 평가내용이 섞이면 없는 것에만 「재료 없음」, 모두 있거나 모두 없으면(공통 파일만) 표지 없음, 계획 평가 지표는 표지 없음", () => {
+  const one = [file({ id: "u1", evalNo: 1, text: "평가내용 1 실적" })];
+  const text = evMaterialsPrompt(p, input(UNIT_C, one, []));
+  assert.match(text, /「평가내용 2 — 더미 평가내용 나」 재료 없음 — 이 평가내용은 절을 세우지 않고/);
+  assert.ok(!text.includes("「평가내용 1 — 더미 평가내용 가」 재료 없음"));
+  assert.ok(!evMaterialsPrompt(p, input()).includes("」 재료 없음 — "));
+  assert.ok(!evMaterialsPrompt(p, input(UNIT_C, [file({ id: "c", unitId: null, docType: 2, isEvidence: false, text: "공통" })], [])).includes("」 재료 없음 — "));
+  assert.ok(!evMaterialsPrompt(p, input({ ...UNIT_C, planSubject: true }, one, [])).includes("」 재료 없음 — "));
 });
