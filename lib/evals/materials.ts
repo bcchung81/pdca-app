@@ -1,5 +1,7 @@
 // 평가구분 지표 초안의 요청 재료 조립(순수) — 경영관리 엔진의 자료 블록 자리(MgEngineInput.materials, lib/ai/run.ts)에 넣는 글을 고정 순서로 만듦(핸드오프 §4.3, 계획 §4.3).
-// 순서(캐시가 앞부분을 나누도록 공통 → 개별): ① 평가구분 공통 지침 ② 평가구분 공통 파일 ③ 지표 지침(+ 지표 방식 줄) ④ 지표 파일 ⑤ 확정 매칭 과제 원장(지표 재료 카드) ⑥ 평가 관점·올해 실적.
+// 순서(재료 먼저 공통 → 개별, 지침은 재료 뒤): ① 평가구분 공통 파일(+ 지표 방식 줄) ② 지표 파일 ③ 확정 매칭 과제 원장(지표 재료 카드) ④ 평가 관점·올해 실적 ⑤ 평가구분 공통 지침 ⑥ 지표 작성 지침.
+// 지침 두 자리를 재료 뒤·작업 요청(구성안 task·집필 승인된 구성안) 앞에 둠(2026-11-25 — 긴 문맥은 지시를 자료 뒤에 둘 때 더 잘 따름, 예전엔 맨 앞·공통 파일 뒤라 작업 요청과 17만 자 떨어짐).
+// 요청 글에는 캐시 표지가 없어(시스템 글만 — 지표는 공통 지식 덩이 없음) 이 순서는 캐시에 영향이 없음.
 // 사업 방식 지표(itemMode project)는 ④·⑤를 평가내용 묶음으로 나눔 — 묶음 0(지표 공통) → 평가내용 1·2…, 묶음마다 머리(items.group*) 아래 그 묶음의 파일과 원장 목록.
 // ⑤의 원장 글은 지표 재료 카드(lib/evals/unit-card.ts evCardJson — 줄마다 출처 표지) 한 벌이고, ⑤ 카드 뒤 PDCA 뼈대·골격·⑥은 경영관리 자료 블록 함수(mgMaterialsPrompt)를 그대로 부름(엔진 함수 무변경).
 // 자르지 않음 — 넘치면 부르는 쪽(AI 호출)이 BudgetError로 멈춤. 문구는 resources/prompts/report-draft-ev/request.md(조건·반복·셈만 여기).
@@ -72,16 +74,24 @@ function relationOf(p: PromptSet, f: EvFile, planSubject: boolean): string {
 
 /**
  * 평가내용 하나에 재료가 있는가 — 「자료 필요」 판정 하나(자료 블록 묶음 머리 evMaterialsPrompt·구성안 분량 안내 evVolumeItems 공용, 2026-11-24 표본 SG-3).
- * own = 이 지표 파일(평가구분 공통 파일은 안 셈). 사업 방식: 사업명이 있고 그 평가내용 번호의 파일이나 그 번호로만 확정한 원장(지표 공통 0 제외 — 묶음 0 몫)이 있음.
+ * own = 이 지표 파일(평가구분 공통 파일은 안 셈). 사업 방식: 그 평가내용 번호의 파일이나 그 번호로만 확정한 원장(지표 공통 0 제외 — 묶음 0 몫), 또는 지표 공통 파일(eval_no 0 — 한 파일에
+ * 여러 평가내용 몫이 함께 든 계획서 등, 2026-11-25 M-CE 보고 CE-10·11: 지표 파일 19건이 모두 0이라 평가내용 전부 「자료 필요」였음 — 공통 파일에서 그 평가내용 몫을 찾아 씀)이 있음.
+ * 단 사업명 칸을 쓰는 지표(usesBusinessNames — SG-3 창의·선도처럼 평가담당이 사업을 지정)는 사업명이 없는 평가내용을 늘 「자료 필요」로(공통 파일이 있어도 AI가 사업을 고르지 않게).
  * 평가 기준 방식: 그 평가내용 번호나 지표 전체(0) 파일, 또는 그 번호나 지표 전체로 확정한 원장이 있음(평가 기준 방식은 자료 블록을 평가내용별로 나누지 않아 지표 전체 재료가 모든 평가내용 몫)
  */
 export function evItemHasMaterial(unit: Pick<EvUnit, "itemMode" | "itemNotes" | "evals">, no: number, own: readonly EvFile[], ledgers: readonly EvLedger[]): boolean {
   if (unit.itemMode === "project") {
-    if (!evBusiness(unit, no) || !unit.evals.some((e) => e.no === no)) return false;
-    return own.some((f) => (f.evalNo ?? 0) === no) || ledgers.some((l) => l.evalNos.includes(no) && !l.evalNos.includes(0));
+    if (!unit.evals.some((e) => e.no === no) || (usesBusinessNames(unit) && !evBusiness(unit, no))) return false;
+    return evItemOwnMaterial(no, own, ledgers) || own.some((f) => (f.evalNo ?? 0) === 0);
   }
   return own.some((f) => [0, no].includes(f.evalNo ?? 0)) || ledgers.some((l) => !l.evalNos.length || l.evalNos.includes(0) || l.evalNos.includes(no));
 }
+
+/** 사업 방식에서 그 평가내용 번호로 올린 파일이나 그 번호로만 확정한 원장이 있는가(지표 공통 0은 안 셈 — 묶음 머리 items.group·items.group.shared 가르기) */
+const evItemOwnMaterial = (no: number, own: readonly EvFile[], ledgers: readonly EvLedger[]) => own.some((f) => (f.evalNo ?? 0) === no) || ledgers.some((l) => l.evalNos.includes(no) && !l.evalNos.includes(0));
+
+/** 사업명 칸을 쓰는 사업 방식 지표인가(설정 item_notes에 사업명이 하나라도 있음 — SG-3). 하나도 없으면(CE-10·11) 평가내용 제목이 곧 대상(성과지표)이라 사업명을 요구하지 않음 */
+const usesBusinessNames = (unit: Pick<EvUnit, "itemNotes">) => Object.values(unit.itemNotes ?? {}).some((n) => Boolean(n?.title?.trim()));
 
 /**
  * 구성안 분량 안내의 평가내용별 쪽(엔진 engine.volume.items — evItemPages에 재료 없는 평가내용 표지 need, mg-draft.ts mgVolumePrompt가 그 쪽을 뺌).
@@ -99,7 +109,8 @@ const ledgerLine = (l: EvLedger, itemMode: EvUnit["itemMode"]) => `- ${ledgerTag
 
 /**
  * 자료 블록 글(구성안·집필 공용). files를 주면(엔진이 넘긴 요청 순 첨부) 개수·이름이 input.files(evOrderFiles 순)와 같은지 확인 — 다르면 번호가 어긋나므로 던짐.
- * 사업 방식 묶음 머리: 사업명이 있고 그 묶음에 파일·원장이 있으면 「평가내용 N — 사업명」, 아니면 「재료 없음 — 자료 필요」(그 묶음 파일은 번호를 지키려고 그대로 적음).
+ * 사업 방식 묶음 머리(evItemHasMaterial): 그 묶음에 파일·원장이 있으면 「평가내용 N — 사업명(없으면 평가내용 제목)」, 그 묶음은 비었지만 지표 공통 파일이 있으면 「지표 공통 재료에서 이 평가내용 몫」(items.group.shared),
+ * 아니면 「재료 없음 — 자료 필요」(그 묶음 파일은 번호를 지키려고 그대로 적음).
  * 묶음 0(지표 공통)은 재료가 있을 때만
  */
 export function evMaterialsPrompt(p: PromptSet, input: EvMaterialsInput, files?: readonly ReportFile[]): string {
@@ -121,15 +132,12 @@ export function evMaterialsPrompt(p: PromptSet, input: EvMaterialsInput, files?:
   const common = ordered.filter((f) => f.unitId === null);
   const own = ordered.filter((f) => f.unitId !== null);
 
-  // ① 평가구분 공통 지침
-  section(guides.kind);
-  // ② 평가구분 공통 파일(첨부 머리는 파일이 있을 때 한 번)
+  // ① 평가구분 공통 파일(첨부 머리는 파일이 있을 때 한 번)
   if (ordered.length) section(r("files.head", { count: ordered.length }));
   if (common.length) section(r("files.common.head", { count: common.length }), ...fileLines(common));
-  // ③ 지표 지침 + 지표 방식
-  section(guides.indicator);
+  // 지표 방식
   section(project ? r("mode.project") : null, unit.planSubject ? r("mode.planSubject") : null);
-  // ④·⑤ 지표 파일 · 확정 매칭 과제 원장
+  // ②·③ 지표 파일 · 확정 매칭 과제 원장
   if (!project) {
     if (own.length) section(r("files.unit.head", { count: own.length }), ...fileLines(own));
     if (input.ledgers.length) section(r("ledgers.head", { count: input.ledgers.length }), ...input.ledgers.map((l) => ledgerLine(l, unit.itemMode)));
@@ -147,11 +155,16 @@ export function evMaterialsPrompt(p: PromptSet, input: EvMaterialsInput, files?:
       }
       const business = evBusiness(unit, no);
       const title = dataText(business ?? titles.get(no) ?? "평가내용 없음");
-      section(evItemHasMaterial(unit, no, own, input.ledgers) ? r("items.group", { no, title }) : r("items.group.none", { no, title }), ...fileLines(fs), ...ls.map((l) => ledgerLine(l, unit.itemMode)));
+      // 재료 있음 + 이 평가내용 전용 파일·원장이 없음 = 지표 공통 파일 몫만(items.group.shared — 공통 재료에서 이 평가내용 몫을 찾아 씀)
+      const head = !evItemHasMaterial(unit, no, own, input.ledgers) ? "items.group.none" : evItemOwnMaterial(no, own, input.ledgers) ? "items.group" : "items.group.shared";
+      section(r(head, { no, title }), ...fileLines(fs), ...ls.map((l) => ledgerLine(l, unit.itemMode)));
     }
   }
-  // ⑤ 지표 재료 카드(원장 줄) → PDCA 뼈대 → 전년 골격 → ⑥ 올해 실적 → 평가 관점(경영관리 자료 블록 그대로 — 전년 절 글·첨부는 위에서 넣어 빈 목록)
+  // ③ 지표 재료 카드(원장 줄) → PDCA 뼈대 → 전년 골격 → ④ 올해 실적 → 평가 관점(경영관리 자료 블록 그대로 — 전년 절 글·첨부는 위에서 넣어 빈 목록)
   section(mgMaterialsPrompt(p, input.card, input.ctx, input.year, [], [], input.lens, input.actuals));
+  // ⑤ 평가구분 공통 지침 → ⑥ 지표 작성 지침(재료 뒤 — 바로 다음이 작업 요청)
+  section(guides.kind);
+  section(guides.indicator);
   return out.join("\n");
 }
 

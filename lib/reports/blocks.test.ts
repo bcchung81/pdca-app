@@ -314,3 +314,33 @@ test("도식 크기: 모르는 크기 값은 M — 저장된 초안 JSON에 이�
   for (const size of ["ZZ", "constructor", null]) assert.deepEqual(figureMm({ kind: "photo", desc: "", pos: "right", size } as never), FIGURE_MM.M);
   assert.deepEqual(figureMm({ kind: "photo", desc: "", pos: "right", size: "L" }), FIGURE_MM.L);
 });
+
+test("수치 표 칸 상한(평가구분 opts.unit — 2026-11-25 C2 「잘린 표 글」): 행 머리 80·값 120자까지 온전, 넘으면 닫히지 않은 괄호 앞에서 끊고 「표 칸」 경고(막힘) — opts 없으면 예전처럼 40·60자에서 자름", () => {
+  const head = "인명안전 무선국 신속 검사율(유지 목표 — 법정 14일보다 빠른 5일 이내 처리 기준)";
+  const value = "**444.8백만원**(’25년 450.1백만원 대비 △1.2%, 기관 총지출 △3.6% 감액 편성 속 유지)";
+  const table = blk({ kind: "table", variant: "", items: ["지표", "’25", "’26"], cells: [cell(head, [value, "100%"]), cell("조기 개선율", ["50%", "68.6%"])] });
+  assert.ok(head.length > 40 && value.length > 60 && head.length <= 80 && value.length <= 120);
+  const old = cleanBlocks([table], line, () => true);
+  assert.equal(old.blocks[0].cells[0].head, head.slice(0, 40), "경영관리·주요사업(opts 없음): 예전 그대로 40자");
+  assert.equal(old.blocks[0].cells[0].bullets[0], value.slice(0, 60), "값 칸 60자");
+  assert.ok(!old.dropped.some((d) => d.startsWith("표 칸:")));
+  const unit = cleanBlocks([table], line, () => true, { mg: true, unit: true });
+  assert.equal(unit.blocks[0].cells[0].head, head);
+  assert.equal(unit.blocks[0].cells[0].bullets[0], value);
+  assert.ok(!unit.dropped.some((d) => d.startsWith("표 칸:")), "상한 안이면 경고 없음");
+  const long = `성과목표 달성 경로 설명 ${"가".repeat(100)}(괄호 안 설명이 길게 이어지는 글)`;
+  const cut = cleanBlocks([blk({ ...table, cells: [cell("행", [long, "1"]), cell("조기 개선율", ["50%", "68.6%"])] })], line, () => true, { unit: true });
+  const got = cut.blocks[0].cells[0].bullets[0];
+  assert.ok(got.length <= 120 && !got.includes("("), `닫히지 않은 괄호 앞에서 끊음: ${got.slice(-10)}`);
+  const w = cut.dropped.find((d) => d.startsWith("표 칸:"));
+  assert.ok(w);
+  assert.equal(warningLevel(w!), "block");
+});
+
+test("수치 표 열 머리(평가구분 opts.unit — 2026-11-25 C2 r3 CE-6 「…(’27~’31 중장기 계획 기준」): 열 머리도 80자까지 온전, opts 없으면 예전처럼 30자에서 자름", () => {
+  const h = "연계 전략과제·수행부서(’27~’31 중장기 계획 기준)";
+  const t = blk({ kind: "table", variant: "", items: ["성과목표", "실행과제", h], cells: [cell("1", ["a", "b"]), cell("2", ["c", "d"])] });
+  assert.ok(h.length > 30);
+  assert.equal(cleanBlocks([t], line, () => true).blocks[0].items[2], h.slice(0, 30));
+  assert.equal(cleanBlocks([t], line, () => true, { unit: true }).blocks[0].items[2], h);
+});

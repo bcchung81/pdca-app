@@ -14,9 +14,9 @@ import { MG_MAIN_STORIES, MG_STORIES, type MgMainStory, type MgStory } from "./f
 import { matchName, shapeName, storyLabel } from "./frameworks.ts";
 import { type FrameInput, type OutlineFrame, framePrompt } from "./framework-pick.ts";
 import { hasFigure } from "./actuals.ts";
-import { CLOSE_LABEL, outcomeRefs } from "./mg-outcomes.ts";
+import { CLOSE_LABEL, isOutcomeTheme, outcomeRefs } from "./mg-outcomes.ts";
 import { type FigureBundle, type MgBundle, materialBundle } from "./mg-bundles.ts";
-import { MG_COVERAGE_STATES, type MgCoverage, type MgCoverageState, type MgOutcome, type MgPart, mgPartKey } from "./mg-types.ts";
+import { MG_COVERAGE_STATES, type MgCloseTheme, type MgCoverage, type MgCoverageState, type MgOutcome, type MgPart, mgPartKey } from "./mg-types.ts";
 import { MG_CARD_EVALS, type MgItem, isNewItem, mgItemTag, to26 } from "./mg-items.ts";
 import { type PdcaSkeleton, cleanStage, pdcaIssues } from "./mg-pdca.ts";
 import { cleanConflicts, sameConflict } from "./mg-consistency.ts";
@@ -341,7 +341,7 @@ export function sortByParts(blocks: PlanBlock[], parts: MgPart[]): PlanBlock[] {
  * AI 답 coverage를 정리해 mg.coverage에 남기고(cleanCoverage), 「자료 필요」 항목에 need 재료가 없으면 앱이 하나 더함(coverageNeeds — 블록 없음, 부서 자료 요청으로 흐름).
  * ctx.pageMm(판형으로 환산한 한 쪽 높이 — 평가구분 지표)를 주면 mg.pageMm에 남김(없으면 열쇠 없음). limits = 절·블록 상한(없으면 MG_LIMITS)
  */
-export function cleanMgComposition(out: MgOutlineOutput, hayKey: string, known: Set<string>, ctx: { indicator: string; prior: MgPriorSection[]; axis?: string; outcomes?: MgOutcome[]; files?: readonly OutlineFile[]; items?: readonly MgItem[]; pageMm?: number }, limits: MgLimits = MG_LIMITS): { composition: Composition; warnings: string[] } {
+export function cleanMgComposition(out: MgOutlineOutput, hayKey: string, known: Set<string>, ctx: { indicator: string; prior: MgPriorSection[]; axis?: string; outcomes?: MgOutcome[]; files?: readonly OutlineFile[]; items?: readonly MgItem[]; pageMm?: number; closeThemes?: readonly MgCloseTheme[]; renumberMarks?: boolean }, limits: MgLimits = MG_LIMITS): { composition: Composition; warnings: string[] } {
   // 재료 상한의 절 수 = AI가 낸 절 중 번호가 맞는 서로 다른 절(절 상한까지)
   const partCount = Math.min(limits.parts, new Set((out.parts ?? []).filter((x) => Math.round(Number(x?.evalNo)) >= 1 && Math.round(Number(x?.themeNo)) >= 1).map((x) => mgPartKey(Math.round(Number(x.evalNo)), Math.round(Number(x.themeNo)), cleanMark(x.mark)))).size);
   const files = ctx.files ?? [];
@@ -444,9 +444,10 @@ export function cleanMgComposition(out: MgOutlineOutput, hayKey: string, known: 
     resultShape: "bullets",
     materials: [...materials, ...added],
     memo: "",
-    mg: { indicator: ctx.indicator, parts: kept, ...(mgCloseRule(ctx.prior).strict ? { strictClose: true } : {}), ...(axis ? { axis } : {}), ...(ctx.outcomes?.length ? { outcomes: ctx.outcomes } : {}), ...(conflicts.length ? { conflicts } : {}), ...(coverage ? { coverage } : {}), ...(ctx.pageMm ? { pageMm: ctx.pageMm } : {}) },
+    mg: { indicator: ctx.indicator, parts: kept, ...(mgCloseRule(ctx.prior).strict ? { strictClose: true } : {}), ...(axis ? { axis } : {}), ...(ctx.outcomes?.length ? { outcomes: ctx.outcomes } : {}), ...(conflicts.length ? { conflicts } : {}), ...(coverage ? { coverage } : {}), ...(ctx.pageMm ? { pageMm: ctx.pageMm } : {}), ...(ctx.closeThemes?.length ? { closeThemes: [...ctx.closeThemes] } : {}) },
   };
-  return { composition, warnings };
+  // 평가구분 전체 구성안(ctx.renumberMarks)은 절 표지를 대주제마다 가부터 다시 매김(renumberMgMarks). 없으면(경영관리·절 다시 짜기) 지금 그대로
+  return { composition: ctx.renumberMarks ? renumberMgMarks(composition) : composition, warnings };
 }
 
 // ---------------------------------------------------------------------------
@@ -772,7 +773,7 @@ export function mgCompositionIssues(c: Composition, pdca?: PdcaSkeleton): string
   const out: string[] = [];
   const parts = c.mg?.parts ?? [];
   const strict = Boolean(c.mg?.strictClose);
-  const open = new Set(unclosedPartKeys(parts, c.blocks.map((b) => ({ at: b.at ?? "", label: b.label, kind: b.kind, variant: b.variant })), strict));
+  const open = new Set(unclosedPartKeys(parts, c.blocks.map((b) => ({ at: b.at ?? "", label: b.label, kind: b.kind, variant: b.variant })), strict, c.mg?.closeThemes));
   for (const p of parts) {
     const bs = c.blocks.filter((b) => b.at === p.key);
     if (!bs.length) out.push(`절: ${mgPartLabel(p)}에 블록이 없습니다.`);
@@ -974,12 +975,61 @@ export function mgCloseRule(prior: MgPriorSection[]): MgCloseRule {
   return { strict, majority: !strict && closed * 2 >= secs.length && secs.length > 0, closed, total: secs.length };
 }
 
-/** 구성안·집필 요청의 「닫기 관례」 한 줄(report-outline-mg·report-draft-mg request.md close.*) */
-export function mgClosePrompt(p: PromptSet, prior: MgPriorSection[], indicator: string): string {
+/**
+ * 절 표지를 대주제마다 가부터 다시 매김(결정론, 2026-11-25 C2 r3 — 구성안 AI가 같은 요청 글에서도 회차에 따라 대주제·평가내용을 넘어 가·나·다·라·마로 이어 매김.
+ * 답 스키마는 「절 표지 한 글자(가·나·다 …)」뿐이라 범위를 정하지 않음). 절 순서는 그대로(partOrder로 정렬된 mg.parts), 표지 없는 대주제 본문은 그대로.
+ * 바뀐 절의 열쇠(mgPartKey)를 블록 at·대응 점검 coverage.part에서도 바꿈. 바뀐 것이 없으면 같은 구성안을 돌려줌
+ */
+export function renumberMgMarks(c: Composition): Composition {
+  if (!c.mg) return c;
+  const map = new Map<string, string>();
+  const count = new Map<string, number>();
+  const parts = c.mg.parts.map((p) => {
+    if (!p.mark) return p;
+    const theme = `${p.evalNo}.${p.themeNo}`;
+    const i = count.get(theme) ?? 0;
+    count.set(theme, i + 1);
+    const mark = MARK_ORDER[i] ?? p.mark;
+    if (mark === p.mark) return p;
+    const key = mgPartKey(p.evalNo, p.themeNo, mark);
+    map.set(p.key, key);
+    return { ...p, key, mark };
+  });
+  if (!map.size) return c;
+  const coverage = c.mg.coverage?.map((x) => (x.part && map.has(x.part) ? { ...x, part: map.get(x.part)! } : x));
+  return { ...c, blocks: c.blocks.map((b) => (b.at && map.has(b.at) ? { ...b, at: map.get(b.at)! } : b)), mg: { ...c.mg, parts, ...(coverage ? { coverage } : {}) } };
+}
+
+/**
+ * 구성안·집필 요청의 「닫기 관례」 한 줄(report-outline-mg·report-draft-mg request.md close.*).
+ * 평가구분 지표에 성과 대주제(opts.themes — lib/evals/unit-card.ts evCloseThemes)가 있으면 앞에 close.themes 한 줄(그 대주제만 닫음, 문구는 opts.extra 또는 p — 집필 묶음 report-draft-ev),
+ * 성과 대주제가 없는 평가내용(골격 prior의 평가내용 중)이 남으면 그 뒤에 지금 줄. 없으면(경영관리) 지금 줄 그대로
+ */
+export function mgClosePrompt(p: PromptSet, prior: MgPriorSection[], indicator: string, opts?: { themes?: readonly MgCloseTheme[]; extra?: PromptSet }): string {
   const rule = mgCloseRule(prior);
-  if (!rule.total) return fillFrom(p, "request", "close.none", { indicator });
-  const key = rule.strict ? "close.strict" : rule.majority ? "close.majority" : "close.loose";
-  return fillFrom(p, "request", key, { indicator, total: rule.total, closed: rule.closed });
+  const base = !rule.total ? fillFrom(p, "request", "close.none", { indicator }) : fillFrom(p, "request", rule.strict ? "close.strict" : rule.majority ? "close.majority" : "close.loose", { indicator, total: rule.total, closed: rule.closed });
+  const themes = opts?.themes ?? [];
+  if (!themes.length) return base;
+  const q = opts?.extra ?? p;
+  const covered = new Set(themes.map((t) => t.evalNo));
+  const rest = [...new Set(prior.map((s) => s.evalNo))].filter((n) => !covered.has(n)).sort((a, b) => a - b);
+  const line = fillFrom(q, "request", "close.themes", {
+    indicator,
+    themes: themes.map((t) => `평가내용 ${t.evalNo} 「${dataText(t.title)}」`).join(" · "),
+    rest: rest.length ? fillFrom(q, "request", "close.themes.rest", { evals: rest.join("·") }) : "",
+  });
+  return rest.length ? `${line}\n${base}` : line;
+}
+
+/**
+ * 닫기 대상 절인가(평가구분 성과 대주제 — 2026-11-25): 그 절의 평가내용에 성과 대주제(themes)가 있으면 그 대주제의 절만(대주제 이름이 설정의 성과 대주제 이름과 같거나 isOutcomeTheme),
+ * 없으면 모든 절(지금 규칙). themes가 없으면(경영관리) 늘 참
+ */
+export function isCloseTarget(p: Pick<MgPart, "evalNo" | "themeTitle">, themes?: readonly MgCloseTheme[]): boolean {
+  const mine = (themes ?? []).filter((t) => t.evalNo === p.evalNo);
+  if (!mine.length) return true;
+  const sq = (s: string) => s.replace(/[^0-9A-Za-z가-힣]/g, "");
+  return isOutcomeTheme(p.themeTitle) || mine.some((t) => sq(t.title) === sq(p.themeTitle));
 }
 
 /**
@@ -987,13 +1037,15 @@ export function mgClosePrompt(p: PromptSet, prior: MgPriorSection[], indicator: 
  * 구분표의 「추진실적」 열과 대주제 공용 추진성과를 닫음으로 인정하면 22%. 그래서 라벨에 성과·실적이 든 블록이 있거나, 같은 대주제의 마지막 절이 성과로 닫으면 그 대주제의 앞 절도 닫은 것으로 봄.
  * strict(엄격 지표 — mgCloseRule): 절마다 마지막 블록 라벨이 「추진성과」여야 함 — 「추진실적」·대주제 공용 추진성과는 인정하지 않음(2025 MG-12·13은 공용 추진성과 0)
  */
-export function unclosedPartKeys(parts: MgPart[], blocks: Array<{ at: string; label: string; kind?: string; variant?: string }>, strict = false): string[] {
-  if (strict) return parts.filter((p) => p.mark && !/추진성과/.test((blocks.filter((b) => b.at === p.key).at(-1)?.label ?? "").replace(/\s/g, ""))).map((p) => p.key);
+export function unclosedPartKeys(parts: MgPart[], blocks: Array<{ at: string; label: string; kind?: string; variant?: string }>, strict = false, closeThemes?: readonly MgCloseTheme[]): string[] {
+  // 평가구분 성과 대주제가 있는 평가내용은 그 대주제 절만 닫기 대상(isCloseTarget — 사업개요·향후계획 등은 닫기 요구·경고 밖). closeThemes가 없으면 모든 절(지금 그대로)
+  const target = (p: MgPart) => isCloseTarget(p, closeThemes);
+  if (strict) return parts.filter((p) => p.mark && target(p) && !/추진성과/.test((blocks.filter((b) => b.at === p.key).at(-1)?.label ?? "").replace(/\s/g, ""))).map((p) => p.key);
   // 추진실적 열 표(table:result — 오른쪽 「추진실적」 칸)는 라벨과 상관없이 「추진실적」 닫기(2026-10-12 — 분석 「추진성과로 닫지 않는 절」의 오른쪽 추진실적 열)
   const closed = (key: string) => blocks.some((b) => b.at === key && (closesResult(b.label) || (b.kind === "table" && b.variant === "result")));
   const lastOfTheme = new Map<string, string>();
   for (const p of parts) if (p.mark) lastOfTheme.set(`${p.evalNo}.${p.themeNo}`, p.key);
-  return parts.filter((p) => p.mark && !closed(p.key) && !closed(lastOfTheme.get(`${p.evalNo}.${p.themeNo}`) ?? "")).map((p) => p.key);
+  return parts.filter((p) => p.mark && target(p) && !closed(p.key) && !closed(lastOfTheme.get(`${p.evalNo}.${p.themeNo}`) ?? "")).map((p) => p.key);
 }
 
 /**

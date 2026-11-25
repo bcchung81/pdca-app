@@ -26,7 +26,7 @@ import { storyLabel } from "./frameworks.ts";
 import { GROUND_WEAK, bigramSet, groundScores } from "./ground.ts";
 import { LENS_GROUPS, type LensRef } from "./lens.ts";
 import { MG_LIMITS, type MgLimits, type MgPriorSection, mgCloseRule, mgClosePrompt, mgPartLabel, partOrder, skeletonLines, unclosedPartKeys } from "./mg-outline.ts";
-import type { MgDraftMeta, MgPart } from "./mg-types.ts";
+import type { MgCloseTheme, MgDraftMeta, MgPart } from "./mg-types.ts";
 import type { MgItem } from "./mg-items.ts";
 import { PDCA_REQUEST_SECTIONS, mgPdcaPrompt, mgPdcaSkeleton } from "./mg-pdca.ts";
 import { conflictWarnings, titleDoneWarning } from "./mg-consistency.ts";
@@ -69,6 +69,11 @@ export interface MgDraftContext {
   volume?: (spec: ReportSectionSpec) => (FillVolume & { itemOnly?: boolean }) | null;
   /** 평가구분 지표(주체 열쇠 unit: — app/(app)/evals/prepare-unit.ts): 경고 글을 지표 말로(카드·경영관리 기준을 빼고). 없으면(경영관리) 지금 글 그대로 */
   subject?: "unit";
+  /**
+   * 평가구분 지표: 성과 대주제가 따로 있는 평가내용(lib/evals/unit-card.ts evCloseThemes, 2026-11-25) — 닫기 관례 글(mgClosePrompt close.themes)·닫기 점검(unclosedPartKeys)이 그 대주제만 봄.
+   * 없으면(경영관리·성과 대주제 없는 지표) 지금 그대로
+   */
+  closeThemes?: MgCloseTheme[];
 }
 
 /**
@@ -393,12 +398,14 @@ function mgLimitText(b: Composition["blocks"][number]): string {
  * 평가구분 지표: 한 쪽 높이는 ctx.pageMm → 구성안 mg.pageMm → 판면 높이 순(mm 예산만), items(평가내용별 쪽 목표)를 주면 분량 줄 뒤에 volume.items·volume.item 줄(집필 묶음 report-draft-ev). 없으면 지금 글.
  * items를 주면 구성안에 절이 없는 평가내용(「자료 필요」)의 쪽은 분량 글의 쪽·높이·블록 영역에서 빼고 그 줄도 안 냄(shareOf — 구성안 mgVolumePrompt·보강 목표 evFillVolume과 같은 뜻)
  */
-export function mgPlanPrompt(p: PromptSet, c: Composition, ctx: Pick<MgDraftContext, "indicator" | "prior" | "pages" | "pageMm">, revise?: PlanRevise | null, items?: readonly MgItemPages[]): string {
+export function mgPlanPrompt(p: PromptSet, c: Composition, ctx: Pick<MgDraftContext, "indicator" | "prior" | "pages" | "pageMm" | "closeThemes">, revise?: PlanRevise | null, items?: readonly MgItemPages[]): string {
   const r = (key: RequestKey, vars: Record<string, string | number> = {}) => fillFrom(p, "request", key, vars);
   const lines = [r("plan.head", { message: c.message || "—", points: c.points.join(" · ") || "—" })];
   const conflicts = c.mg?.conflicts ?? [];
   if (conflicts.length) lines.push(r("plan.conflict.head"), ...conflicts.map((x) => r("plan.conflict.item", { item: x.item, drop: x.drop, keep: x.keep, why: x.why || "—" })));
-  lines.push(mgClosePrompt(p, ctx.prior, ctx.indicator));
+  // 성과 대주제(평가구분 지표) — 맥락 값, 없으면 구성안 값(둘 다 없으면 지금 글)
+  const themes = ctx.closeThemes ?? c.mg?.closeThemes;
+  lines.push(mgClosePrompt(p, ctx.prior, ctx.indicator, themes?.length ? { themes } : undefined));
   const parts = c.mg?.parts ?? [];
   const planned = new Set(parts.map((x) => x.evalNo));
   const pages = targetPages(shareOf(ctx.pages, (items ?? []).filter((x) => !planned.has(x.no))));
@@ -453,10 +460,18 @@ export function mgResultRepeats(spec: ReportSectionSpec): string[] {
 export const mgSpecText = (spec: ReportSectionSpec, rowUnits = false) => [sectionText(spec, rowUnits), ...(spec.mg?.parts ?? []).map((p) => `${p.themeTitle}\n${p.title}`)].join("\n");
 
 /** 성과로 닫지 않은 절(대주제 본문 제외) — 구성안 점검과 같은 규칙(mg-outline.ts unclosedPartKeys — 기본은 「추진실적」 열·대주제 공용 추진성과 인정, 엄격 지표는 마지막 블록 「추진성과」만) */
-function unclosedParts(parts: MgPart[], blocks: Block[], at: string[], strict: boolean): MgPart[] {
-  const open = new Set(unclosedPartKeys(parts, blocks.map((b, i) => ({ at: at[i] ?? "", label: b.label, kind: b.kind, variant: b.variant })), strict));
+function unclosedParts(parts: MgPart[], blocks: Block[], at: string[], strict: boolean, closeThemes?: readonly MgCloseTheme[]): MgPart[] {
+  const open = new Set(unclosedPartKeys(parts, blocks.map((b, i) => ({ at: at[i] ?? "", label: b.label, kind: b.kind, variant: b.variant })), strict, closeThemes));
   return parts.filter((p) => open.has(p.key));
 }
+
+/** 승인한 절을 쓰지 않은 경고(집필 점검·분량 보강이 절을 되살린 뒤 다시 셀 때 공용 — mg-fill.ts mgFillPatch). 모두 썼으면 null */
+export function missingPartsWarning(planned: readonly MgPart[], used: readonly MgPart[]): string | null {
+  const missing = planned.filter((p) => !used.some((u) => u.key === p.key));
+  return missing.length ? `${MISSING_PARTS_HEAD}${planned.length}개 중 ${missing.length}개(${missing.map(mgPartLabel).join(" / ")})를 쓰지 않았습니다 — 다시 만들거나 구성안을 고쳐 주세요.` : null;
+}
+/** 승인한 절 경고의 앞부분(mgFillPatch가 1차 경고를 찾아 바꿈) */
+export const MISSING_PARTS_HEAD = "구성안: 승인한 절 ";
 
 /** 닫기 경고 한 줄(집필·다시 점검 공용) */
 const closeWarning = (open: MgPart[], strict: boolean) =>
@@ -571,7 +586,8 @@ export function verifyMgDraft(out: MgDraftOutput, card: Json, plan: Composition,
       strange += 1;
       continue;
     }
-    const c = cleanBlocks(op.blocks ?? [], cleanLine, (q) => quoteFoundIn(hay, q), { mg: true });
+    // 평가구분 지표는 수치 표 칸을 덜 자름(blocks.ts cleanBlocks unit — 2026-11-25 C2 「잘린 표 글」)
+    const c = cleanBlocks(op.blocks ?? [], cleanLine, (q) => quoteFoundIn(hay, q), { mg: true, ...(ctx.subject === "unit" ? { unit: true } : {}) });
     // 배치(전폭·단 띠·가로 반씩)는 승인된 구성안의 이 절 블록에서 옮김(AI가 정하지 않음)
     applyPlanLayout({ blocks: plan.blocks.filter((b) => b.at === key) }, c.blocks);
     dropped.push(...c.dropped);
@@ -589,6 +605,8 @@ export function verifyMgDraft(out: MgDraftOutput, card: Json, plan: Composition,
   const at: string[] = [];
   const used: MgPart[] = [];
   const strict = mgCloseRule(ctx.prior).strict;
+  // 성과 대주제(평가구분 지표 — 맥락 값, 없으면 구성안 값). spec.mg에 남겨 다시 점검이 같은 판정
+  const closeThemes = ctx.closeThemes ?? plan.mg?.closeThemes;
   const pages = targetPages(ctx.pages);
   const unit = ctx.subject === "unit";
   // 한 쪽 높이(평가구분 지표의 판형 환산) — 맥락 값, 없으면 구성안 값. 둘 다 없으면 열쇠를 넣지 않음(경영관리 spec 직렬화 그대로)
@@ -615,7 +633,7 @@ export function verifyMgDraft(out: MgDraftOutput, card: Json, plan: Composition,
     caption: cleanLine(out.caption, 200),
     module: 1,
     // 값 충돌은 구성안 것을 옮김(다시 점검이 구성안 없이 같은 경고를 내게 — 렌더러·높이 어림은 안 읽음)
-    mg: { indicator: ctx.indicator, parts: used, at, ...(pages ? { pages } : {}), ...(strict ? { strictClose: true } : {}), ...(plan.mg?.conflicts?.length ? { conflicts: plan.mg.conflicts } : {}), ...(pageMm ? { pageMm } : {}) },
+    mg: { indicator: ctx.indicator, parts: used, at, ...(pages ? { pages } : {}), ...(strict ? { strictClose: true } : {}), ...(plan.mg?.conflicts?.length ? { conflicts: plan.mg.conflicts } : {}), ...(pageMm ? { pageMm } : {}), ...(closeThemes?.length ? { closeThemes: [...closeThemes] } : {}) },
   };
   withFinding(spec, card);
   const known = knownNumbers(card, extraText);
@@ -623,10 +641,10 @@ export function verifyMgDraft(out: MgDraftOutput, card: Json, plan: Composition,
   const text = mgSpecText(spec);
   const unknownNumbers = unknownNumbersIn(stripNeeds(mgSpecText(spec, true)), isKnown);
   const warnings: string[] = [];
-  const missing = parts.filter((p) => !used.some((u) => u.key === p.key));
-  if (missing.length) warnings.push(`구성안: 승인한 절 ${parts.length}개 중 ${missing.length}개(${missing.map(mgPartLabel).join(" / ")})를 쓰지 않았습니다 — 다시 만들거나 구성안을 고쳐 주세요.`);
+  const missingPart = missingPartsWarning(parts, used);
+  if (missingPart) warnings.push(missingPart);
   if (strange) warnings.push(`구성안: 구성안에 없는 절 ${strange}개를 답에 넣어 뺐습니다.`);
-  const open = unclosedParts(used, blocks, at, strict);
+  const open = unclosedParts(used, blocks, at, strict, closeThemes);
   if (open.length) warnings.push(closeWarning(open, strict));
   // 블록 제목 화살표·표기 없는 상자(참고 — 두 트랙 공용, lib/reports/title-checks.ts, 2026-10-28)
   warnings.push(...guardFigures(blocks, at), ...dropped, ...closed.warnings, ...mgShapeWarnings(spec, ctx.volume, unit), ...styleWarnings(spec), ...arrowTitleWarnings(blocks), ...bareBoxWarnings(blocks), ...textShapeWarnings(blocks));
@@ -666,7 +684,7 @@ export function recheckMgSection(spec: ReportSectionSpec, card: Json, extraText 
   const unknownNumbers = unknownNumbersIn(stripNeeds(mgSpecText(next, true)), (t) => known.has(numKey(t)) || known.has(numKey(t).replace(/(%|배)$/, "")));
   const warnings: string[] = [];
   const strict = Boolean(next.mg?.strictClose);
-  const open = next.mg ? unclosedParts(next.mg.parts, next.blocks ?? [], next.mg.at, strict) : [];
+  const open = next.mg ? unclosedParts(next.mg.parts, next.blocks ?? [], next.mg.at, strict, next.mg.closeThemes) : [];
   if (open.length) warnings.push(closeWarning(open, strict));
   warnings.push(...mgShapeWarnings(next, opts.volume, unit), ...styleWarnings(next), ...arrowTitleWarnings(next.blocks ?? []), ...bareBoxWarnings(next.blocks ?? []), ...textShapeWarnings(next.blocks ?? []));
   if (year) warnings.push(...yearIssues(next.blocks ?? [], [], text, year, needsCap(next.mg?.parts.length ?? 1), unit ? { unit } : {}).map((x) => `올해 실적: ${x}`));

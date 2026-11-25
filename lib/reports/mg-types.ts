@@ -30,6 +30,12 @@ export interface MgPart {
   chip?: string;
 }
 
+/** 평가구분 지표의 성과 대주제 하나(평가내용 번호 · 설정의 대주제 이름) */
+export interface MgCloseTheme {
+  evalNo: number;
+  title: string;
+}
+
 /** 구성안의 경영관리 골격 */
 export interface MgOutlineMeta {
   /** 지표 이름(전략기획 등) */
@@ -37,6 +43,8 @@ export interface MgOutlineMeta {
   parts: MgPart[];
   /** 이 지표 2025 보고서 절이 모두 「추진성과」 행으로 닫혔음(엄격 닫기 — mg-outline.ts mgCloseRule, 2026-10-12 사용자 결정 D2). 없으면 기본 규칙 */
   strictClose?: boolean;
+  /** 평가구분 지표: 성과 대주제가 따로 있는 평가내용(설정 대주제 이름 — lib/evals/unit-card.ts evCloseThemes) — 그 평가내용은 그 대주제만 닫기 대상(mg-outline.ts unclosedPartKeys). 없으면(경영관리) 모든 대주제 */
+  closeThemes?: MgCloseTheme[];
   /** 갈래 축(lib/reports/split-axes.ts 사전 이름 — 절을 나누는 축, 2026-10-13). 없으면 축 없음(칩도 없음) */
   axis?: string;
   /** 구성안을 만들 때 카드 원장에서 뽑은 절 성과 재료(mg-close.ts ledgerOutcomeItems, 2026-10-29) — 구성안 점검 「성과 배정」이 씀. 없으면(이 필드 전 구성안) 점검 안 함 */
@@ -97,6 +105,8 @@ export interface MgDraftMeta {
   pages?: number;
   /** 엄격 닫기(MgOutlineMeta.strictClose와 같음) — 다시 점검·블록 고치기가 씀 */
   strictClose?: boolean;
+  /** 성과 대주제(MgOutlineMeta.closeThemes와 같음) — 다시 점검이 같은 닫기 판정을 씀 */
+  closeThemes?: MgCloseTheme[];
   /**
    * 지적개선 표지를 붙일 절 열쇠(2026-10-15 — 카드 지적 행과 글이 가장 많이 겹치는 절, mg-draft.ts mgFindingParts). 렌더러는 그 절의 대주제 띠에 붙임(대주제마다 한 번).
    * 없으면 예전처럼 첫 대주제 띠(이 필드 전 초안·겹침이 문턱 아래)

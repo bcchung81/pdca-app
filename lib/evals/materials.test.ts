@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { reportDraftPromptsEv } from "../prompts/sets.ts";
 import { cleanMaterials } from "../reports/composition.ts";
 import { BIZ_ROW, MG_ROW, UNIT_C, UNIT_P, file } from "./fixtures/ev-dummy.ts";
-import { type EvMaterialsInput, evDraftFiles, evMaterialChars, evMaterials, evMaterialsPrompt, evOrderFiles, evSourceIds, evSources, evVolumeItems } from "./materials.ts";
+import { type EvMaterialsInput, evDraftFiles, evItemHasMaterial, evMaterialChars, evMaterials, evMaterialsPrompt, evOrderFiles, evSourceIds, evSources, evVolumeItems } from "./materials.ts";
 import { confirmedLedgers, evActuals, evCardJson, evContext } from "./unit-card.ts";
 
 const p = reportDraftPromptsEv().prompts;
@@ -29,15 +29,22 @@ const at = (text: string, s: string) => {
   return i;
 };
 
-test("재료 순서 고정: ① 공통 지침 ② 공통 파일 ③ 지표 지침 ④ 지표 파일 ⑤ 확정 원장(지표 재료 카드) ⑥ 올해 실적·평가 관점", () => {
+test("재료 순서 고정(2026-11-25 지침은 재료 뒤): ① 공통 파일 ② 지표 파일 ③ 확정 원장(지표 재료 카드) ④ 올해 실적·평가 관점 ⑤ 평가구분 공통 지침 ⑥ 지표 작성 지침(맨 끝 — 바로 다음이 작업 요청)", () => {
   const text = evMaterialsPrompt(p, input());
-  const order = ["공통 지침 글", "「평가구분 공통 파일」 1건", "공통 지침 파일 글", "지표 지침 글", "「지표 파일」 1건", "지표 실적 글", "「확정 매칭 과제 원장」 1건", "- [1-가] 더미 주요사업 과제 · 가나기획팀", "「지표 재료」", "[1-가] 상담회 운영 37회", "「올해(2026년) 실적 재료」", "「평가 기준·평가위원 관점」", "평가 기준 글"].map((s) => at(text, s));
+  const order = ["「평가구분 공통 파일」 1건", "공통 지침 파일 글", "「지표 파일」 1건", "지표 실적 글", "「확정 매칭 과제 원장」 1건", "- [1-가] 더미 주요사업 과제 · 가나기획팀", "「지표 재료」", "[1-가] 상담회 운영 37회", "「올해(2026년) 실적 재료」", "「평가 기준·평가위원 관점」", "평가 기준 글", "「평가구분 공통 지침」", "\n공통 지침 글", "「지표 작성 지침」 —", "\n지표 지침 글"].map((s) => at(text, s));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
   // 확정 아닌 매칭(auto)의 원장은 없음 · 지침 자리가 비면 그 절이 없음 · 전년 절 글 자리 없음
   assert.ok(!text.includes("더미 경영관리 과제"));
   assert.ok(!text.includes("「전년도(2025) 보고서 — 고른 평가내용의 절」"));
   const bare = evMaterialsPrompt(p, { ...input(), guides: {} });
-  assert.ok(!bare.includes("「평가구분 공통 지침」") && !bare.includes("「지표 지침」"));
+  assert.ok(!bare.includes("「평가구분 공통 지침」") && !bare.includes("「지표 작성 지침」"));
+  // 지침 글이 자료 블록의 맨 끝(재료가 모두 지침 앞) — 지침을 빼면 재료 글은 지침 있는 글의 앞부분과 같음
+  assert.ok(text.endsWith("지표 지침 글"), "지표 작성 지침이 맨 끝");
+  assert.ok(text.startsWith(`${bare}\n\n「평가구분 공통 지침」`), "지침 앞까지는 지침 없는 글과 같음(재료 순서·글 불변)");
+  const onlyKind = evMaterialsPrompt(p, { ...input(), guides: { kindGuide: "공통 지침 글" } });
+  assert.ok(onlyKind.endsWith("공통 지침 글") && !onlyKind.includes("「지표 작성 지침」 —"), "지표 지침이 비면 그 절 없음");
+  const onlyUnit = evMaterialsPrompt(p, { ...input(), guides: { indicatorGuide: "지표 지침 글" } });
+  assert.ok(onlyUnit.startsWith(`${bare}\n\n「지표 작성 지침」`) && !onlyUnit.includes("「평가구분 공통 지침」"), "공통 지침이 비면 그 절 없음");
   assert.equal(evMaterialsPrompt(p, input()), text, "같은 입력이면 같은 글");
 });
 
@@ -126,4 +133,38 @@ test("분량 안내 평가내용 표지(2026-11-24 표본 SG-3): 「재료 없�
   assert.ok(evVolumeItems(UNIT_C, all.files, all.ledgers).every((x) => !x.need));
   const one = input(UNIT_C, [file({ id: "u1", evalNo: 1, text: "평가내용 1 실적" })], []);
   assert.deepEqual(evVolumeItems(UNIT_C, one.files, one.ledgers).map((x) => [x.no, x.need ?? false]), [[1, false], [2, true]]);
+});
+
+test("사업 방식 + 지표 공통 파일(2026-11-25 3차 — 기관장평가 CE-10·11): 사업명 칸을 쓰지 않는 지표는 공통 파일만 있어도 평가내용마다 재료 있음(공통 재료에서 그 몫을 찾아 씀), 「자료 필요」 없음", () => {
+  const unit = { ...UNIT_P, itemNotes: {} };
+  const files = [file({ id: "plan", unitId: "SG-92", evalNo: 0, text: "성과지표 여럿을 함께 담은 계획서" })];
+  const inp = input(unit, files, []);
+  for (const e of unit.evals) assert.ok(evItemHasMaterial(unit, e.no, inp.files, []), `평가내용 ${e.no}`);
+  const text = evMaterialsPrompt(p, inp);
+  assert.doesNotMatch(text, /」 재료 없음 — /, "「재료 없음 — 자료 필요」 머리가 없음");
+  for (const e of unit.evals) assert.ok(text.includes(`「평가내용 ${e.no} — ${e.title}」 이 평가내용 전용 파일·원장은 없습니다 — 위 「지표 공통」 재료에서 이 평가내용(사업·성과지표) 몫을 찾아 씁니다`), `평가내용 ${e.no} 머리`);
+  assert.ok(text.indexOf("「지표 공통」 모든 평가내용에 걸친 재료입니다") < text.indexOf("「평가내용 1 —"), "공통 묶음이 먼저(머리의 「위」)");
+  assert.ok(evVolumeItems(unit, inp.files, []).every((it) => !it.need), "분량 안내도 같은 판정 — 자료 필요 표지 없음");
+});
+
+test("사업 방식 + 재료 없음: 공통 파일도 평가내용 파일·원장도 없으면 예전처럼 모든 평가내용 「자료 필요」(사업명 칸을 쓰든 안 쓰든)", () => {
+  for (const unit of [UNIT_P, { ...UNIT_P, itemNotes: {} }]) {
+    const inp = input(unit, [], []);
+    const text = evMaterialsPrompt(p, inp);
+    for (const e of unit.evals) {
+      assert.ok(!evItemHasMaterial(unit, e.no, [], []));
+      assert.match(text, new RegExp(`「평가내용 ${e.no} — [^」]+」 재료 없음`));
+    }
+    assert.ok(!text.includes("이 평가내용 전용 파일·원장은 없습니다"));
+  }
+});
+
+test("사업 방식 + 평가내용별 파일(예전 판정 그대로): 자기 파일·원장이 있는 평가내용 머리는 예전 글, 사업명 칸을 쓰는 지표의 사업명 없는 평가내용은 공통 파일이 있어도 「자료 필요」, 사업명 있는 평가내용은 공통 파일 몫", () => {
+  const files = [file({ id: "s0", unitId: "SG-92", evalNo: 0, text: "공통 파일" }), file({ id: "s1", unitId: "SG-92", evalNo: 1, text: "사업 하나 파일" })];
+  const inp = input(UNIT_P, files, []);
+  const text = evMaterialsPrompt(p, inp);
+  assert.ok(text.includes("「평가내용 1 — 더미 사업 하나」 이 평가내용의 재료입니다(아래 파일·원장은 이 평가내용에만 씀)."), "자기 파일 — 예전 머리");
+  assert.ok(text.includes("「평가내용 2 — 더미 사업 둘」 이 평가내용 전용 파일·원장은 없습니다"), "사업명 있음 + 공통 파일만 — 공통 몫");
+  assert.match(text, /「평가내용 3 — 과제 3」 재료 없음/, "사업명 칸을 쓰는 지표에서 사업명이 없으면 공통 파일이 있어도 자료 필요(AI가 사업을 고르지 않음)");
+  assert.deepEqual(evVolumeItems(UNIT_P, inp.files, []).map((it) => [it.no, Boolean(it.need)]), [[1, false], [2, false], [3, true]]);
 });

@@ -12,6 +12,7 @@ import { type MgDraftContext, verifyMgDraft } from "../reports/mg-draft.ts";
 import type { MgPart } from "../reports/mg-types.ts";
 import { BIZ_ROW, MG_ROW, UNIT_C, UNIT_P } from "./fixtures/ev-dummy.ts";
 import { EV_TARGET_MARK, confirmedLedgers, evActuals, evCardJson, evContext, evItemPages, evItems, evLedger, evLedgerEvidence, evPrior, evThemeCount, ledgerTag, missingLedgers, readLedgerTag, splitOutcomeTargets, tagLine } from "./unit-card.ts";
+import { missingBlocks } from "../reports/mg-fill.ts";
 
 const MATCHES = [
   { card_id: "card-m1", eval_no: 0, status: "confirmed" },
@@ -50,7 +51,7 @@ test("출처 표지 읽기(readLedgerTag): 사업 방식은 평가내용 번호,
   assert.deepEqual(readLedgerTag(cleanLine(`${ledgerTag({ taskNo: "1-가", evalNos: [0] }, "project")} 만족도 4.6점`)), { evalNos: null, text: "만족도 4.6점" });
 });
 
-test("추진성과 원장 보강(평가구분 지표 — 2026-11-24 SG-3): 절마다 그 평가내용·지표 공통 줄만, 본문엔 표지를 걷고, 남은 줄이 없으면 【확인】 자리표시 — 표지 읽기가 없으면(카드 경로) 지금 고르기", () => {
+test("추진성과 원장 보강(평가구분 지표 — 2026-11-24 SG-3): 절마다 그 평가내용·지표 공통 줄만, 본문엔 표지를 걷고, 남은 줄이 없으면 채우지 않음(2026-11-25 C2 r3 — 【확인】 자리표시 블록을 끼우지 않고 분량 보강의 빠진 블록 되살리기에 맡김) — 표지 읽기가 없으면(카드 경로) 지금 고르기", () => {
   const t = (no: number, taskNo: string, s: string) => tagLine(`∙ ${s}`, ledgerTag({ taskNo, evalNos: [no] }, "project"));
   const card = {
     id: "SG-9", group: "경영관리0", taskNo: "SG-9", title: "더미 지표", overview: { cells: [] }, feedback: { rows: [] }, findings: { rows: [] }, do: { lines: [], monthly: [] }, kpi: { rows: [] },
@@ -68,10 +69,12 @@ test("추진성과 원장 보강(평가구분 지표 — 2026-11-24 SG-3): 절�
   assert.deepEqual(closeAt(v, "1.1.0"), ["상담회 37회 운영"], "평가내용 1은 그 줄만(평가내용 2 줄 안 씀), 표지 걷음");
   assert.deepEqual(closeAt(v, "2.1.0"), ["납품 계약 12건 체결", "판로 상담 45개사 참여"]);
   assert.deepEqual(closeAt(v, "3.1.0"), ["협력기업 만족도 4.6점"], "지표 공통 줄은 어느 평가내용에도");
-  assert.deepEqual(closeAt(v, "4.1.0"), ["【확인: 평가내용 4 추진성과 실적】"], "남은 줄이 없으면 지어내지 않고 자리표시");
+  assert.deepEqual(closeAt(v, "4.1.0"), [], "남은 줄이 없으면 지어내지 않고 자리표시도 끼우지 않음");
+  assert.ok(!(v.spec.blocks ?? []).some((b) => b.items.some((x) => x.startsWith("【확인: 평가내용"))), "추진성과 자리표시 블록 없음");
   assert.ok(!(v.spec.blocks ?? []).some((b) => b.items.some((x) => x.includes("[평가내용") || x.includes("[지표 공통"))), "본문에 출처 표지가 남지 않음");
-  assert.ok(v.closed.includes("4.1.0"), "자리표시로 닫은 절도 분량 보강이 다시 쓰지 않음");
-  assert.ok(v.warnings.some((w) => /^추진성과 보강: 절 1개\(평가내용 4 · 대주제 1\)는 그 평가내용의 확정 매칭 과제 원장에 성과 줄이 없거나 다른 절에 이미 쓰여 추진성과를 【확인】 자리표시로 두었습니다/.test(w)), v.warnings.join("\n"));
+  assert.ok(!v.closed.includes("4.1.0"), "채우지 않은 절은 닫힘 목록에 없음 — 분량 보강이 구성안의 추진성과 블록을 빠진 블록으로 되살림");
+  assert.ok(missingBlocks(v.spec, plan, v.droppedShapes, v.closed).some((m) => m.at === "4.1.0" && m.label === "추진성과"), "분량 보강의 빠진 블록 목록에 그 절 추진성과가 듦");
+  assert.ok(v.warnings.some((w) => /^추진성과 보강: 절 1개\(평가내용 4 · 대주제 1\)는 그 평가내용의 확정 매칭 과제 원장에 성과 줄이 없거나 다른 절에 이미 쓰여 원장 줄로 추진성과를 채우지 않았습니다/.test(w)), v.warnings.join("\n"));
   assert.ok(v.warnings.some((w) => w.startsWith("추진성과 보강: 집필 때 비어 있던 추진성과를 확정 매칭 과제 원장의 성과 줄 4개로 채웠습니다")), "자리표시는 줄 수에 안 셈(지표 말 — 2026-11-24 W2b)");
   assert.equal(v.unknownNumbers.length, 0, v.unknownNumbers.join());
   // 표지 읽기가 없으면 지금 고르기(평가내용을 가리지 않고 원장 순 — 경영관리 카드 줄에는 표지가 없음)

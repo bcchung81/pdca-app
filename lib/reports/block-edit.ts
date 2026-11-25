@@ -273,8 +273,9 @@ export type ShapedCheck = { ok: true; block: Block; changed: number; dropped: st
  * - AI는 지금 모양을 그대로 냈는데 정리가 칸 수 때문에 모양을 바꿨으면(PDCA 4칸 아님 → 단계 흐름 등) 받지 않음 — 요청하지 않은 모양 바꾸기
  * 받은 블록은 원래 블록에서 시작해 내용 필드만 바꿈(withContent — 배치 등 내용 아닌 필드 보존). 라벨은 AI가 비우면 원래 라벨
  */
-export function checkBlock(before: Block, out: BlockOutput, line: (s: unknown, max?: number) => string, found: (s: string) => boolean, rules?: ShapeRules): ShapedCheck {
-  const clean = (o: BlockOutput) => cleanBlocks([o], line, found, { mg: rules?.mg });
+export function checkBlock(before: Block, out: BlockOutput, line: (s: unknown, max?: number) => string, found: (s: string) => boolean, rules?: ShapeRules, opts: { unit?: boolean } = {}): ShapedCheck {
+  // 평가구분 지표(opts.unit)는 수치 표 칸 상한을 늘리고 괄호 앞에서 끊음(blocks.ts cleanBlocks — 2026-11-25). 없으면 지금 그대로
+  const clean = (o: BlockOutput) => cleanBlocks([o], line, found, { mg: rules?.mg, ...(opts.unit ? { unit: true } : {}) });
   if (!rules) {
     // 표 모양은 칸 쓰임이 둘로 갈려(값 열 — 기본·막대·쉐브론 / 불릿 칸 — 추진실적 열·2단 라벨) AI가 모양을 빠뜨리거나 다른 갈래로 바꾸면 칸이 깨짐 — 그때는 원래 모양을 지킴(2026-10-12)
     const keepShape = before.kind === "table" && out?.kind === "table" && (!VARIANTS.table?.includes(String(out.variant)) || isGridTable({ kind: "table", variant: String(out.variant) }) !== isGridTable(before));
@@ -310,8 +311,8 @@ function done(before: Block, cleaned: Block, dropped: string[], shape: { from: s
  * 고치기 답 검증: checkBlock을 거쳐 쓸 수 있는 한 블록이어야 받음. rules가 없으면 같은 종류만(예전 그대로 — 연기 시험 등),
  * rules가 있으면 요청대로 바꾼 모양도 받음(근거 없는 이 과제만의 요소·트랙 밖 모양은 이유를 알리고 거절)
  */
-export function verifyBlockEdit(before: Block, out: BlockOutput, line: (s: unknown, max?: number) => string, found: (s: string) => boolean, rules?: ShapeRules): { ok: true; block: Block; changed: number; dropped: string[]; shape: { from: string; to: string } | null } | { ok: false; message: string } {
-  const r = checkBlock(before, out, line, found, rules);
+export function verifyBlockEdit(before: Block, out: BlockOutput, line: (s: unknown, max?: number) => string, found: (s: string) => boolean, rules?: ShapeRules, opts: { unit?: boolean } = {}): { ok: true; block: Block; changed: number; dropped: string[]; shape: { from: string; to: string } | null } | { ok: false; message: string } {
+  const r = checkBlock(before, out, line, found, rules, opts);
   if (r.ok) return r;
   if (r.why === "kind") return { ok: false, message: `AI가 블록 종류를 바꿨습니다(${r.reason}). 종류를 바꾸려면 구성안에서 고쳐 주세요.` };
   if (r.why === "shape") return { ok: false, message: `AI가 고른 모양을 쓸 수 없습니다 — ${r.reason}. 요청을 바꿔 다시 보내 주세요.` };

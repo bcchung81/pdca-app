@@ -45,9 +45,9 @@ import { layoutFields } from "./layout.ts";
 import { parseChunkBlocks } from "../knowledge/rich-text.ts";
 import { BUNDLE_MIN, readTable } from "./mg-bundles.ts";
 import { isPlanLine, ledgerOutcomeItems } from "./mg-close.ts";
-import { MG_VOLUME_BAND, mgSpecText, recheckMgSection } from "./mg-draft.ts";
+import { MG_VOLUME_BAND, MISSING_PARTS_HEAD, missingPartsWarning, mgSpecText, recheckMgSection } from "./mg-draft.ts";
 import { MG_FILL } from "./mg-fill-limits.ts";
-import { CLOSE_LABEL, outcomeRefs } from "./mg-outcomes.ts";
+import { CLOSE_LABEL, isOutcomeTheme, outcomeRefs } from "./mg-outcomes.ts";
 import { isDataBlock } from "./mg-outline.ts";
 import { conflictHits, conflictLine, conflictsInBlock } from "./mg-consistency.ts";
 import type { MgConflict, MgPart } from "./mg-types.ts";
@@ -231,7 +231,23 @@ function assignedParts(plan: FillPlan | undefined, key: string): Set<string> {
  * 남길 자리 = 그 수치가 든 라벨 「추진성과」(닫는 성과 행) 블록 — 구성안이 그 수치의 원장 성과 재료를 배정한 절(assignedParts)의 것 먼저, 아니면 블록 순 첫째.
  * 닫는 블록에 없으면 처음 나온 블록. 나머지 블록이 보강 후보(others)
  */
-export function repeatsOf(spec: ReportSectionSpec, plan?: FillPlan): FillRepeat[] {
+/** 숫자를 담는 블록(평가구분 반복 정리에서 숫자를 지우지 않는 블록) — 데이터 블록(mg-outline.ts isDataBlock)·수치 띠 */
+export const holdsFigures = (b: Pick<Block, "kind" | "variant">) => isDataBlock(b) || b.kind === "stats";
+
+/**
+ * 숫자 칸을 말로 바꿨나(평가구분 보강 받기 막음): 칸·줄 글을 자리대로 견줘 전에는 수치(figureKeys)가 있던 글에 수치가 하나도 없게 됐으면 참 — 값 충돌로 버린 값(drops)만 있던 글은 뺌.
+ * 글 수가 다르면 수치 든 글 수가 줄었는지로 봄
+ */
+export function figuresBlurred(before: Block, after: Block, drops: readonly string[] = []): boolean {
+  const a = blockTexts(before);
+  const b = blockTexts(after);
+  const dropKeys = new Set(drops.flatMap((d) => [...figureKeys(d).keys()]));
+  const real = (t: string) => [...figureKeys(t).keys()].some((k) => !dropKeys.has(k));
+  if (a.length !== b.length) return b.filter(real).length < a.filter(real).length;
+  return a.some((t, i) => real(t) && figureKeys(b[i]).size === 0);
+}
+
+export function repeatsOf(spec: ReportSectionSpec, plan?: FillPlan, unit = false): FillRepeat[] {
   const blocks = spec.blocks ?? [];
   const at = spec.mg?.at ?? [];
   const units = figureUnits(spec);
@@ -242,8 +258,11 @@ export function repeatsOf(spec: ReportSectionSpec, plan?: FillPlan): FillRepeat[
     if (holders.length < 2) return [];
     const closes = holders.filter((i) => blocks[i].label.trim() === CLOSE_LABEL);
     const mine = assignedParts(plan, key);
-    const keep = closes.find((i) => mine.has(at[i] ?? "")) ?? closes[0] ?? holders[0];
-    return [{ figure, key, keep, others: holders.filter((i) => i !== keep) }];
+    const keep0 = closes.find((i) => mine.has(at[i] ?? "")) ?? closes[0] ?? holders[0];
+    if (!unit) return [{ figure, key, keep: keep0, others: holders.filter((i) => i !== keep0) }];
+    // 평가구분: 숫자 블록은 빼는 쪽에 넣지 않음(남길 자리는 지금 규칙 그대로 — 추진성과가 남길 자리면 숫자 블록과 함께 남음), 빼는 쪽이 비면 사유 아님(경고 「반복 수치」는 그대로)
+    const others = holders.filter((i) => i !== keep0 && !holdsFigures(blocks[i]));
+    return others.length ? [{ figure, key, keep: keep0, others }] : [];
   });
 }
 
@@ -255,13 +274,15 @@ const BAND_KINDS = new Set<Block["kind"]>(["band", "banner", "stats"]);
  * 쌍마다 남길 쪽 = 반복 수치(repeatsOf)와 같은 원칙 — ① 추진성과(라벨 「추진성과」 블록·추진성과 상자)·띠 쪽 ② 다시 쓸 수 없는 쪽(인용·말풍선 등 — fillable 아님, 바꿀 수 없으니 남김)
  * ③ 처음 나온 블록. 다른 쪽이 바꿀 블록(보강할 수 있는지는 고르기가 가름 — 추진성과 상자는 바꾸지 않음)
  */
-export function sentencesOf(spec: ReportSectionSpec): FillSentence[] {
+export function sentencesOf(spec: ReportSectionSpec, unit = false): FillSentence[] {
   const blocks = spec.blocks ?? [];
-  const rank = (at: number) => (at < 0 || blocks[at].label.trim() === CLOSE_LABEL || BAND_KINDS.has(blocks[at].kind) ? 0 : fillable(spec, at, new Set()) ? 2 : 1);
+  // 평가구분(unit): 숫자 블록도 남기는 쪽(rank 0) — 두 쪽 모두 숫자 블록이면 그 쌍은 보강 대상 아님
+  const held = (at: number) => unit && at >= 0 && holdsFigures(blocks[at]);
+  const rank = (at: number) => (at < 0 || blocks[at].label.trim() === CLOSE_LABEL || BAND_KINDS.has(blocks[at].kind) || held(at) ? 0 : fillable(spec, at, new Set()) ? 2 : 1);
   const name = (at: number) => (at < 0 ? `${CLOSE_LABEL} 상자` : blockName(at, blocks[at].label));
   return repeatedSentences(spec).flatMap(({ a, b }): FillSentence[] => {
     const [keep, other] = rank(a.at) < rank(b.at) || (rank(a.at) === rank(b.at) && a.at < b.at) ? [a, b] : [b, a];
-    return other.at < 0 ? [] : [{ index: other.at, text: other.text, keep: keep.at, other: keep.text, at: name(keep.at) }];
+    return other.at < 0 || held(other.at) ? [] : [{ index: other.at, text: other.text, keep: keep.at, other: keep.text, at: name(keep.at) }];
   });
 }
 
@@ -270,7 +291,7 @@ export function sentencesOf(spec: ReportSectionSpec): FillSentence[] {
  * 보탤 사실(원장·연결 근거) 중 값 충돌의 버린 값을 쓴 줄(conflictLine)은 뺌 — 카드 원장이 구판이면 원장 사실이 바로 그 버린 값일 수 있음(2026-10-30)
  * volume = 평가구분 지표의 분량 함수(MgFillInput.volume — 목표·보태지 않을 절). 없거나 null을 내면 배정 쪽 전체가 목표(경영관리 카드와 같음)
  */
-export function mgFillReasons(spec: ReportSectionSpec, card: Json, plan?: FillPlan, refs: readonly FillRef[] = [], volume?: MgFillInput["volume"]): MgFillReasons {
+export function mgFillReasons(spec: ReportSectionSpec, card: Json, plan?: FillPlan, refs: readonly FillRef[] = [], volume?: MgFillInput["volume"], unit = false): MgFillReasons {
   const height = Math.round(mgSpecHeight(spec));
   const vol = volume?.(spec) ?? null;
   const target = vol ? vol.target : targetOf(spec);
@@ -282,7 +303,7 @@ export function mgFillReasons(spec: ReportSectionSpec, card: Json, plan?: FillPl
     const id = `${h.index}\u0001${h.conflict.item}\u0001${h.conflict.drop}`;
     return !seen.has(id) && Boolean(seen.add(id));
   }).map(({ index, conflict }) => ({ index, conflict }));
-  return { height, target, short: target !== null && height < target * MG_FILL.low, hollow: hollowByBlock(spec), facts, refFacts: linkedFacts(spec, refs, facts).filter((x) => clean(x.text)), repeats: repeatsOf(spec, plan), sentences: sentencesOf(spec), conflicts, ...(vol ? { hold: vol.hold } : {}) };
+  return { height, target, short: target !== null && height < target * MG_FILL.low, hollow: hollowByBlock(spec), facts, refFacts: linkedFacts(spec, refs, facts).filter((x) => clean(x.text)), repeats: repeatsOf(spec, plan, unit), sentences: sentencesOf(spec, unit), conflicts, ...(vol ? { hold: vol.hold } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -390,6 +411,33 @@ export function emptyBlock(b: PlanBlock): Block {
   const c = canonicalBlock(b.kind, b.variant, b.cells, b.label, b.figures, undefined, layoutFields(b), true);
   const blank = (xs: string[]) => xs.map(() => "");
   return { ...c, title: "", text: "", badge: "", items: blank(c.items), cells: c.cells.map((x) => ({ ...x, head: "", tag: "", bullets: blank(x.bullets), note: "" })), rows: c.rows.map((r) => ({ key: "", before: blank(r.before), after: blank(r.after) })), series: c.series.map(() => ({ label: "", value: "" })) };
+}
+
+/**
+ * 집필이 통째로 빠뜨린 승인 절(평가구분 — 2026-11-25 C2 r2 SG-3: 구성안의 과제1 「추진성과」 절을 집필 답이 빼 「승인한 절 8개 중 1개를 쓰지 않았습니다」 — 빠진 블록 되살리기
+ * missingSlot은 절째 빠진 경우를 건너뜀): 구성안 절 중 초안 mg.parts에 없고 구성안 블록이 있는 절. 성과 대주제(isOutcomeTheme) 절 먼저, 그다음 구성안 순서
+ */
+export function missingParts(spec: ReportSectionSpec, plan: Pick<Composition, "blocks" | "mg">): MgPart[] {
+  const have = new Set((spec.mg?.parts ?? []).map((p) => p.key));
+  const out = (plan.mg?.parts ?? []).filter((p) => !have.has(p.key) && plan.blocks.some((b) => b.at === p.key));
+  return [...out.filter((p) => isOutcomeTheme(p.themeTitle)), ...out.filter((p) => !isOutcomeTheme(p.themeTitle))];
+}
+
+/**
+ * 빠진 절을 초안에 세움(블록 없이 — 첫 블록은 부르는 쪽이 끼움): mg.parts에 구성안 순서 자리로 넣고(앞 구성안 절 중 초안에 있는 마지막 절 뒤), 그 절 첫 블록이 들어갈 초안 자리를 돌려줌 —
+ * 앞 구성안 절의 마지막 블록 다음, 앞 절이 없으면 뒤 구성안 절의 첫 블록 앞, 둘 다 없으면 끝. 절 제목은 구성안 것(집필 검증 verifyMgDraft와 같이 표지 없는 대주제 본문은 빈 글)
+ */
+export function withPart(spec: ReportSectionSpec, plan: Pick<Composition, "mg">, part: MgPart): { spec: ReportSectionSpec; pos: number } {
+  const order = (plan.mg?.parts ?? []).map((p) => p.key);
+  const k = order.indexOf(part.key);
+  const at = spec.mg?.at ?? [];
+  const parts = [...(spec.mg?.parts ?? [])];
+  const before = order.slice(0, k).reverse().find((key) => parts.some((p) => p.key === key));
+  const after = order.slice(k + 1).find((key) => parts.some((p) => p.key === key));
+  const pi = before ? parts.findIndex((p) => p.key === before) + 1 : after ? parts.findIndex((p) => p.key === after) : parts.length;
+  parts.splice(pi, 0, { ...part, title: part.mark ? part.title : "", why: "" });
+  const pos = before ? at.lastIndexOf(before) + 1 : after ? at.indexOf(after) : at.length;
+  return { spec: { ...spec, mg: { ...spec.mg!, parts } }, pos };
 }
 
 /** 초안 pos 자리에 블록 하나를 끼움(절 열쇠 mg.at도 같은 자리에, 사람이 고친 블록 번호 humanEdits는 뒤로 밂) */
@@ -694,6 +742,11 @@ export interface MgFillDeps {
   now?: () => number;
   /** 호출 한도에 걸렸을 때 기다리기(시험용 — 없으면 setTimeout) */
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * 블록 요청 글 맨 앞(「이번 요청」 바로 앞)에 붙일 절 — 평가구분 지표 초안의 지표 작성 지침(lib/evals/guide.ts guideFillLead, 2026-11-25).
+   * 없으면 블록 고치기 요청 글 그대로(경영관리 보강 — 바이트 불변)
+   */
+  lead?: string;
 }
 
 export interface MgFillInput {
@@ -718,6 +771,11 @@ export interface MgFillInput {
   rounds?: number;
   /** 평가구분 지표의 분량(lib/evals/engine.ts evFillVolume — 보강 목표·보태지 않을 절). 없으면 배정 쪽 전체(spec.mg.pages)가 목표 */
   volume?: (spec: ReportSectionSpec) => FillVolume | null;
+  /**
+   * 평가구분 지표(2026-11-25 블라인드 비평 C2 「숫자를 흐린 칸」): 숫자 블록(holdsFigures — 수치 표·막대 표·추진실적 열 표·막대·수치 띠)은 반복 수치·반복 문장을 빼는 쪽으로 고르지 않고(남기는 쪽),
+   * 숫자 칸을 말로 바꾼 판(figuresBlurred)은 받지 않으며, 답 정리는 수치 표 칸을 덜 자름(blocks.ts cleanBlocks unit). 없으면(경영관리) 지금 그대로
+   */
+  subject?: "unit";
 }
 
 export interface FillResult {
@@ -745,6 +803,8 @@ export interface FillResult {
   ms?: number;
   usage?: Usage;
   model?: string;
+  /** 집필이 통째로 빠뜨린 절을 이 블록으로 다시 세웠음(평가구분 — missingParts) */
+  part?: true;
 }
 
 /** 보강 한 라운드 */
@@ -794,10 +854,13 @@ const countOf = (b: Block) => (b.kind === "bullets" || b.kind === "case" ? null 
  */
 export function acceptFill(cur: ReportSectionSpec, index: number, out: BlockOutput, input: MgFillInput, found: (q: string) => boolean, target: number | null, repeats: FillTarget["repeats"] = [], sentences: FillTarget["sentences"] = [], conflicts: FillTarget["conflicts"] = []): { ok: true; spec: ReportSectionSpec; mm: number; repeats?: { removed: string[]; kept: string[] }; sentences?: { fixed: string[]; kept: string[] }; conflicts?: { fixed: string[]; kept: string[] } } | { ok: false; reason: string } {
   const before = cur.blocks![index];
-  const v = settle(before, out, found);
+  const unit = input.subject === "unit";
+  const v = settle(before, out, found, unit);
   if (!v.ok) return v;
   const block = v.block;
   if (blockShapeCode(block) !== blockShapeCode(before) || countOf(block) !== countOf(before)) return { ok: false, reason: "모양이나 칸 수가 바뀜" };
+  // 평가구분: 숫자 블록의 숫자 칸을 말로 바꾼 판은 받지 않음(값 충돌로 버린 값만 있던 칸은 예외)
+  if (unit && holdsFigures(before) && figuresBlurred(before, block, (cur.mg?.conflicts ?? []).map((c) => c.drop))) return { ok: false, reason: "수치 칸을 말로 바꿈 — 데이터 블록의 숫자는 지우지 않음" };
   if (canonicalJson(block) === canonicalJson(before)) return { ok: false, reason: "AI가 블록을 바꾸지 않음" };
   const next: ReportSectionSpec = { ...applyBlockEdit(cur, index, block) };
   if (cur.humanEdits) next.humanEdits = cur.humanEdits;
@@ -808,7 +871,7 @@ export function acceptFill(cur: ReportSectionSpec, index: number, out: BlockOutp
   const h1 = mgSpecHeight(next);
   if (h1 < h0) return { ok: false, reason: `높이가 줄어듦(${Math.round(h1 - h0)}mm)` };
   if (target !== null && h1 > h0 && h1 > target * (1 + MG_VOLUME_BAND)) return { ok: false, reason: `분량이 배정의 ${Math.round((1 + MG_VOLUME_BAND) * 100)}%를 넘음` };
-  if (h1 > h0 && input.volume?.(cur)?.hold.includes(cur.mg?.at[index] ?? "")) return { ok: false, reason: "규정 분량을 이미 넘은 평가내용이라 늘리지 않음" };
+  if (h1 > h0 && input.volume?.(cur)?.hold.includes(cur.mg?.at[index] ?? "")) return { ok: false, reason: "배정 분량을 이미 채운 평가내용이라 늘리지 않음" };
   const mm = Math.round(h1 - h0);
   const made = newRepeats(cur, next, repeats.length > 0 || sentences.length > 0);
   if (made) return { ok: false, reason: made };
@@ -859,8 +922,8 @@ function newRepeats(cur: ReportSectionSpec, next: ReportSectionSpec, fix: boolea
 }
 
 /** 답 블록 정리: 블록 고치기 검증(verifyBlockEdit — 모양 규칙 없이 같은 종류만·원문 못 찾은 인용 버림) → 라벨·그림 자리는 원래 값(짜임 그대로) */
-function settle(before: Block, out: BlockOutput, found: (q: string) => boolean): { ok: true; block: Block } | { ok: false; reason: string } {
-  const v = verifyBlockEdit(before, out, cleanLine, found);
+function settle(before: Block, out: BlockOutput, found: (q: string) => boolean, unit = false): { ok: true; block: Block } | { ok: false; reason: string } {
+  const v = verifyBlockEdit(before, out, cleanLine, found, undefined, unit ? { unit } : {});
   if (!v.ok) return { ok: false, reason: v.message };
   const block: Block = { ...v.block, label: before.label };
   if (before.figures === undefined) delete block.figures;
@@ -884,7 +947,7 @@ function freshNumbers(cur: ReportSectionSpec, next: ReportSectionSpec, input: Mg
  */
 export function acceptMissing(cur: ReportSectionSpec, trial: ReportSectionSpec, pos: number, out: BlockOutput, input: MgFillInput, found: (q: string) => boolean, target: number | null): { ok: true; spec: ReportSectionSpec; mm: number } | { ok: false; reason: string } {
   const before = trial.blocks![pos];
-  const v = settle(before, out, found);
+  const v = settle(before, out, found, input.subject === "unit");
   if (!v.ok) return v;
   if (blockShapeCode(v.block) !== blockShapeCode(before)) return { ok: false, reason: "모양이 바뀜" };
   const blank = blankParts(v.block);
@@ -944,15 +1007,50 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
   const found = (q: string) => quoteFoundIn(hay, q);
   const evidence = { card: outline, extra: input.promptKnown ?? input.known };
   const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
-  const first = mgFillReasons(spec, input.card, input.plan, input.refs, input.volume);
+  // 평가구분 지표 작성 지침(deps.lead)은 요청 글 맨 앞에 — 없으면 그대로
+  const withLead = (prompt: string) => (deps.lead ? `${deps.lead}\n\n${prompt}` : prompt);
+  const unit = input.subject === "unit";
+  const first = mgFillReasons(spec, input.card, input.plan, input.refs, input.volume, unit);
   const rounds: FillRound[] = [];
   let cur = spec;
   let last = deps.firstMs;
   // 0. 빠진 구성안 블록 되살리기 — 라운드 앞에 다 끝냄(끼우면 뒤 블록 번호가 바뀌므로 1~3의 사유·고르기는 되살린 초안에서 다시 잼)
   const plan = input.plan;
-  const missing = plan ? missingBlocks(spec, plan, input.dropped, input.closed) : [];
   const revived: FillResult[] = [];
   let timeUp = false;
+  // 0-1. 평가구분: 집필이 통째로 빠뜨린 승인 절(missingParts — 성과 대주제 먼저)은 그 절 첫 구성안 블록을 빈 모양으로 끼워 되살림(받으면 절이 서고 나머지 블록은 아래 빠진 블록 되살리기가 이어서, 못 받으면 절을 세우지 않음)
+  if (unit && plan?.mg)
+    for (const part of missingParts(cur, plan)) {
+      const i = plan.blocks.findIndex((b) => b.at === part.key);
+      const pb = plan.blocks[i];
+      const head = { round: 0, plan: i, label: pb.label, share: null };
+      if (!canFixAgain(now() - deps.t0, last, deadline)) {
+        revived.push({ ...head, index: -1, ok: false, reason: "시간이 모자라 시작하지 않음" });
+        timeUp = true;
+        break;
+      }
+      const w = withPart(cur, plan, part);
+      const trial = insertBlock(w.spec, w.pos, emptyBlock(pb), part.key);
+      const materials = pb.materials.flatMap((id) => plan.materials.filter((x) => x.id === id && x.kind !== "need").map((x) => ({ id: x.id, text: x.text, quote: x.found ? x.quote : "" })));
+      const t: FillTarget = { index: w.pos, why: "missing", boxes: [], share: null, facts: [], refFacts: [], repeats: [], sentences: [], conflicts: [], missing: { label: pb.label, shape: shapeName(pb.kind, pb.variant), purpose: pb.purpose, materials } };
+      const prompt = withLead(blockEditPrompt(deps.prompts, trial, { blockIndex: w.pos, kind: "edit", request: fillRequestText(deps.prompts, t), quote: "" }, evidence));
+      const { got, ms } = await callBlock(prompt, t);
+      last = ms;
+      if (!got.ok) {
+        revived.push({ ...head, index: w.pos, ok: false, ms, reason: got.message });
+        if (got.stop) break;
+        continue;
+      }
+      addUsage(usage, got.usage);
+      const a = acceptMissing(w.spec, trial, w.pos, got.output.block, input, found, first.target);
+      if (a.ok) {
+        for (const r of revived) if (r.ok && r.index >= w.pos) r.index += 1;
+        cur = a.spec;
+      }
+      revived.push({ ...head, index: w.pos, ms, usage: got.usage, model: got.model, ...(a.ok ? { ok: true, mm: a.mm, part: true } : { ok: false, reason: a.reason }) });
+    }
+  // 0-2. 빠진 구성안 블록(절은 있는데 블록이 빠짐 — 위에서 되살린 절의 나머지 블록도)
+  const missing = plan && !timeUp ? missingBlocks(cur, plan, input.dropped, input.closed) : [];
   for (const [k, m] of missing.entries()) {
     const pb = plan!.blocks[m.plan];
     const head = { round: 0, plan: m.plan, label: m.label, share: null };
@@ -973,7 +1071,7 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
     const materials = pb.materials.flatMap((id) => plan!.materials.filter((x) => x.id === id && x.kind !== "need").map((x) => ({ id: x.id, text: x.text, quote: x.found ? x.quote : "" })));
     const t: FillTarget = { index: pos, why: "missing", boxes: [], share: null, facts: [], refFacts: [], repeats: [], sentences: [], conflicts: [], missing: { label: m.label, shape: shapeName(pb.kind, pb.variant), purpose: pb.purpose, materials } };
     // 글 한도는 블록 몫 없이(사람 블록 고치기와 같은 「지금 줄 + 4줄」 — 빈 모양이라 지금 줄은 1줄 안팎)
-    const prompt = blockEditPrompt(deps.prompts, trial, { blockIndex: pos, kind: "edit", request: fillRequestText(deps.prompts, t), quote: "" }, evidence);
+    const prompt = withLead(blockEditPrompt(deps.prompts, trial, { blockIndex: pos, kind: "edit", request: fillRequestText(deps.prompts, t), quote: "" }, evidence));
     const { got, ms } = await callBlock(prompt, t);
     last = ms;
     if (!got.ok && got.stop) {
@@ -1009,7 +1107,7 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
       const share = t.share ?? undefined;
       const req = { blockIndex: t.index, kind: "edit" as const, request: fillRequestText(deps.prompts, t, blockRoom(cur, t.index, share), cur), quote: "" };
       // 글 한도의 여유는 블록 몫(배정이 없으면 블록 고치기와 같은 「지금 줄 수 안팎」)
-      const prompt = blockEditPrompt(deps.prompts, cur, req, evidence, undefined, share);
+      const prompt = withLead(blockEditPrompt(deps.prompts, cur, req, evidence, undefined, share));
       const { got, ms } = await callBlock(prompt, t);
       last = ms;
       if (!got.ok && got.stop) {
@@ -1030,7 +1128,7 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
     return { round, ...(cleanup ? { cleanup } : {}), reasons, targets, results, skipped, before, after: Math.round(mgSpecHeight(cur)), ms: now() - start };
   };
   for (let round = 1; !timeUp && round <= (input.rounds ?? MG_FILL.rounds); round++) {
-    const reasons = round === 1 && cur === spec ? first : mgFillReasons(cur, input.card, input.plan, input.refs, input.volume);
+    const reasons = round === 1 && cur === spec ? first : mgFillReasons(cur, input.card, input.plan, input.refs, input.volume, unit);
     if (round > 1 && !reasons.short) break;
     const targets = pickFillTargets(cur, reasons, input.closed, { all: round > 1, ...(input.volume ? { over: true } : {}) });
     if (!targets.length) break;
@@ -1040,7 +1138,7 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
   }
   // 반복 정리(2026-10-29 저녁): 보강 라운드 뒤 반복 수치·문장(2026-10-30 — 값 충돌도)이 남았고 시간이 있으면 그 블록만 한 라운드 더(몫 0 — 늘리지 않고 바꿈)
   if (!timeUp) {
-    const reasons = mgFillReasons(cur, input.card, input.plan, input.refs, input.volume);
+    const reasons = mgFillReasons(cur, input.card, input.plan, input.refs, input.volume, unit);
     const targets = reasons.repeats.length || reasons.sentences.length || reasons.conflicts.length ? pickFillTargets(cur, reasons, input.closed, { repeat: true, ...(input.volume ? { over: true } : {}) }) : [];
     if (targets.length) rounds.push(await runRound(rounds.length + 1, reasons, targets, true));
   }
@@ -1072,7 +1170,10 @@ export function fillWarnings(run: MgFillRun): string[] {
   const labelAt = (i: number) => run.spec.blocks?.[i]?.label ?? "";
   const back = run.revived.filter((r) => r.ok);
   const lost = run.revived.filter((r) => !r.ok);
-  const missingName = (r: FillResult) => `「${r.label.trim() || "전폭"}」(${run.missing.find((m) => m.plan === r.plan)?.shape ?? ""})`;
+  const missingName = (r: FillResult) => {
+    const shape = run.missing.find((m) => m.plan === r.plan)?.shape;
+    return `「${r.label.trim() || "전폭"}」${shape ? `(${shape})` : ""}${r.part ? "(빠진 절의 첫 블록)" : ""}`;
+  };
   if (ok.length || back.length) {
     const mm = (n = 0) => `${n >= 0 ? "+" : ""}${n}mm`;
     const one = (r: FillResult) =>
@@ -1090,7 +1191,7 @@ export function fillWarnings(run: MgFillRun): string[] {
         .join("·");
     const blocks = new Set(ok.map((r) => r.index)).size;
     // 빠진 블록 되살림은 「분량 보강」 경고 안의 한 마디(새 앞머리 아님 — warning-levels.ts 그대로)
-    const what = [back.length ? `빠진 블록 되살림: ${back.map((r) => `${blockName(r.index, r.label)} ${mm(r.mm)}`).join(" · ")}(구성안이 정한 블록을 집필이 빠뜨려 구성안 재료로 채움)` : "", ok.length ? `블록 ${blocks}개(${ok.map(one).join(" · ")})에 원장·근거 사실을 보탰습니다` : ""].filter(Boolean).join(" · ");
+    const what = [back.length ? `빠진 블록 되살림: ${back.map((r) => `${blockName(r.index, r.label)} ${mm(r.mm)}${r.part ? "(빠진 절 다시 세움)" : ""}`).join(" · ")}(구성안이 정한 블록을 집필이 빠뜨려 구성안 재료로 채움)` : "", ok.length ? `블록 ${blocks}개(${ok.map(one).join(" · ")})에 원장·근거 사실을 보탰습니다` : ""].filter(Boolean).join(" · ");
     out.push(`분량 보강: ${what} — 분량 어림 ${run.before} → ${run.after}${run.reasons.target ? `/${run.reasons.target}` : ""}mm. 보탠 글을 원자료로 확인해 주세요.`);
   }
   const { failed } = byBlock(run);
@@ -1118,6 +1219,11 @@ export function mgFillPatch(first: { spec: ReportSectionSpec; warnings: string[]
     const w = mgAdherenceWarning(a);
     kept = kept.flatMap((x) => (x.startsWith(ADHERENCE_HEAD) ? (w ? [w] : []) : [x]));
     if (spec.plan) spec = { ...spec, plan: { ...spec.plan, matched: a.matched, total: a.total } };
+    // 절째 되살렸으면(평가구분 — missingParts) 「승인한 절 … 쓰지 않았습니다」도 다시 셈(집필 점검과 같은 글 — 다 쓰면 뺌)
+    if (run.revived.some((r) => r.ok && r.part) && input.plan.mg) {
+      const p = missingPartsWarning(input.plan.mg.parts, spec.mg?.parts ?? []);
+      kept = kept.flatMap((x) => (x.startsWith(MISSING_PARTS_HEAD) ? (p ? [p] : []) : [x]));
+    }
   }
   return { spec, warnings: [...kept, ...after.warnings, ...fillWarnings(run)], unknownNumbers: after.unknownNumbers };
 }

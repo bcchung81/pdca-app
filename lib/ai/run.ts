@@ -661,7 +661,8 @@ export async function callReportOutlineMg(input: MgReportInput & { memo?: string
       input.part ? "" : mgStoryHintsFor(prompts, { card: input.card, ctx: input.ctx, files: withoutBizFiles(files), siblings: input.siblings }),
       // 분량 목표(배정 쪽 — 전체 구성안만)·이 지표의 닫기 관례(2026-10-12 사용자 결정 D1·D2)
       input.part ? "" : mgVolumePrompt(prompts, input.ctx.pages, volumeOpts(input, draft)),
-      mgClosePrompt(prompts, input.ctx.prior, input.ctx.indicator),
+      // 평가구분 성과 대주제(ctx.closeThemes)가 있으면 close.themes 줄(집필 묶음 글), 없으면 지금 줄
+      mgClosePrompt(prompts, input.ctx.prior, input.ctx.indicator, input.ctx.closeThemes?.length ? { themes: input.ctx.closeThemes, extra: draft } : undefined),
       // 절 성과 재료(원장 성과 줄 · 수치 유무 — 절별 다시 짜기는 지금 구성안의 재료 번호·그 재료로 닫는 다른 절까지, 2026-10-29)
       mgOutcomePrompt(prompts, input.part?.outcomes ?? ledgerOutcomeItems(input.card, cleanLine, Infinity)),
       // 수치 묶음 재료(카드 계량지표 표·월별 실적 줄·이 카드에 연결된 공통 지식 조각의 표 행의 같은 단위 값 3개 이상 — 데이터 블록 후보, 스타일 규칙 S2, 2026-10-29)

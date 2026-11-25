@@ -105,6 +105,8 @@ export function evItemVolumeWarnings(spec: ReportSectionSpec, items: readonly Ev
  * 지표 초안 분량 채움 보강의 목표(MgFillInput.volume — 보강 라운드마다 지금 초안으로 다시 잼, 2026-11-24 표본 SG-3 결함 수정).
  * 배정 쪽 전체(spec.mg.pages — 「자료 필요」로 절이 없는 평가내용 몫까지)가 아니라 절이 선 평가내용만 셈: 목표 = 지금 어림 + Σ(배정 − 어림) — 절이 선 평가내용 가운데 아래 hold가 아닌 것만.
  * 쪽 근거가 「규정」이고 이미 넘은 평가내용(evItemVolumeWarnings 「규정 분량 초과」와 같은 판정)은 그 어림 그대로 셈하고(넘은 만큼이 다른 평가내용 몫을 지우지 않음) 그 절은 hold(보태지 않음).
+ * 규정이 아니어도 이미 배정 쪽을 채우거나 넘은 평가내용의 절은 hold(목표 셈은 예전 그대로) — 2026-11-25 C2 r2: 쪽 근거 「전년 기준」인 CE-5 평가내용 2가 이미 배정을 넘었는데
+ * 보강이 그 블록에 +85mm를 더 줘 +25%가 되고, 모자란 평가내용 1(−40%)은 그대로였음.
  * 평가내용별 쪽이 하나도 없거나 쪽 있는 평가내용에 절이 하나도 없으면 null(지금 셈). 한 쪽 높이 = pageMm → spec.mg.pageMm → 판면 높이(evItemVolumeWarnings와 같음).
  * 쪽 있는 평가내용이 하나뿐이고 그 평가내용별 분량 경고(evItemVolumeWarnings)가 나면 itemOnly(전체 분량 경고를 내지 않음 — 같은 셈이 두 번 뜸, 2026-11-24 표본 SG-9). 보강 목표·hold는 그대로
  */
@@ -123,7 +125,11 @@ export function evFillVolume(items: readonly EvItemBudget[], basis: string | nul
       const mm = mgSpecHeight(sub);
       const budget = it.pages * page;
       if (basis === "규정" && mm > budget) hold.push(...sub.mg!.parts.map((p) => p.key));
-      else room += budget - mm;
+      else {
+        room += budget - mm;
+        // 규정이 아니어도 이미 배정을 채운 평가내용은 보태지 않음(목표 셈은 예전 그대로 — 넘은 만큼은 전체 목표에서 빠져 전체 분량 경고가 그대로 남음)
+        if (mm >= budget) hold.push(...sub.mg!.parts.map((p) => p.key));
+      }
     }
     if (!any) return null;
     const out = { target: Math.round(mgSpecHeight(spec) + room), hold };

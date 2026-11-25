@@ -9,13 +9,16 @@ import type { PromptSpec } from "../prompts/template.ts";
 
 /**
  * 평가구분 요청 절(report-draft-ev/request.md — 구성안·집필이 함께 쓰는 자료 블록):
- * 지침 두 자리(비면 코드가 절을 안 넣음 — guide.ts) · 재료 묶음 머리(평가구분 공통 파일·지표 파일·확정 매칭 과제 원장) ·
+ * 지침 두 자리(비면 코드가 절을 안 넣음 — guide.ts, 재료 뒤·작업 요청 앞)와 분량 채움 보강 앞의 지표 작성 지침(guide.fill) · 재료 묶음 머리(평가구분 공통 파일·지표 파일·확정 매칭 과제 원장) ·
  * 자료 표지(files.item의 relation 자리에 넣는 글 — 기준 문서·계획·평가 대상 계획·전년 보고서·전년 평가 결과·타 기관 사례·참고(근거를 끈 ①④⑥)) ·
  * 평가내용 묶음 머리(번호 0 = 지표 공통, 재료 없는 평가내용) · 지표 방식(사업 방식 itemMode = project, 계획 평가 planSubject) · 평가내용별 쪽 목표·1쪽 이하 최소 짜임
  */
 export const EV_REQUEST_SECTIONS = [
   "guide.kind",
   "guide.indicator",
+  "guide.fill",
+  "close.themes",
+  "close.themes.rest",
   "files.common.head",
   "files.unit.head",
   "ledgers.head",
@@ -28,6 +31,7 @@ export const EV_REQUEST_SECTIONS = [
   "files.note.reference",
   "items.group",
   "items.group.common",
+  "items.group.shared",
   "items.group.none",
   "mode.project",
   "mode.planSubject",

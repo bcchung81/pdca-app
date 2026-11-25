@@ -215,5 +215,6 @@ test("평가구분 지표(tagOf): 구성안 추진성과가 stats여도 고른 �
   assert.equal(card.block.kind, "stats");
   assert.deepEqual(card.block.cells.map((c) => c.bullets), [["현장 호응 확대"], ["조직문화 개선"]]);
   const none = fill([], true);
-  assert.equal(none.block.kind, "stats", "줄 0개(【확인】 자리표시)는 지금대로");
+  assert.equal(none.block, undefined, "줄 0개면 평가구분도 자리표시 블록을 끼우지 않음(2026-11-25 C2 r3)");
+  assert.deepEqual(none.res.keys, []);
 });

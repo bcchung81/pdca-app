@@ -22,6 +22,7 @@ export const WARNING_HEADS: Readonly<Record<string, WarningLevel>> = {
   "로드맵 계획": "block", // 로드맵 표(table:roadmap)의 계획 열 수치가 추진성과·결과 줄에 실적처럼 다시 나옴(lib/reports/branch-checks.ts roadmapPlanWarning, 2026-11-09 P2 C3)
   "비율 차": "block", // 「A%에서 B%로 C% 증가」처럼 두 비율의 차를 %로 씀 — %p여야 함(lib/reports/writing-checks.ts percentPointWarning, 2026-11-09 P6 C6)
   "규정 분량 초과(어림)": "block", // 평가구분 지표: 쪽 근거가 「규정」인 평가내용의 어림 높이가 규정 쪽을 넘음 — 표시만, 저장은 막지 않음(lib/evals/engine.ts evItemVolumeWarnings, 2026-11-23)
+  "표 칸": "block", // 평가구분 지표: 수치 표 칸 글이 상한(행 머리 80·값 120자)을 넘어 앱이 잘랐음 — 글이 끊겨 보임(lib/reports/blocks.ts cleanBlocks unit, 2026-11-25 C2)
   "없는 숫자 확인 불가": "block", // 저장된 초안의 없는 숫자를 다시 세지 못함(초안 모양이 깨짐·근거 읽기·다시 세기 실패) — 저장값을 믿지 않음(lib/reports/draft-recount.ts, 2026-11-17 3차)
   // ── info: 문장·표현·짜임
   문장: "info",

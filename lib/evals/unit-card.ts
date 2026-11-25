@@ -9,6 +9,8 @@ import { type YearActuals, yearActuals } from "../reports/actuals.ts";
 import { isNoFindingLine } from "../reports/findings.ts";
 import type { MgDraftContext, MgItemPages } from "../reports/mg-draft.ts";
 import type { MgItem } from "../reports/mg-items.ts";
+import { isOutcomeTheme } from "../reports/mg-outcomes.ts";
+import type { MgCloseTheme } from "../reports/mg-types.ts";
 import type { MgPriorSection } from "../reports/mg-outline.ts";
 import { evPageMm } from "./engine.ts";
 import type { EvalLedgerRow } from "./match.ts";
@@ -342,6 +344,14 @@ export function evItemPages(unit: EvUnit): MgItemPages[] {
   return unit.evals.filter((e) => typeof e.pages === "number" && e.pages > 0).map((e) => ({ no: e.no, title: itemTitle(unit, e), pages: e.pages as number }));
 }
 
+/**
+ * 성과 대주제(닫기 관례 — 2026-11-25): 평가내용마다 설정 대주제(evals[].themes) 중 성과를 맡는 대주제(mg-outcomes.ts isOutcomeTheme — 「추진성과」·「주요성과」로 끝나거나 「성과」)가 있으면 그 이름.
+ * 그 평가내용은 그 대주제만 성과로 닫음(사업개요·향후계획 등은 닫기 요구·경고 밖). 없는 평가내용은 목록에 없음(지금 규칙)
+ */
+export function evCloseThemes(unit: Pick<EvUnit, "evals">): MgCloseTheme[] {
+  return unit.evals.flatMap((e) => e.themes.map((t) => t.trim()).filter((t) => t && isOutcomeTheme(t)).map((title) => ({ evalNo: e.no, title })));
+}
+
 /** 평가내용 하나의 가장 많은 전년 대주제 수(evLimits·evMinShape의 대주제 수 — 없으면 0) */
 export function evThemeCount(unit: Pick<EvUnit, "evals">): number {
   return Math.max(0, ...unit.evals.map((e) => e.themes.filter((t) => t.trim()).length));
@@ -365,6 +375,7 @@ export function ledgersAsOf(ledgers: readonly EvLedger[]): string {
 export function evContext(input: { unit: EvUnit; ledgers: readonly EvLedger[]; format: PageFormat }): MgDraftContext {
   const { unit } = input;
   const pageMm = evPageMm(input.format);
+  const closeThemes = evCloseThemes(unit);
   return {
     unit: unit.id,
     indicator: unit.name,
@@ -376,5 +387,6 @@ export function evContext(input: { unit: EvUnit; ledgers: readonly EvLedger[]; f
     pages: unit.pages,
     cardAsOf: ledgersAsOf(input.ledgers),
     ...(pageMm ? { pageMm } : {}),
+    ...(closeThemes.length ? { closeThemes } : {}),
   };
 }

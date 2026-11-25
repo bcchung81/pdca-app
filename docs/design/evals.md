@@ -23,7 +23,7 @@
 | 주체 열쇠 | 카드 = `cards.uid`(uuid), 지표 = `unit:<지표 id>`. 서버 액션 시그니처는 그대로. 풀이 `lib/evals/subject.ts` `subjectOf(key)` |
 | AI 작업 | DB 무변경. `card_id` null + `mode` 앞머리 `unit:<지표 id>\|`. 기능 이름(`report_outline`·`report_section`·`report_fix`·`report_block`) 재사용 |
 | 저장 경로 | 비공개 버킷 `eval-materials`, `<ce\|sg>/<지표 id 또는 common>/<파일 uuid><.확장자>`(영문만) |
-| 프롬프트 | `report-outline-ev`·`report-draft-ev`·`report-block-ev`(평가구분 공용, 일반 문구만 — 경영관리 절 전부 + 평가구분 절 19개, 명세 `lib/evals/prompt-spec.ts`). 기관 지침은 DB → `{{kindGuide}}`·`{{indicatorGuide}}`로 **요청 글**에(`lib/evals/guide.ts` `guideBlocks`, 판 `guideHash` = 정리 글 sha256 8자) |
+| 프롬프트 | `report-outline-ev`·`report-draft-ev`·`report-block-ev`(평가구분 공용, 일반 문구만 — 경영관리 절 전부 + 평가구분 절 20개, 명세 `lib/evals/prompt-spec.ts`). 기관 지침은 DB → `{{kindGuide}}`·`{{indicatorGuide}}`로 **요청 글**에(`lib/evals/guide.ts` `guideBlocks`·`guideFillLead`, 판 `guideHash` = 정리 글 sha256 8자 — 자리·우선순위는 §9) |
 | 판형·상한 | 값이 없으면 예전 출력과 바이트까지 같음. 엔진 함수의 새 인자는 맨 뒤·기본값 = 예전 동작. `spec`의 새 칸은 값이 없으면 열쇠를 안 넣음 |
 | 권한 | 평가담당은 그 평가구분 모든 지표를 씀, **성과관리팀은 보기만**, 관리자는 전부. 화면 `requireEvalReader(kind)`, 쓰기 액션 `requireEvalManager(kind)` + 맨 앞 `previewWriteBlocked` |
 | 금기 4 | 매칭 과제의 AI 재료는 원장 JSON만(rpc `eval_card_ledgers`). 화면 보기는 그 위에 원본 배치·원장 그림까지(rpc `eval_card_view` + 저장소 정책 `card_originals_objects_eval_read` — 보기 전용, AI 재료 아님, 2026-11-25). 카드 전용 자료·경평 초안·작성본은 쓰지도 보이지도 않음 |
@@ -120,3 +120,28 @@ pnpm evals:load <회신.xlsx | 적재.json> [--kind 동반성장] [--overrides <
 ## 8. 엔진 인자
 
 엔진 값은 `lib/evals/engine.ts`(`evPageMm`·`evLimits`·`evMinShape`·`evItemVolumeWarnings`) → 경영관리 함수 맨 뒤 인자·`MgReportInput.engine`. 안 주면 경영관리와 바이트까지 같습니다. 개조식 원고는 `draftToKcaHwpx(md, gongmunOverride(fmt))`(본문 pt는 □·ㅇ·- 단계 글자 전부, 참고 pt는 ※ 줄만).
+
+## 9. 지침 두 자리(2026-11-25 지표별 메타프롬프트)
+
+**지표 지침(`eval_unit_settings.guide`)이 그 지표 보고서의 주 작성 지시**(「지표 작성 지침」 — 구성·분량·강조할 것·피할 것)이고, 평가구분 공통 지침(`eval_kind_settings.guide`)은 최소로 두거나 비워 지표 지침에 없는 것만 채웁니다. 둘 다 근거가 아닙니다(숫자·인용 대조에 안 넣음, 지침에만 있는 사실·수치는 쓰지 않음). 승인된 구성안이 정한 절·블록·라벨이 지침보다 앞섭니다.
+
+| 요청 | 지침 자리 | 만드는 곳 |
+|---|---|---|
+| 구성안(`report-outline-ev`) | 자료 블록 끝 = 재료(공통 파일 → 지표 파일 → 확정 원장·지표 재료 → 올해 실적 → 평가 관점) 뒤에 공통 지침 → 지표 작성 지침, 그 뒤 「평가 항목」·「도식 고르기」·「이번 요청 — 구성안」 | `lib/evals/materials.ts` `evMaterialsPrompt` |
+| 집필(`report-draft-ev`) | 같은 자료 블록 끝, 바로 다음이 「승인된 구성안」 | 같음 |
+| 분량 채움 보강(`report-block-ev`) | 블록 요청 맨 앞(「이번 요청」 바로 앞)에 지표 작성 지침만(`guide.fill`). 지표 지침이 비면 없음 | `guideFillLead` → `UnitCtx.fillLead` → `runMgFill` `deps.lead` |
+
+- 예전(~11-24)은 공통 지침이 요청 맨 앞, 지표 지침이 공통 파일 뒤라 작업 요청과 17만 자쯤 떨어졌습니다(CE-5 표본). 긴 문맥은 지시를 자료 뒤에 둘 때 더 잘 따르므로 옮겼습니다. 지표 요청 글에는 캐시 표지가 없어(시스템 글만 — 지표는 공통 지식 덩이 없음) 순서가 캐시에 영향을 주지 않습니다.
+- 경영관리 보강(`writeMgDraftWork`)은 `lead`가 없어 요청 글이 바이트까지 같습니다(`mg-fill.test.ts`). 사람이 부르는 블록 고치기·질문에는 지침을 넣지 않습니다.
+- 운영 값 바꾸기: `data/evals/cmp/apply-guides.ts`(git 밖 — 기본 드라이런, `--write`는 백업 뒤 update만, 화면에서 고친 값을 덮어씀). 지침을 바꾸면 `guideHash`가 바뀌어 저장된 초안에 「집필 뒤 재료가 바뀜」 알림이 뜹니다.
+
+## 10. 닫기 관례·사업 방식 재료 판정(2026-11-25)
+
+- **성과 대주제 닫기**: 평가내용의 설정 대주제(`evals[].themes`) 중 성과를 맡는 대주제(`isOutcomeTheme` — 이름 끝 「추진성과」·「주요성과」 또는 「성과」 하나, `lib/reports/mg-outcomes.ts`)가 있으면 그 평가내용은 **그 대주제 절만** 닫기 관례·닫기 경고 대상입니다(사업개요·향후계획 등은 뺌). `evCloseThemes` → `MgDraftContext.closeThemes` → 구성안·초안 `mg.closeThemes` → `unclosedPartKeys`·`isCloseTarget`(구성안 점검·집필 점검·다시 점검 공용), 요청 글은 `close.themes`(`mgClosePrompt`). 문장형 「…흑자전환 성과」·「추진내용 및 성과」는 성과 대주제가 아님. 성과 대주제가 없는 지표·경영관리는 지금 그대로(열쇠 없음 — 바이트 불변). 시험 `lib/evals/close-themes.test.ts`
+- **사업 방식 재료 판정**(`evItemHasMaterial` — 자료 블록 묶음 머리·구성안 분량 안내 `evVolumeItems` 공용): 그 평가내용 번호의 파일·원장 **또는 지표 공통 파일(eval_no 0)**이 있으면 재료 있음. 공통 파일 몫만 있는 평가내용은 머리 `items.group.shared`(「위 지표 공통 재료에서 이 평가내용 몫을 찾아 씀」). 사업명 칸을 쓰는 지표(`item_notes`에 사업명이 하나라도 있음 — SG-3)는 사업명 없는 평가내용을 늘 「자료 필요」로(AI가 사업을 고르지 않음). 사업명 칸을 쓰지 않는 지표(CE-10·11)는 평가내용 제목이 곧 대상(성과지표)
+- **보강이 숫자를 지우지 않음**(2026-11-25 블라인드 비평 C2): 평가구분 보강(`MgFillInput.subject = "unit"`)은 숫자 블록(`holdsFigures` — 수치 표·막대 표·추진실적 열 표·막대·수치 띠)을 반복 수치·반복 문장의 빼는 쪽으로 고르지 않고(`repeatsOf`·`sentencesOf`), 숫자 칸을 말로 바꾼 판은 받지 않음(`figuresBlurred` — 값 충돌로 버린 값 칸은 예외). 경영관리 보강은 그대로
+- **수치 표 칸 덜 자름**: 평가구분 집필 검증·보강·블록 고치기의 블록 정리(`cleanBlocks` opts.unit)는 수치 표 행 머리 80·값 칸 120자까지 두고, 넘으면 닫히지 않은 괄호 앞에서 끊고 「표 칸」 경고(막힘). 경영관리·주요사업은 40·60자 그대로
+- **빠진 절 되살리기**(2026-11-25 C2 r2): 집필이 승인한 절을 통째로 빠뜨리면 평가구분 보강(`runMgFill` subject unit)이 그 절 첫 구성안 블록을 빈 모양으로 끼워 `fill.missing`으로 채우고 절을 세움(`missingParts` — 성과 대주제 먼저, `withPart`), 나머지 블록은 빠진 블록 되살리기가 이어서. 「구성안: 승인한 절 …」 경고는 보강 뒤 다시 셈(`missingPartsWarning`). 경영관리는 그대로
+- **넘친 평가내용은 보강하지 않음**: `evFillVolume`이 쪽 근거와 상관없이 이미 배정을 채운 평가내용의 절을 hold(목표 셈은 예전 그대로) — 보강 고르기·받기가 그 절 블록을 늘리지 않음. 줄이기 기능은 없음
+- **추진성과 자리표시 없음**(2026-11-25 C2 r3): 추진성과 원장 보강(`mg-close.ts fillClosingOutcome`)은 평가구분에서도 원장 성과 줄이 없으면 【확인】 자리표시 블록을 끼우지 않음 — 구성안의 추진성과 블록이 초안에 없으면 분량 보강의 빠진 블록 되살리기가 구성안 재료로 다시 써 봄. 수치 표 열 머리도 `cleanBlocks` unit 상한(80자)·괄호 앞 끊기
+- **절 표지 다시 매기기·괄호 지키기**(2026-11-25 C2 r3·점검기 `check-frame.py`): 평가구분 전체 구성안은 `cleanMgComposition`(`renumberMarks`)이 절 표지를 대주제마다 가부터 다시 매김(`renumberMgMarks` — 블록 at·coverage.part 열쇠도). 2단 라벨 표 하위 라벨(40자)·큰 라벨(80자)도 `cleanBlocks` unit 상한·괄호 앞 끊기, 개조식 원고의 인용 출처는 겉 괄호가 짝일 때만 걷음(`section-md.ts citeText`, spec.ev). 시험 `lib/evals/frame-checks.test.ts`

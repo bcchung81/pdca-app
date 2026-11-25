@@ -544,7 +544,11 @@ test("평가구분 지표 초안(-ev, 2026-11-23): 경영관리 절 전부 + 평
   // 지침 두 자리와 평가구분 절 채우기
   assert.deepEqual(placeholders(dr.request["guide.kind"]), ["kindGuide"]);
   assert.deepEqual(placeholders(dr.request["guide.indicator"]), ["indicatorGuide"]);
-  const vars = { kindGuide: "공통 지침", indicatorGuide: "지표 지침", count: 2, no: 1, title: "더미 사업", pages: 2, height: 400, themes: 4 };
+  // 분량 채움 보강 앞 지표 작성 지침(2026-11-25 — lib/evals/guide.ts guideFillLead): 지표 지침만, 구성안·블록 모양·글 한도는 지킴
+  assert.deepEqual(placeholders(dr.request["guide.fill"]), ["indicatorGuide"]);
+  assert.match(dr.request["guide.indicator"], /^「지표 작성 지침」[^\n]*주 작성 지시[^\n]*평가구분 공통 지침과 다르면 이 지침이 앞섭니다/);
+  assert.match(dr.request["guide.fill"], /^「지표 작성 지침」[^\n]*블록 모양·라벨·칸 수·글 한도와 승인된 구성안의 짜임은 그대로 지킵니다/);
+  const vars = { kindGuide: "공통 지침", indicatorGuide: "지표 지침", count: 2, no: 1, title: "더미 사업", pages: 2, height: 400, themes: 4, indicator: "더미 지표", rest: "", evals: "2" };
   for (const k of EV_REQUEST_SECTIONS) assert.doesNotMatch(fillFrom(dr, "request", k, vars), /\{\{\w+\}\}/, k);
   for (const phrase of ["근거 아님", "실적 아님", "평가 대상 계획", "올해 값으로 쓰지 않음", "사실·숫자 근거 아님"]) assert.ok(EV_REQUEST_SECTIONS.some((k) => k.startsWith("files.note.") && dr.request[k].includes(phrase)), `자료 표지 「${phrase}」`);
   // 새 폴더 글(편집자 메모 아래 절 글, 끼움 줄 제외)에 기관 이름·평가구분 이름·과제번호 없음 — 이름은 요청 머리·지침 자리로만
@@ -554,8 +558,8 @@ test("평가구분 지표 초안(-ev, 2026-11-23): 경영관리 절 전부 + 평
       const own = text.slice(Math.max(0, text.search(/^<!-- @/m))).split("\n").filter((l) => !/^\{\{>[^}]*\}\}$/.test(l.trim())).join("\n");
       assert.doesNotMatch(own, /KCA|동반성장|기관장평가|과제번호/, `${feature}/${name}`);
     }
-  // 새 판(평가구분 폴더 또는 끼운 경영관리·공용 조각을 고치면 바뀜 — 기존 판 고정 시험은 그대로)
-  assert.equal(dr.version, "report-draft-ev@42cbea7d");
-  assert.equal(reportOutlinePromptsEv().prompts.version, "report-outline-ev@01d6c976");
-  assert.equal(reportBlockPromptsEv().prompts.version, "report-block-ev@2e508727");
+  // 새 판(평가구분 폴더 또는 끼운 경영관리·공용 조각을 고치면 바뀜 — 기존 판 고정 시험은 그대로). 2026-11-25 지표 작성 지침 문구·자리(guide.*·inputs·role·stories·구성안 system)·성과 대주제 닫기(close.themes)·공통 파일 몫(items.group.common·shared, mode.project)으로 바뀜
+  assert.equal(dr.version, "report-draft-ev@974bcbf6");
+  assert.equal(reportOutlinePromptsEv().prompts.version, "report-outline-ev@7dcacf7b");
+  assert.equal(reportBlockPromptsEv().prompts.version, "report-block-ev@083770a1");
 });

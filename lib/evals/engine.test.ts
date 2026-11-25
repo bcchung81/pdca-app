@@ -156,13 +156,17 @@ test("보강 목표(evFillVolume — 2026-11-24 SG-3 결함): 절이 선 평가�
   const grow = (i: number): BlockOutput => ({ ...s.blocks![i], items: s.blocks![i].items.map((t, k) => (k === 0 ? `${t}, 이어서 지역 거점별 설명회로 참여 문턱을 낮춤` : t)), evidence: "", figures: [] }) as BlockOutput;
   const input: MgFillInput = { card, known: "", quoteOnly: "", year: 2026, today: "2026-11-24", volume: vol };
   const held = acceptFill(s, 0, grow(0), input, () => true, r.target);
-  assert.deepEqual(held, { ok: false, reason: "규정 분량을 이미 넘은 평가내용이라 늘리지 않음" });
+  assert.deepEqual(held, { ok: false, reason: "배정 분량을 이미 채운 평가내용이라 늘리지 않음" });
   assert.equal(acceptFill(s, 2, grow(2), input, () => true, r.target).ok, true);
   assert.equal(acceptFill(s, 0, grow(0), { ...input, volume: undefined }, () => true, Math.round(8 * page)).ok, true, "분량 함수가 없으면 지금 받기 그대로");
-  // 규정이 아니면 hold 없음 — 넘은 만큼이 목표를 줄임
+  // 규정이 아니면 넘은 만큼이 목표를 줄이고(목표 셈 예전 그대로), 이미 배정을 채운 평가내용 1의 절은 hold(2026-11-25 C2 r2 — 넘친 평가내용을 더 늘리지 않음)
   const soft = evFillVolume(items, "내부 배정")(s)!;
-  assert.deepEqual(soft.hold, []);
+  assert.deepEqual(soft.hold, ["1.1.0", "1.2.0"]);
   assert.equal(soft.target, Math.round(h + (items[0].pages * page - mm1) + mm2));
+  const rs = mgFillReasons(s, card, undefined, [], evFillVolume(items, "내부 배정"));
+  assert.ok(pickFillTargets(s, rs).every((t) => t.index === 2), "넘친 평가내용 1 블록은 고르지 않음 — 모자란 평가내용 2 블록만");
+  // 배정 안인 평가내용은 hold 아님
+  assert.deepEqual(evFillVolume(items.map((it) => ({ ...it, pages: (it.pages ?? 0) * 3 })), "내부 배정")(s)!.hold, []);
   // 절이 선 평가내용이 모두 규정을 넘으면 목표 = 지금 어림(분량 부족 아님)
   const allOver = [{ ...items[0] }, { ...items[1], pages: (mm2 / page) * 0.5 }];
   const ro = mgFillReasons(s, card, undefined, [], evFillVolume(allOver, "규정"));

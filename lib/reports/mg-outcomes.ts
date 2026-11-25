@@ -24,3 +24,15 @@ export function outcomeRefs(materials: ReadonlyArray<{ id: string; kind: string;
   }
   return out;
 }
+
+/** 성과 대주제 판정의 이름 끝(공백·기호를 뺀 글) — 「추진성과」(동반성장 사업 방식·SG-1 「동반성장 추진성과」)·「주요성과」(기관장평가 CE-10·11), 또는 「성과」 한 낱말 */
+const OUTCOME_THEME_TAILS = ["추진성과", "주요성과"];
+
+/**
+ * 성과를 맡는 대주제인가(평가구분 지표 닫기 관례 — 2026-11-25 M-SG 보고 「사업개요/추진내용 및 실적/추진성과/향후계획」): 이름(공백·기호 뺌)이 「성과」 하나이거나 「추진성과」·「주요성과」로 끝남.
+ * 「…흑자전환 성과」·「…소통 성과」처럼 문장형 대주제(기관장평가 CE-2·3·8)와 「추진내용 및 성과」·「성과지표 및 성과목표 설정」은 성과 대주제가 아님(그 대주제들은 지금처럼 각자 닫음)
+ */
+export function isOutcomeTheme(title: string): boolean {
+  const t = title.replace(/[^0-9A-Za-z가-힣]/g, "");
+  return t === "성과" || OUTCOME_THEME_TAILS.some((x) => t.endsWith(x));
+}

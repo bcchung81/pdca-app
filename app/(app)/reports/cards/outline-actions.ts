@@ -653,7 +653,7 @@ const saveUnitOutlineRow = (supabase: Prepared["supabase"], unitId: string, year
 function unitPartMerge(p: UnitPrepared, o: UnitOutline, out: MgOutlineOutput, key: string, story: MgMainStory | undefined, frame: OutlineFrame | undefined) {
   const limits = p.unit.engine.limits;
   const { hayKey, known } = evidenceOf(p.card.data, p.known, p.quoteOnly);
-  const cleaned = cleanMgComposition(out, hayKey, known, { indicator: p.mg.indicator, prior: p.mg.prior, axis: o.outline.mg?.axis ?? "", files: p.files, ...(p.mg.pageMm ? { pageMm: p.mg.pageMm } : {}) }, limits);
+  const cleaned = cleanMgComposition(out, hayKey, known, { indicator: p.mg.indicator, prior: p.mg.prior, axis: o.outline.mg?.axis ?? "", files: p.files, ...(p.mg.pageMm ? { pageMm: p.mg.pageMm } : {}), ...(p.mg.closeThemes ? { closeThemes: p.mg.closeThemes } : {}) }, limits);
   const merged = replaceMgPart(o.outline, cleaned.composition, key, { story, frame }, limits);
   const data = merged.changed ? addMgDataBlocks(merged.composition, p.mg.pages, key, p.mg.pageMm ?? undefined, limits) : { composition: merged.composition, notes: [] };
   const r = { ...merged, composition: data.composition };
@@ -678,7 +678,7 @@ async function runUnitReportOutline(unitId: string, sources: DraftSources | unde
       const limits = jp.unit.engine.limits;
       const { hayKey, known: numbers } = evidenceOf(jp.card.data, jp.known, jp.quoteOnly);
       // 평가 항목(평가내용·착안사항 — 지표 설정), 절 성과 재료(확정 매칭 원장의 성과 줄)
-      const cleaned = cleanMgComposition(oc.output, hayKey, numbers, { indicator: jp.mg.indicator, prior: jp.mg.prior, outcomes: ledgerOutcomeItems(jp.card.data, cleanLine, Infinity), files: jp.files, items: jp.mg.items, ...(jp.mg.pageMm ? { pageMm: jp.mg.pageMm } : {}) }, limits);
+      const cleaned = cleanMgComposition(oc.output, hayKey, numbers, { indicator: jp.mg.indicator, prior: jp.mg.prior, outcomes: ledgerOutcomeItems(jp.card.data, cleanLine, Infinity), files: jp.files, items: jp.mg.items, ...(jp.mg.pageMm ? { pageMm: jp.mg.pageMm } : {}), ...(jp.mg.closeThemes ? { closeThemes: jp.mg.closeThemes } : {}), renumberMarks: true }, limits);
       const data = addMgDataBlocks(cleaned.composition, jp.mg.pages, undefined, jp.mg.pageMm ?? undefined, limits);
       const composition: Composition = { ...data.composition, memo: (memo ?? "").slice(0, 500), module: 1, head: "all", sources: unitCompositionSources(jp) };
       const warnings = [...cleaned.warnings, ...data.notes, ...mgItemIssues(composition, jp.mg.items ?? [], { evals: jp.mg.evals, taskNo: jp.mg.taskNo, prior: jp.mg.prior }), ...mgCompositionIssues(composition, mgPdcaSkeleton(jp.card.data))];

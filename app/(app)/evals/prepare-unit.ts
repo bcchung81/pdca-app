@@ -20,7 +20,7 @@ import type { CurrentUser } from "../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../lib/evals/access.ts";
 import { changedLines, type UnitNow } from "../../../lib/evals/changed.ts";
 import { type EvMinShape, evFillVolume, evItemVolumeWarnings, evLimits, evMinShape, evMinTableWarnings, evTitleTimingWarnings } from "../../../lib/evals/engine.ts";
-import { guideHash } from "../../../lib/evals/guide.ts";
+import { guideFillLead, guideHash } from "../../../lib/evals/guide.ts";
 import { EVAL_YEAR, type EvalKind, evalKindOfUnit } from "../../../lib/evals/kinds.ts";
 import { type EvFile, type EvKnown, evBuild, evKnown, evYearSources } from "../../../lib/evals/known.ts";
 import { evalLens } from "../../../lib/evals/lens.ts";
@@ -88,6 +88,8 @@ export interface UnitCtx {
   engine: MgEngineInput & { sets: Required<MgEngineSets>; limits: MgLimits };
   /** 1쪽 이하 지표의 최소 짜임(없으면 null) */
   min: EvMinShape | null;
+  /** 분량 채움 보강 블록 요청 맨 앞의 지표 작성 지침 절(lib/evals/guide.ts guideFillLead — 지표 지침이 비면 없음) */
+  fillLead?: string;
   /** 초안 spec.ev(D6 — 매칭 카드별 data_rev·설정 쪽수·지침 해시 2개) */
   meta: EvDraftMeta;
   /** 초안 spec.sources의 자료 파일 줄(eval — 읽은 판 stamp) */
@@ -268,6 +270,7 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
       k,
       engine,
       min,
+      fillLead: guideFillLead(sets.draft.prompts, view.guide),
       meta,
       sources: files.map((f) => ({ kind: "eval", id: f.id, name: f.name, stamp: fileStamp(PARSER_VERSION, f.text.length) })),
       notes,

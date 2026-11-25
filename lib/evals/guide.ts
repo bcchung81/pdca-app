@@ -1,5 +1,9 @@
 // 평가구분 지침 두 자리(평가구분 공통 지침·지표 지침 — DB eval_kind_settings.guide·eval_unit_settings.guide)를 요청 글에 끼우고 판을 남김(순수).
 // 지침은 평가담당이 쓴 작성 지시일 뿐 근거가 아닙니다 — 숫자·인용 대조(knownNumbers 등)에 넣지 않습니다. 시스템 프롬프트에도 넣지 않고 요청 글 쪽 절(report-draft-ev/request.md guide.*)에만.
+// 지표 지침(eval_unit_settings.guide)이 그 지표 보고서의 주 작성 지시(지표별 메타프롬프트)이고 평가구분 공통 지침은 지표 지침에 없는 것만 채움(2026-11-25).
+// 자리(2026-11-25): 구성안·집필은 재료 뒤·작업 요청 앞(materials.ts evMaterialsPrompt 끝 — 긴 문맥은 지시를 자료 뒤에 둘 때 더 잘 따름. 집필은 바로 다음이 「승인된 구성안」,
+// 구성안은 「평가 항목」·「도식 고르기」 다음이 「이번 요청 — 구성안」 — 그 둘은 lib/ai/run.ts callReportOutlineMg가 붙임),
+// 분량 채움 보강은 블록 요청 맨 앞(「이번 요청」 바로 앞 — guideFillLead, 경영관리 보강 요청 글은 그대로)
 
 import { createHash } from "node:crypto";
 import { dataText } from "../ai/envelope.ts";
@@ -22,7 +26,7 @@ export interface EvalGuides {
 }
 
 /**
- * 지침 두 자리를 요청 글 절로 — 재료 순서가 ① 평가구분 공통 지침 → ② 공통 파일 → ③ 지표 지침 → ④ 지표 파일이라 따로 돌려줌.
+ * 지침 두 자리를 요청 글 절로 — 자료 블록 끝(재료 뒤)에 평가구분 공통 지침 → 지표 작성 지침 순서로 붙임(지표 지침이 작업 요청에 가장 가까움).
  * 빈 지침은 null(절을 넣지 않음). 지침 글은 봉투 밖 줄이라 봉투 이름 태그만 무력화(dataText — 다른 글자는 그대로)
  */
 export function guideBlocks(p: PromptSet, g: EvalGuides): { kind: string | null; indicator: string | null } {
@@ -32,4 +36,13 @@ export function guideBlocks(p: PromptSet, g: EvalGuides): { kind: string | null;
     kind: kind ? fillFrom(p, "request", "guide.kind", { kindGuide: dataText(kind) }) : null,
     indicator: indicator ? fillFrom(p, "request", "guide.indicator", { indicatorGuide: dataText(indicator) }) : null,
   };
+}
+
+/**
+ * 분량 채움 보강 블록 요청 맨 앞에 붙일 지표 작성 지침 절(report-draft-ev/request.md guide.fill — lib/reports/mg-fill.ts MgFillDeps.lead).
+ * 지표 지침만(평가구분 공통 지침은 넣지 않음). 비면 undefined(요청 글 그대로)
+ */
+export function guideFillLead(p: PromptSet, indicatorGuide: string | null | undefined): string | undefined {
+  const t = clean(indicatorGuide);
+  return t ? fillFrom(p, "request", "guide.fill", { indicatorGuide: dataText(t) }) : undefined;
 }

@@ -215,6 +215,8 @@ Node 24가 TypeScript를 빌드 없이 바로 실행합니다(`"type": "module"`
 - 숫자 근거 = 카드·첨부·실사 답변 + 연결된 공통 지식 조각(`relevantRefs(kb)`) + 그 지표 2025 보고서(`loadMgNumberEvidence`; 평가위원 지적 수치는 인용 대조에만)
 - **지표 단위 카드 밖 부분(R5)**: 표지·지적사항 조치실적·전년 대비·성과분석 및 환류는 지표 × 연도 × 부분 한 행(`eval_unit_report_parts`) — 표 틀·숫자는 코드(`lib/reports/unit-parts-mg.ts`, 칸마다 code·ai·human, 「재료로 다시 채우기」는 code 칸만 바꿈), 칸 문장은 AI(`report_unit_mg`, 로컬 CLI로만). **카드 전용 자료·보고서 추가자료 원문은 AI에 주지 않고**(금기 4 해석) 숫자 근거는 `unitAiKnownNumbers`뿐(평가위원 지적·시정조치 계획·편람 수치는 근거 아님). 화면 `/reports/business/<지표>/parts`, 한글 내려받기는 `sectionMarkdown`(과제별)·`unit-report-md.ts`(지표 한 파일)
 
+**평가구분 지표 초안**(기관장평가·동반성장 — `docs/design/evals.md`): 지표 지침(`eval_unit_settings.guide`)이 **지표별 메타프롬프트(「지표 작성 지침」, 주 작성 지시)**이고 공통 지침(`eval_kind_settings.guide`)은 평가구분 고유 규칙 몇 줄만. 두 지침은 요청 글의 **재료 뒤·작업 요청 앞**(구성안·집필)과 분량 보강 블록 요청 맨 앞(`guideFillLead`)에 들어가고 근거가 아님. 평가구분 보강은 숫자 블록을 지우지 않고(`figuresBlurred` 거절)·배정을 채운 평가내용을 늘리지 않고·빠진 절을 결정론으로 되살림, 성과 대주제(「추진성과」·「주요성과」)가 있는 평가내용은 그 대주제만 성과로 닫음(`isOutcomeTheme`) — 모두 `subject: "unit"`일 때만이라 경영관리 출력은 그대로
+
 상세: `docs/design/report-draft.md`
 
 ### 공통 지식 적재

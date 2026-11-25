@@ -208,13 +208,13 @@ export function fillClosingOutcome(plan: Composition, got: Map<string, { blocks:
     // 넣기는 뒤 자리부터 해도 절마다 자리가 하나라 순번이 어긋나지 않음
     for (const slot of slots) {
       const lines = picked.get(slot.key)!.sort((a, b) => a - b).map((i) => pool[i]);
-      if (!lines.length && !tagOf) {
-        skipped.push(slot.key);
+      // 남은 줄이 없으면 채우지 않음 — 평가구분 지표(tagOf)도 【확인】 자리표시 블록을 끼우지 않고(2026-11-25 C2 r3 CE-6: 추진성과 전체가 「【확인: 평가내용 2 추진성과 실적】」 한 칸) 그 절을 needed로만 알림.
+      // 구성안의 추진성과 블록이 초안에 없으면 분량 보강의 빠진 블록 되살리기(mg-fill.ts — closed에 없으므로)가 구성안 재료로 다시 써 보고, 못 쓰면 닫기 경고가 남음
+      if (!lines.length) {
+        (tagOf ? needed : skipped).push(slot.key);
         continue;
       }
-      const n = evalOf.get(slot.key);
-      if (!lines.length) needed.push(slot.key);
-      const items = lines.length ? lines : [`【확인: ${n ? `평가내용 ${n} ` : ""}추진성과 실적】`];
+      const items = lines;
       const g = got.get(slot.key)!;
       // 평가구분 지표: 수치 든 줄이 하나도 없으면 수치 칸(head)이 빈 상자 대신 불릿 블록으로
       const kind = tagOf && slot.kind === "stats" && lines.length && !lines.some((l) => /\d/.test(l)) ? "bullets" : slot.kind;
@@ -248,7 +248,7 @@ export function fillClosingOutcome(plan: Composition, got: Map<string, { blocks:
         return p ? `평가내용 ${p.evalNo} · 대주제 ${p.themeNo}${p.mark ? ` · ${p.mark}` : ""}` : k;
       });
       // needed는 평가구분 지표(tagOf)에서만 생김
-      res.warnings.push(`추진성과 보강: 절 ${needed.length}개(${names.join(" / ")})는 그 평가내용의 확정 매칭 과제 원장에 성과 줄이 없거나 다른 절에 이미 쓰여 추진성과를 【확인】 자리표시로 두었습니다 — 그 평가내용의 지표 파일이나 매칭 과제로 실적을 채워 주세요`);
+      res.warnings.push(`추진성과 보강: 절 ${needed.length}개(${names.join(" / ")})는 그 평가내용의 확정 매칭 과제 원장에 성과 줄이 없거나 다른 절에 이미 쓰여 원장 줄로 추진성과를 채우지 않았습니다 — 분량 보강이 구성안 재료로 다시 써 보고, 그래도 비면 그 평가내용의 지표 파일이나 매칭 과제로 실적을 채워 주세요`);
     }
     if (skipped.length && pool.length) res.warnings.push(`추진성과 보강: 원장 성과 줄이 다른 절 글에 이미 쓰여(같은 수치·같은 문장) 절 ${skipped.length}개는 채우지 않음 — 그 절의 근거로 추진성과를 써 주세요`);
   }

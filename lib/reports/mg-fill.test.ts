@@ -8,7 +8,7 @@ import type { Block, BlockOutput } from "./blocks.ts";
 import { mgSpecHeight } from "./business-layout.ts";
 import { DRAFT_CONFLICT_MSG } from "./draft-store.ts";
 import { PAGE_MM, hollowBoxes } from "./fit.ts";
-import { type FillCall, type FillPlan, type FillRef, type FillTarget, type MgFillInput, type MgFillRun, MG_FILL, acceptFill, avoidList, emptyBlock, fillMessage, fillRequestText, fillWarnings, hollowByBlock, mgAdherenceWarning, mgFillPatch, mgFillReasons, linkedFacts, missingBlocks, missingSlot, pickFillTargets, repeatsOf, runMgFill, saveFirstThenFill, sentencesOf, unusedLedgerFacts } from "./mg-fill.ts";
+import { type FillCall, type FillPlan, type FillRef, type FillTarget, type MgFillInput, type MgFillRun, MG_FILL, acceptFill, figuresBlurred, holdsFigures, missingParts, withPart, avoidList, emptyBlock, fillMessage, fillRequestText, fillWarnings, hollowByBlock, mgAdherenceWarning, mgFillPatch, mgFillReasons, linkedFacts, missingBlocks, missingSlot, pickFillTargets, repeatsOf, runMgFill, saveFirstThenFill, sentencesOf, unusedLedgerFacts } from "./mg-fill.ts";
 import { type PlanBlock, planAdherence } from "./composition.ts";
 import { blockShapeCode } from "./block-shape.ts";
 import { AI_LIMITS } from "../ai/request-log.ts";
@@ -297,6 +297,22 @@ test("다시 쓰기: 받은 블록은 그 블록만 바뀌고(사람이 고친 �
   assert.match(seen[0], /모양 바꾸기[^\n]*없음 — 이 요청은 모양을 바꾸지 않음/);
   assert.equal(baseSpec.blocks![0].items.length, 1, "원래 초안은 그대로");
   assert.deepEqual(run.usage.input, usage.input * res(run).length);
+});
+
+test("다시 쓰기 앞 절(lead — 평가구분 지표 작성 지침, 2026-11-25): 있으면 블록 요청마다 맨 앞에 그 절 + 빈 줄 + 예전 요청 글, 없으면(경영관리) 예전 요청 글과 바이트까지 같음", async () => {
+  const grow = (b: Block) => ({ ...b, items: [...b.items, b.label === "추진내용" ? "직무교육 120명 수료로 현장 역량을 높임" : "참여 기관 23곳으로 늘려 협업 범위를 넓힘"] });
+  const plain: string[] = [];
+  const led: string[] = [];
+  const lead = "「지표 작성 지침」 — 더미 지침\n성과는 수혜 기관 수로 보인다.";
+  await runMgFill(baseSpec, input, deps(okCall(grow, plain)));
+  await runMgFill(baseSpec, input, { ...deps(okCall(grow, led)), lead });
+  assert.ok(plain.length > 0 && plain.length === led.length);
+  led.forEach((s, i) => assert.equal(s, `${lead}\n\n${plain[i]}`, `${i}번 요청`));
+  assert.ok(plain.every((s) => s.startsWith("「이번 요청 — 블록 고치기」") && !s.includes("지표 작성 지침")), "lead 없으면 블록 고치기 요청 글 그대로");
+  // 빈 글 lead도 붙이지 않음
+  const empty: string[] = [];
+  await runMgFill(baseSpec, input, { ...deps(okCall(grow, empty)), lead: "" });
+  assert.deepEqual(empty, plain);
 });
 
 test("다시 쓰기: 근거 밖 숫자·종류 바꾸기·칸 수 바꾸기·바꾸지 않음·호출 실패는 받지 않고 1차 글 유지(다음 블록은 계속)", async () => {
@@ -1103,4 +1119,87 @@ test("평가구분 인자(2026-11-23): 한 쪽 높이 spec.mg.pageMm이 있으�
   assert.equal(one.rounds.filter((r) => !r.cleanup).length, 1, "라운드 상한 1이면 2회차 없음");
   const all = (await runMgFill(far, input, deps(growCall(far, () => true))))!;
   assert.equal(all.rounds.filter((r) => !r.cleanup).length, MG_FILL.rounds, "rounds를 안 주면 지금 상한");
+});
+
+// ---------------------------------------------------------------------------
+// 평가구분 숫자 블록 지키기(2026-11-25 블라인드 비평 C2 「숫자를 흐린 칸」)
+
+const C = part("3.2.가", 3, "나");
+const dataTable = block({ kind: "table", variant: "bars", label: "목표 상향", items: ["지표", "’24 목표", "’26 목표"], cells: [cell("조기 개선율", ["50%", "68.6%"]), cell("소요일수", ["4.18일", "2.09일"])] });
+const blurSpec = mgSpec([[A, dataTable], [A, bullets("추진내용", ["조기 개선율 68.6% 목표로 상향"])], [B, bullets("추진성과", ["조기 개선율 68.6% 목표 설정"])], [C, bullets("추진내용", ["소요일수 2.09일 목표"])]], 2);
+
+test("평가구분 반복 수치(repeatsOf unit): 숫자 블록(표·막대 표·수치 띠)은 빼는 쪽에 넣지 않음 — 경영관리(unit 없음)는 예전처럼 숫자 블록도 빼는 쪽", () => {
+  assert.ok(holdsFigures(dataTable) && holdsFigures({ kind: "stats", variant: "" }) && !holdsFigures({ kind: "bullets", variant: "" }));
+  const mg = repeatsOf(blurSpec);
+  const r = mg.find((x) => x.figure.includes("68.6"));
+  assert.ok(r && r.others.includes(0), "경영관리: 표(0번)도 빼는 쪽 — 지금 그대로");
+  const unit = repeatsOf(blurSpec, undefined, true).find((x) => x.figure.includes("68.6"));
+  assert.ok(unit, "글 블록이 빼는 쪽으로 남아 사유는 있음");
+  assert.equal(unit!.keep, r!.keep, "남길 자리는 같음");
+  assert.ok(!unit!.others.includes(0), "표는 빼는 쪽 아님");
+  // 숫자 블록과 남길 자리만 가진 수치는 사유가 아님
+  const onlyData = mgSpec([[A, dataTable], [B, block({ ...dataTable, label: "추진성과" })], [C, bullets("추진내용", ["다른 글"])]], 2);
+  assert.ok(repeatsOf(onlyData, undefined, true).every((x) => x.others.length > 0));
+});
+
+test("숫자 칸을 말로 바꿨나(figuresBlurred): 수치가 있던 칸이 말뿐이면 참, 숫자를 지키며 늘리면 거짓, 값 충돌로 버린 값만 있던 칸은 예외", () => {
+  const words = block({ ...dataTable, cells: [cell("조기 개선율", ["1차년도 출발 목표", "68.6%"]), cell("소요일수", ["4.18일", "3차년도 하향 목표"])] });
+  assert.ok(figuresBlurred(dataTable, words));
+  const kept = block({ ...dataTable, cells: [cell("조기 개선율", ["50%(1차년도)", "68.6%(3차년도)"]), cell("소요일수", ["4.18일", "2.09일(임기 말)"])] });
+  assert.ok(!figuresBlurred(dataTable, kept));
+  assert.ok(!figuresBlurred(dataTable, words, ["50%", "2.09일"]), "버린 값 칸은 말로 바뀌어도 됨");
+});
+
+test("보강 받기(acceptFill): 평가구분(subject unit)은 숫자 블록의 숫자 칸을 말로 바꾼 판을 받지 않음, 경영관리는 이 사유로 막지 않음", () => {
+  const words = out(block({ ...dataTable, cells: [cell("조기 개선율", ["1차년도 출발 목표", "68.6%"]), cell("소요일수", ["4.18일", "3차년도 하향 목표"])] }));
+  const unit = acceptFill(blurSpec, 0, words, { ...input, subject: "unit" }, () => true, null);
+  assert.deepEqual(unit, { ok: false, reason: "수치 칸을 말로 바꿈 — 데이터 블록의 숫자는 지우지 않음" });
+  const mg = acceptFill(blurSpec, 0, words, input, () => true, null);
+  assert.ok(mg.ok || !mg.reason.startsWith("수치 칸을 말로"), "경영관리: 새 사유 없음(지금 그대로)");
+});
+
+// ---------------------------------------------------------------------------
+// 평가구분 빠진 절 되살리기(2026-11-25 C2 r2 SG-3 — 집필이 승인한 과제1 「추진성과」 절을 통째로 빠뜨림)
+
+const P1 = { ...part("3.1.가", 3, "가"), themeNo: 1, themeTitle: "사업개요" };
+const P2 = { ...part("3.2.가", 3, "가"), themeNo: 2, themeTitle: "추진성과" };
+const P3 = { ...part("3.3.가", 3, "가"), themeNo: 3, themeTitle: "향후계획" };
+const partPlan: FillPlan = {
+  materials: [{ id: "m1", kind: "fact", text: "교육 과정 개편과 운영 방식 개선", when: "", source: "카드", quote: "", found: true }],
+  blocks: [plan({ kind: "bullets", label: "추진배경", at: P1.key, cells: 1 }), plan({ kind: "bullets", label: "추진성과", at: P2.key, cells: 1, purpose: "성과", materials: ["m1"] }), plan({ kind: "bullets", label: "추진계획", at: P3.key, cells: 1 })],
+  mg: { indicator: "지표", parts: [P1, P2, P3] } as any,
+};
+const partSpec = () => mgSpec([[P1, bullets("추진배경", ["교육 체계 개편 추진"])], [P3, bullets("추진계획", ["’27년 확대 운영"])]], 2);
+const fillPart = (shape: string) => (shape.includes("불릿") || shape === "bullets" ? block({ kind: "bullets", label: "추진성과", items: ["교육 과정을 다시 짜 운영 방식을 부서 의견으로 바꿈"] }) : null);
+
+test("빠진 절 찾기·세우기(missingParts·withPart): 초안에 없는 구성안 절(블록 있는 것) — 성과 대주제 먼저, 세울 자리는 앞 구성안 절 뒤(절 순서·블록 자리)", () => {
+  const spec = partSpec();
+  assert.deepEqual(missingParts(spec, partPlan).map((p) => p.key), [P2.key]);
+  const two = mgSpec([[P1, bullets("추진배경", ["개편"])]], 2);
+  assert.deepEqual(missingParts(two, partPlan).map((p) => p.key), [P2.key, P3.key], "성과 대주제(추진성과) 먼저");
+  const w = withPart(spec, partPlan, P2);
+  assert.deepEqual(w.spec.mg!.parts.map((p) => p.key), [P1.key, P2.key, P3.key]);
+  assert.equal(w.pos, 1, "P1 마지막 블록 다음");
+  assert.equal(w.spec.blocks!.length, spec.blocks!.length, "블록은 부르는 쪽이 끼움");
+});
+
+test("빠진 절 되살리기(runMgFill): 평가구분은 그 절 첫 구성안 블록을 빈 모양으로 끼워 채우고 절을 세움 → 「승인한 절」 경고를 다시 셈(다 쓰면 뺌) · 경영관리(subject 없음)는 절째 되살리지 않음(지금 그대로)", async () => {
+  const seen: Array<{ prompt: string; t: FillTarget }> = [];
+  const unitIn: MgFillInput = { ...input, plan: partPlan, subject: "unit" };
+  const run = await runMgFill(partSpec(), unitIn, deps(reviveCall(fillPart, seen)));
+  assert.ok(run);
+  assert.deepEqual(run.spec.mg!.parts.map((p) => p.key), [P1.key, P2.key, P3.key]);
+  assert.equal(run.spec.mg!.at[1], P2.key);
+  assert.equal(run.spec.blocks![1].label, "추진성과");
+  const r = run.revived.find((x) => x.part);
+  assert.ok(r?.ok, JSON.stringify(run.revived));
+  assert.match(seen[0].prompt, /「이번 요청 — 블록 고치기」/);
+  const first = { spec: partSpec(), warnings: ["구성안: 승인한 절 3개 중 1개(평가내용 3 · 대주제 2 · 가. 가 절)를 쓰지 않았습니다 — 다시 만들거나 구성안을 고쳐 주세요."] };
+  const patched = mgFillPatch(first, run, unitIn);
+  assert.ok(!patched.warnings.some((w) => w.startsWith("구성안: 승인한 절 ")), "절을 다 썼으면 경고를 뺌");
+  assert.ok(fillWarnings(run).some((w) => w.includes("빠진 절 다시 세움")));
+  // 경영관리: 절째 빠진 것은 지금처럼 건드리지 않음
+  const mgRun = await runMgFill(partSpec(), { ...input, plan: partPlan }, deps(reviveCall(fillPart)));
+  assert.ok(!mgRun || mgRun.spec.mg!.parts.length === 2);
+  assert.ok(!mgRun || !mgRun.revived.some((x) => x.part));
 });

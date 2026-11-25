@@ -277,7 +277,7 @@ async function writeUnitDraftWork(r: UnitJob, plan: Composition & { mg: NonNulla
     };
     const row: Record<string, unknown> = { spec, warnings, unknown_numbers: v.unknownNumbers, model: modelLabel(call), created_by: me.id, outline: plan, outline_status: "approved", outline_approved_by: me.id, outline_approved_at: new Date().toISOString() };
     // 보탤 재료는 원장 사실만(공통 지식 조각 없음), 목표는 절이 선 평가내용 쪽만·규정을 넘은 평가내용은 안 보탬(evFillVolume), 1쪽 이하 지표는 보강 라운드 상한(evMinShape)
-    const fillIn: MgFillInput = { card: card.data, known, quoteOnly, year, today: actuals.today, closed: v.closed, plan, dropped: v.droppedShapes, refs: [], volume: evFillVolume(evItemPages(p.unit.view), p.unit.view.pagesBasis), ...(p.unit.min ? { rounds: p.unit.min.fillRounds } : {}) };
+    const fillIn: MgFillInput = { card: card.data, known, quoteOnly, year, today: actuals.today, closed: v.closed, plan, dropped: v.droppedShapes, refs: [], volume: evFillVolume(evItemPages(p.unit.view), p.unit.view.pagesBasis), ...(p.unit.min ? { rounds: p.unit.min.fillRounds } : {}), subject: "unit" };
     const saved = await saveUnitFirstThenFill<MgFillRun>(
       supabase,
       p.unit.id,
@@ -285,7 +285,8 @@ async function writeUnitDraftWork(r: UnitJob, plan: Composition & { mg: NonNulla
       row,
       p.base,
       async () => {
-        const run = await runMgFill(spec, fillIn, { prompts: p.unit.engine.sets.block.prompts, call: unitFillCall(p), t0, firstMs, deadlineMs: fixDeadlineMs() });
+        // 지표 작성 지침을 블록 요청 맨 앞에(2026-11-25 — 보강도 지표 지침을 따름). 경영관리 보강(writeMgDraftWork)은 lead 없이 그대로
+        const run = await runMgFill(spec, fillIn, { prompts: p.unit.engine.sets.block.prompts, call: unitFillCall(p), t0, firstMs, deadlineMs: fixDeadlineMs(), lead: p.unit.fillLead });
         if (!run) return null;
         const patch = mgFillPatch({ spec, warnings }, run, fillIn);
         return { patch: { spec: patch.spec, warnings: [...patch.warnings.filter((w) => !extra.includes(w)), ...unitWarnings(patch.spec, p)], unknown_numbers: patch.unknownNumbers }, value: run };

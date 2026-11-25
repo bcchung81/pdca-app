@@ -392,6 +392,21 @@ export type BlockOutput = z.infer<typeof BlockOut>;
 // ---------------------------------------------------------------------------
 // 정리·검증(결정론)
 
+/** 평가구분 지표 수치 표 칸 상한(opts.unit — 행 머리·값 칸, 쉐브론 표 값 칸과 같은 120) */
+export const UNIT_TABLE_LIMITS = { head: 80, value: 120, tag: 40 } as const;
+/** 상한 판정 전에 글 정리만 할 때의 길이(사실상 자르지 않음) */
+const UNIT_CELL_FULL = 10_000;
+
+/** 글자 한도로 자르되 닫히지 않은 【…】·(…)는 여는 기호 앞에서 끊음(lib/reports/section.ts clipLine과 같은 규칙 — section.ts가 이 파일을 import해 여기 따로 둠) */
+function clipCell(s: string, max: number): string {
+  let t = s.slice(0, max);
+  for (const [open, close] of [["【", "】"], ["(", ")"]]) {
+    const i = t.lastIndexOf(open);
+    if (i >= 0 && !t.includes(close, i)) t = t.slice(0, i);
+  }
+  return t.replace(/[\s,･·—-]+$/, "");
+}
+
 export interface BlockClean {
   blocks: Block[];
   /** 뺀 블록 이유(경고) */
@@ -409,19 +424,31 @@ export interface BlockClean {
  * opts.mg(경영관리 집필·블록 고치기 — mg-draft.ts·block-edit.ts checkBlock): PDCA 순환을 4칸까지만(주요사업은 6칸까지 — 2026-11-09 P4, 경영관리는 예전 그대로).
  * 주요사업 전용 종류(2026-11-10 P5)도 경영관리면 기존 표로 되돌림 — 행렬(matrix)은 쉐브론 머리 표(table:chevron — 행 = 갈래, 열 머리 = 단계), 재편 매핑도(remap)는 전후 비교 표(compare:table)
  */
-export function cleanBlocks(raw: BlockOutput[], line: (s: unknown, max?: number) => string, found: (s: string) => boolean, opts: { biz?: boolean; mg?: boolean } = {}): BlockClean {
+export function cleanBlocks(raw: BlockOutput[], line: (s: unknown, max?: number) => string, found: (s: string) => boolean, opts: { biz?: boolean; mg?: boolean; unit?: boolean } = {}): BlockClean {
   const dropped: string[] = [];
+  // 평가구분 지표(opts.unit — 2026-11-25 블라인드 비평 C2: 수치 표 행 머리 40자·값 칸 60자에서 글 중간·괄호 안이 잘림): 수치 표 칸 상한을 UNIT_TABLE_LIMITS로 늘리고,
+  // 그래도 넘으면 닫히지 않은 괄호 앞에서 끊고(clipCell) 「표 칸」 경고. 없으면(경영관리·주요사업) 지금 그대로 line(…, max)
+  const clipped: string[] = [];
+  const cell = (s: unknown, max: number) => {
+    if (!opts.unit) return line(s, max);
+    const full = line(s, UNIT_CELL_FULL);
+    if (full.length <= max) return full;
+    clipped.push(full);
+    return clipCell(full, max);
+  };
   const droppedShapes: BlockClean["droppedShapes"] = [];
   const list = (a: unknown, max: number, len = 200) => (Array.isArray(a) ? a.map((x) => line(x, len)).filter(Boolean).slice(0, max) : []);
-  const cells = (a: unknown, max: number) =>
+  // ladder = 2단 라벨 표(큰 라벨 head·하위 라벨 tag): 평가구분(opts.unit)은 큰 라벨 80자·하위 라벨 UNIT_TABLE_LIMITS.tag자까지 두고 괄호 앞에서 끊음(2026-11-25 C2 r3 SG-1 — 하위 라벨
+  // 「②-1 공공·해외 판로개척(중소기업 판로지원)」이 20자에서 잘려 괄호가 안 닫힘). 그 밖(다른 종류·경영관리)은 지금 그대로
+  const cells = (a: unknown, max: number, ladder = false) =>
     (Array.isArray(a) ? a : [])
-      .map((c: Json) => ({ head: line(c?.head, 60), tag: line(c?.tag, 20), bullets: list(c?.bullets, 5, 160), note: line(c?.note, 120), ...(c?.focus === true ? { focus: true } : {}) }))
+      .map((c: Json) => ({ head: ladder && opts.unit ? cell(c?.head, UNIT_TABLE_LIMITS.head) : line(c?.head, 60), tag: ladder && opts.unit ? cell(c?.tag, UNIT_TABLE_LIMITS.tag) : line(c?.tag, 20), bullets: list(c?.bullets, 5, 160), note: line(c?.note, 120), ...(c?.focus === true ? { focus: true } : {}) }))
       .filter((c) => c.head || c.bullets.length || c.note)
       .slice(0, max);
   // 수치 표 칸 값은 자리를 지켜야 하므로(빈 칸도 한 열) 거르지 않고 열 수에 맞춤
   const tableRows = (a: unknown, cols: number, len = 60) =>
     (Array.isArray(a) ? a : [])
-      .map((c: Json) => ({ head: line(c?.head, 40), tag: "", bullets: Array.from({ length: cols }, (_, i) => line(Array.isArray(c?.bullets) ? c.bullets[i] : "", len)), note: "" }))
+      .map((c: Json) => ({ head: cell(c?.head, opts.unit ? UNIT_TABLE_LIMITS.head : 40), tag: "", bullets: Array.from({ length: cols }, (_, i) => cell(Array.isArray(c?.bullets) ? c.bullets[i] : "", opts.unit ? Math.max(len, UNIT_TABLE_LIMITS.value) : len)), note: "" }))
       .filter((c) => c.head || c.bullets.some(Boolean))
       .slice(0, 6);
   const blocks: Block[] = [];
@@ -457,11 +484,12 @@ export function cleanBlocks(raw: BlockOutput[], line: (s: unknown, max?: number)
       // 2단 라벨 표(ladder): cells = 행(head 큰 라벨 — 이어진 같은 라벨·빈 글은 한 칸으로 합침, tag 하위 라벨, bullets 내용) 6행까지
       // 흐름 표(cascade — 묶음 사이 ▼)는 큰 라벨 묶음이 둘 이상일 때만(하나면 ▼가 없어 2단 라벨 표와 같음 — ladder로)
       x.items = [];
-      x.cells = cells(b.cells, 12).filter((c) => c.bullets.length).slice(0, 6);
+      x.cells = cells(b.cells, 12, true).filter((c) => c.bullets.length).slice(0, 6);
       if (x.variant === "cascade" && ladderGroups(x.cells).length < 2) x.variant = "ladder";
     } else if (kind === "table") {
       // 쉐브론 머리 표(chevron)·로드맵(roadmap)은 값 칸이 단계별 내용이라 조금 길게(120자)
-      x.items = list(b.items, 6, 30);
+      // 평가구분(opts.unit)은 열 머리도 행 머리 상한까지 두고 괄호 앞에서 끊음(2026-11-25 C2 r3 CE-6 — 「…(’27~’31 중장기 계획 기준」 30자에서 닫는 괄호가 잘림)
+      x.items = opts.unit ? (Array.isArray(b.items) ? b.items.map((s: unknown) => cell(s, UNIT_TABLE_LIMITS.head)).filter(Boolean).slice(0, 6) : []) : list(b.items, 6, 30);
       x.cells = x.items.length >= 3 ? tableRows(b.cells, x.items.length - 1, isChevronTable(x) ? 120 : 60) : [];
     } else if (kind === "matrix") {
       // 갈래 × 단계 행렬(2026-11-10 P5): items = [구석 머리(빈 글도 자리를 지킴), 행(단계) 머리 2~4], cells = 열(갈래) 4개까지(head 갈래 이름, bullets = 행 순서대로 칸 값 160자 — 수치 표처럼 빈 칸도 자리를 지킴).
@@ -555,6 +583,7 @@ export function cleanBlocks(raw: BlockOutput[], line: (s: unknown, max?: number)
     }
     blocks.push(x);
   }
+  if (clipped.length) dropped.push(`표 칸: 표 칸 글 ${clipped.length}개가 길어(머리 ${UNIT_TABLE_LIMITS.head}자·하위 라벨 ${UNIT_TABLE_LIMITS.tag}자·값 칸 ${UNIT_TABLE_LIMITS.value}자 넘음) 잘랐습니다(${clipped.slice(0, 3).map((t) => `「${t.slice(0, 24)}…」`).join(" · ")}) — 칸 글을 줄이거나 설명은 표 밖 줄로 옮겨 주세요`);
   return { blocks, dropped, droppedShapes };
 }
 

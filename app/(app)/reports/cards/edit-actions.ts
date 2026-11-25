@@ -471,7 +471,7 @@ async function runUnitBlockEdit(unitId: string, raw: { blockIndex: number; kind:
     const call = await callReportBlock({ kind: "edit", prompt, mg: true, sets });
     await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
     const hay = quoteHay(p);
-    const v = verifyBlockEdit(before, call.output.block, cleanLine, (q) => quoteFoundIn(hay, q), rules);
+    const v = verifyBlockEdit(before, call.output.block, cleanLine, (q) => quoteFoundIn(hay, q), rules, { unit: true });
     if (!v.ok) return { ok: false, message: v.message };
     if (canonicalJson(v.block) === canonicalJson(before)) return { ok: true, kind: "edit", blockIndex: req.blockIndex, reply: cleanLine(call.output.reply, 600) || "바꿀 곳이 없었습니다.", changed: 0, editId: null, version: d.version, unknown: 0, message: "AI가 블록을 바꾸지 않았습니다." };
     const next = applyBlockEdit(d.spec, req.blockIndex, v.block);
@@ -554,7 +554,7 @@ async function applyUnitBlockShape(unitId: string, raw: { blockIndex: number; ou
   const p = await prepareUnitDraft(unitId, d.sources, { loose: d.saved });
   if (!p.ok) return { ok: false, message: p.message };
   const hay = quoteHay(p);
-  const v = checkBlock(before, raw.out, cleanLine, (q) => quoteFoundIn(hay, q), rulesOf(d, p));
+  const v = checkBlock(before, raw.out, cleanLine, (q) => quoteFoundIn(hay, q), rulesOf(d, p), { unit: true });
   if (!v.ok) return { ok: false, message: `고른 안을 쓸 수 없습니다 — ${v.reason || "칸이 모자라거나 형식이 틀림"}.` };
   if (!v.shape) return { ok: false, message: "고른 안이 지금 모양과 같습니다." };
   const next = applyBlockEdit(d.spec, blockIndex, v.block);
