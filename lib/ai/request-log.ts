@@ -15,7 +15,7 @@ import { aiUsageColumns } from "./pricing.ts";
 export const AI_LIMITS = {
   /** 최근 60초 안 호출 수 상한(다른 AI 작성지원 기능과 합산 — 첨부 그림 설명은 따로 셈) */
   perMinute: 5,
-  /** 동시에 돌 수 있는 호출 수(진행 중 running — 일괄 점검 동시 2건과 맞춤) */
+  /** 동시에 돌 수 있는 호출 수(진행 중 running) — 월간 점검을 시작할 때만 INSPECT_LIMITS.running */
   running: 2,
   /** 이보다 오래된 running 행은 끝맺지 못한 호출(함수가 시간 제한에서 끊김)로 보고 닫음 — 가장 긴 호출(집필 + 자동 고치기 ≈ 13분)보다 길게 */
   staleMs: 20 * 60_000,
@@ -26,17 +26,28 @@ export const AI_LIMITS = {
  * 그보다 넉넉한 15건. 동시 3건 = 올리기 + 다른 탭의 요청 때 다시 읽기가 겹쳐도 막지 않는 수. DB 함수 start_ai_request에 같은 값 */
 export const DESCRIBE_LIMITS = { perMinute: 15, running: 3 } as const;
 
+/**
+ * 월간 점검(inspection)을 시작할 때의 동시 한도(2026-11-25 — 일괄 점검 동시 4건, lib/ai/pool.ts BATCH_CONCURRENCY와 같음). 진행 중 수는 다른 기능과 함께 셈
+ * (그림 설명만 뺌) — 일괄 점검이 도는 동안 다른 AI 요청은 AI_LIMITS.running(2)에 걸려 「이미 N건」으로 기다림. 1분 상한은 AI_LIMITS와 같음.
+ * DB 함수 start_ai_request(20261125110000)에 같은 값
+ */
+export const INSPECT_LIMITS = { running: 4 } as const;
+
+/** 동시 한도를 따로 두는 기능(월간 점검 — 한도 INSPECT_LIMITS) */
+export const INSPECT_FEATURE = "inspection";
+
 /** 따로 세는 기능(첨부 그림 설명 — 올리기 흐름의 부속, 한도 DESCRIBE_LIMITS) */
 export const DESCRIBE_FEATURE = "material_describe";
 
-type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h: number };
+/** 토큰 사용량(lib/ai/run.ts Usage와 같은 모양) — latency(API 스트림 첫 응답·첫 글 시각·답 글자 수)는 끝맺을 때 timings에 합침 */
+type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h: number; latency?: { ttft?: number; text?: number; chars?: number } };
 
 export interface AiRequestFinish {
   status: "ok" | "error";
   model?: string;
   usage?: Usage;
   error?: string;
-  /** 단계별 ms(prepare·call·fix·verify·save 등) + 고치기를 건너뛴 이유(skip — 글자) */
+  /** 단계별 ms(prepare·call·fix·verify·save 등) + 고치기를 건너뛴 이유(skip — 글자). usage.latency(ttft·text·chars)가 있으면 합쳐 남음(같은 이름은 이쪽이 앞섬) */
   timings?: Record<string, number | string>;
 }
 
@@ -52,7 +63,8 @@ export const AI_PAUSED_MESSAGE = "관리자가 AI 기능을 잠시 멈췄습니�
 /** 한도에 걸렸을 때 안내(한 건) */
 function limitMessage(s: { running: number; recent: number }, feature: string): string {
   const lim = feature === DESCRIBE_FEATURE ? DESCRIBE_LIMITS : AI_LIMITS;
-  if (s.running >= lim.running) return `AI 작업이 이미 ${s.running}건 돌고 있습니다. 끝난 뒤 다시 시도해 주세요.`;
+  const running = feature === INSPECT_FEATURE ? INSPECT_LIMITS.running : lim.running;
+  if (s.running >= running) return `AI 작업이 이미 ${s.running}건 돌고 있습니다. 끝난 뒤 다시 시도해 주세요.`;
   return "요청이 너무 잦습니다. 1분 뒤 다시 시도해 주세요.";
 }
 
@@ -138,10 +150,20 @@ function finisher(db: SupabaseClient, id: number, key: string, start: number) {
       p_cache_write_1h_tokens: u?.cache_write_1h_tokens ?? null,
       p_error: f.error ? f.error.slice(0, 300) : null,
       p_duration_ms: Math.max(0, Math.round(end - start)),
-      p_timings: f.timings ?? null,
+      p_timings: mergedTimings(f),
     });
     if (error) console.error("finishAiRequest", error.message);
   };
+}
+
+/**
+ * 호출 기록 timings = usage.latency(API 스트림 — ttft·text·chars, 값이 있는 키만) + 기능이 준 timings(같은 이름이면 기능 값이 앞섬). 둘 다 없으면 null.
+ * 집필 + 자동 고치기처럼 사용량을 더한 호출은 1차 호출의 latency가 남음(lib/ai/run.ts callReportSectionFitted)
+ */
+export function mergedTimings(f: Pick<AiRequestFinish, "usage" | "timings">): Record<string, number | string> | null {
+  const lat = Object.fromEntries(Object.entries(f.usage?.latency ?? {}).filter(([, v]) => typeof v === "number" && Number.isFinite(v)));
+  const out = { ...lat, ...(f.timings ?? {}) };
+  return Object.keys(out).length ? out : null;
 }
 
 /** AI 사용량 화면의 상태: running(진행 중) · stalled(끝맺지 못한 오래된 running — 다음 호출 때 error로 닫힘) · ok · error */

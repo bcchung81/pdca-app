@@ -2,8 +2,9 @@
 // 서버 액션은 시작만 하고(lib/ai/background.ts) AI 호출·검증·저장은 after()에서 돎. 화면은 GET 라우트(app/api/ai/requests)로 진행 상태를 읽고
 // 끝난 결과는 ai_results(app/api/ai/results)에서 받음. 여기는 서버(시작 전 중복 막기·라우트)와 화면(머리띠·대화 차례)이 함께 쓰는 판정·글만 둠.
 
-import { unitOfMode } from "../evals/subject.ts";
+import { unitKey, unitOfMode } from "../evals/subject.ts";
 import { AI_LIMITS } from "./request-log.ts";
+import { type AiPhase, isAiPhase } from "./request-phase.ts";
 
 /**
  * 작업 종류 → 호출 기록 기능 키(ai_requests.feature)·묶음(같은 카드에서 한 번에 하나 — 같은 묶음끼리 막음)·이름.
@@ -51,6 +52,8 @@ export interface JobRow {
   error: string | null;
   created_at: string;
   finished_at: string | null;
+  /** 작업 단계(서버가 rpc로 남김 — lib/ai/request-phase.ts, 마이그레이션 20261125120000). 칸이 없는 옛 행·모르는 값은 버림 */
+  phase?: string | null;
   card?: { uid: string; task_no: string; title: string } | Array<{ uid: string; task_no: string; title: string }> | null;
   res?: { ok: unknown; message: unknown } | Array<{ ok: unknown; message: unknown }> | null;
 }
@@ -74,6 +77,8 @@ export interface AiJob {
   card: { uid: string; taskNo: string; title: string } | null;
   /** 평가구분 지표 작업(card_id null + mode 앞머리 「unit:<지표 id>|」 — lib/evals/subject.ts)만: 지표 id·이름. 카드 작업에는 열쇠가 없음 */
   unit?: { id: string; name: string } | null;
+  /** 작업 단계(아는 값만 — 경평 집필 first_saved: 1차 초안을 저장했고 자동 고치기·분량 보강이 남음). 없으면 단계 없음 */
+  phase?: AiPhase;
 }
 
 const one = <T>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null));
@@ -95,7 +100,7 @@ export function toAiJob(r: JobRow, now = Date.now(), unitNames?: ReadonlyMap<str
   if (!isJobKind(r.job)) return null;
   const s = jobState(r, now);
   const c = one(r.card);
-  const job: AiJob = { id: Number(r.id), kind: r.job, feature: r.feature, mode: r.mode, state: s.state, message: s.message, at: r.created_at, endAt: r.finished_at, card: c ? { uid: String(c.uid), taskNo: c.task_no, title: c.title } : null };
+  const job: AiJob = { id: Number(r.id), kind: r.job, feature: r.feature, mode: r.mode, state: s.state, message: s.message, at: r.created_at, endAt: r.finished_at, card: c ? { uid: String(c.uid), taskNo: c.task_no, title: c.title } : null, ...(isAiPhase(r.phase) ? { phase: r.phase } : {}) };
   const unitId = c ? null : unitOfMode(r.mode);
   return unitId ? { ...job, unit: { id: unitId, name: unitNames?.get(unitId) ?? unitId } } : job;
 }
@@ -109,6 +114,20 @@ export function busyJobMessage(rows: Array<Pick<JobRow, "job" | "status" | "erro
   const running = rows.find((r) => isJobKind(r.job) && JOB_KINDS[r.job].group === group && jobState(r, now).state === "running");
   if (!running || !isJobKind(running.job)) return null;
   return `이 ${who}의 「${JOB_KINDS[running.job].label}」 AI 작업이 아직 돌고 있습니다(다른 화면에서 보낸 것 포함). 끝난 뒤 다시 보내 주세요.`;
+}
+
+/** 이 주체 열쇠(경평 초안 화면의 uid — 카드 cards.uid 또는 지표 「unit:<지표 id>」, lib/evals/subject.ts)의 작업인가 */
+export function jobOfKey(j: Pick<AiJob, "card" | "unit">, key: string): boolean {
+  if (j.card) return j.card.uid === key;
+  return j.unit ? unitKey(j.unit.id) === key : false;
+}
+
+/**
+ * 경평 집필이 1차 초안을 저장했고 아직 자동 고치기·분량 보강 중인가(진행 중 + 단계 first_saved — 서버가 1차 저장에 성공한 직후 남김).
+ * 화면은 이때 한 번 새로 그려 1차 초안을 보이고, 끝날 때까지 직접 고치기·블록 도구를 막음(고친 판 저장과 부딪히지 않게)
+ */
+export function firstSavedRunning(j: Pick<AiJob, "kind" | "state" | "phase">): boolean {
+  return j.state === "running" && j.phase === "first_saved" && JOB_KINDS[j.kind].group === "report";
 }
 
 /** 작업 화면 주소(경평 초안은 과제별 초안, 월간 점검은 점검 목록의 그 과제 옆 창(이번 달 — 점검월은 작업에 없음), 과제원장은 카드 전체 쪽 — 부서 담당자도 같은 주소로 염, 평가구분 지표는 지표 화면) */

@@ -13,7 +13,8 @@ import { SUPABASE_STUB } from "./supabase-stub.ts";
 import { buildSeedRows } from "./seed-rows.ts";
 import { HAS_SEED_CARDS, NO_SEED_CARDS } from "../testing/originals.ts";
 import { FEATURE_TIER } from "../ai/models.ts";
-import { AI_LIMITS, DESCRIBE_FEATURE, DESCRIBE_LIMITS } from "../ai/request-log.ts";
+import { AI_LIMITS, DESCRIBE_FEATURE, DESCRIBE_LIMITS, INSPECT_FEATURE, INSPECT_LIMITS } from "../ai/request-log.ts";
+import { BATCH_CONCURRENCY } from "../ai/pool.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const MIGRATIONS = join(ROOT, "supabase/migrations");
@@ -700,6 +701,61 @@ test("AI 호출 끝맺기 rpc(finish_ai_request): 주인·running·키가 맞을
   }
 });
 
+test("AI 작업 단계 표시 rpc(mark_ai_request_phase, 20261125120000 — 경평 집필 「1차 초안 저장됨」): 본인 작업 행만·running 또는 ok·20분 안·허용값만 쓰고, 표지 없으면 거절·남의 행·끝난(error)·작업 아닌·오래된 행은 false, 표 직접 고치기는 권한 없음", { skip: NO_SEED_CARDS }, async () => {
+  const mark = async (who: keyof typeof users, id: number, phase: string | null = "first_saved", m: string | null = TEST_WRITE_KEY) =>
+    (await as(who, () => db.query<{ r: boolean }>("select public.mark_ai_request_phase($1, $2) as r", [id, phase]), m)).rows[0].r;
+  const phaseOf = async (id: number) => (await db.query<{ phase: string | null }>("select phase from public.ai_requests where id = $1", [id])).rows[0].phase;
+  try {
+    const k = aiKey("phase-running");
+    const id = (await startAi("inspector", { feature: "report_section", job: "plan", hashes: [k.hash] })).ids![0];
+    // 앱 밖 직접 요청(표지 없음·틀린 표지)은 거절하고 그대로
+    for (const m of [null, "wrong"]) await rejects(() => mark("inspector", id, "first_saved", m), /앱 서버를 거친 요청만/);
+    assert.equal(await phaseOf(id), null);
+    // 남의 행은 관리자라도 못 고침
+    assert.equal(await mark("license", id), false);
+    assert.equal(await mark("admin", id), false);
+    // 허용값 밖은 거절
+    await rejects(() => mark("inspector", id, "fixing"), /단계 값이 올바르지 않습니다/);
+    await rejects(() => mark("inspector", id, null), /단계 값이 올바르지 않습니다/);
+    assert.equal(await phaseOf(id), null);
+    // 본인·진행 중 작업 행 → 표시
+    assert.equal(await mark("inspector", id), true);
+    assert.equal(await phaseOf(id), "first_saved");
+    // 경영관리·평가구분 집필: 1차 AI 호출을 ok로 끝맺은 뒤(결과 행 전)에도 표시
+    const k2 = aiKey("phase-ok");
+    const id2 = (await startAi("inspector", { feature: "report_section", job: "plan", hashes: [k2.hash] })).ids![0];
+    assert.equal(await finishAi("inspector", id2, k2.key), true);
+    assert.equal(await mark("inspector", id2), true);
+    assert.equal(await phaseOf(id2), "first_saved");
+    // error로 끝난 작업은 안 됨
+    const k3 = aiKey("phase-error");
+    const id3 = (await startAi("inspector", { feature: "report_section", job: "plan", hashes: [k3.hash] })).ids![0];
+    await as("inspector", () => db.query("select public.finish_ai_request(p_id => $1, p_key => $2, p_status => 'error')", [id3, k3.key]));
+    assert.equal(await mark("inspector", id3), false);
+    // 작업 종류가 없는 호출(블록 보강 기록 등)은 안 됨
+    const k4 = aiKey("phase-nojob");
+    const id4 = (await startAi("inspector", { feature: "report_block", hashes: [k4.hash] })).ids![0];
+    assert.equal(await mark("inspector", id4), false);
+    assert.equal(await phaseOf(id4), null);
+    // 표를 직접 고치지는 못함(rpc만), 표 허용값 밖은 직접 연결로도 check 위반
+    await rejects(() => as("inspector", () => db.query("update public.ai_requests set phase = 'first_saved' where id = $1", [id4])), /permission denied/);
+    await rejects(() => db.query("update public.ai_requests set phase = 'nope' where id = $1", [id4]), /check constraint|violates/);
+    // 시작한 지 20분(정리 시간)이 지난 행은 안 됨
+    await db.query("update public.ai_requests set phase = null, created_at = now() - interval '21 minutes' where id = $1", [id]);
+    assert.equal(await mark("inspector", id), false);
+    assert.equal(await phaseOf(id), null);
+    // 비로그인은 실행 권한 없음
+    await db.exec("set role anon");
+    try {
+      await rejects(() => db.query("select public.mark_ai_request_phase(1, 'first_saved')"), /permission denied/);
+    } finally {
+      await db.exec("reset role");
+    }
+  } finally {
+    await clearAi();
+  }
+});
+
 test("AI 호출 기록 값 상한(20261117100000): 기능 이름은 코드의 기능 목록(FEATURE_TIER)만, mode·model·토큰·소요 시간·단계 시간은 호출 한 번의 상식 범위로 자름", { skip: NO_SEED_CARDS }, async () => {
   try {
     for (const feature of Object.keys(FEATURE_TIER)) {
@@ -778,6 +834,28 @@ test("AI 호출 시작 rpc 한도(start_ai_request): 동시·1분 수를 TS 한�
     assert.ok(fresh.ok, "오래된 두 건은 세지 않음(남은 진행 중 1건)");
     assert.equal(await count("select 1 from public.ai_requests where user_id = $1 and status = 'error' and error like '중단%'", [users.inspector]), 2);
     assert.equal(await count("select 1 from public.ai_requests where user_id = $1 and status = 'running'", [users.inspector]), 2);
+  } finally {
+    await clearAi();
+  }
+});
+
+test("AI 호출 시작 rpc 월간 점검 동시 한도(20261125110000): 점검은 INSPECT_LIMITS.running(= 일괄 동시 수 4)까지 시작되고 그다음은 거절, 점검이 AI_LIMITS.running건 돌면 다른 기능은 거절", { skip: NO_SEED_CARDS }, async () => {
+  assert.equal(BATCH_CONCURRENCY, INSPECT_LIMITS.running, "일괄 점검 동시 수 = 점검 동시 한도");
+  assert.ok(INSPECT_LIMITS.running < AI_LIMITS.perMinute, "1분 상한보다 작아야 동시 한도까지 시작됨");
+  try {
+    // 점검: 한도까지 되고 그다음은 거절(행 안 생김) — DB 함수의 값이 코드 상수와 같음
+    for (let i = 0; i < INSPECT_LIMITS.running; i++) assert.equal((await startAi("inspector", { feature: INSPECT_FEATURE })).ok, true, `점검 ${i + 1}건째`);
+    const busy = await startAi("inspector", { feature: INSPECT_FEATURE });
+    assert.deepEqual([busy.ok, busy.running], [false, INSPECT_LIMITS.running]);
+    assert.equal(await count("select 1 from public.ai_requests where user_id = $1", [users.inspector]), INSPECT_LIMITS.running, "거절하면 행을 넣지 않음");
+    await clearAi();
+    // 점검이 다른 기능 한도만큼 돌면 다른 기능은 거절(진행 중 수는 함께 셈), 점검은 더 시작됨
+    for (let i = 0; i < AI_LIMITS.running; i++) assert.ok((await startAi("inspector", { feature: INSPECT_FEATURE })).ok);
+    const other = await startAi("inspector", { feature: "card_assist" });
+    assert.deepEqual([other.ok, other.running], [false, AI_LIMITS.running], "작성지원은 동시 2건 한도 그대로");
+    assert.equal((await startAi("inspector", { feature: INSPECT_FEATURE })).ok, true, "점검은 한도 4까지 더 시작됨");
+    // 그림 설명은 여전히 따로
+    assert.equal((await startAi("inspector", { feature: DESCRIBE_FEATURE })).ok, true);
   } finally {
     await clearAi();
   }

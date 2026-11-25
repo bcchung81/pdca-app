@@ -37,6 +37,7 @@ import { type ChatRequest, type ChatResult, chatPrompt } from "./chat.ts";
 import { dataText } from "./envelope.ts";
 import type { DescribeInput } from "./describe.ts";
 import { type MatchResult, matchPrompt, matchShared } from "./match.ts";
+import { streamClock } from "./stream-timing.ts";
 import { API_TOTAL_MS, apiErrorKind, apiErrorMessage, deadlinePassed, remainingMs, shouldRetryApi, switchesKey } from "./api-errors.ts";
 import { canFixAgain, continueAfterFirst, draftScore, fixDeadlineMs, shouldFix } from "./fix-policy.ts";
 import { type AiFeature, type Effort, FEATURE_MAX_TOKENS, outlineEffortOverride, specForFeature } from "./models.ts";
@@ -94,8 +95,11 @@ export const writerSystemMg = (track: TrackSpec) => cardSystem(assistPromptsMg()
 export const chatSystemMg = (track: TrackSpec) => cardSystem(chatPromptsMg().prompts, track);
 export const commentSystemMg = (track: TrackSpec) => cardSystem(commentPromptsMg().prompts, track);
 
-/** 토큰 사용량. cacheWrite = 캐시 쓰기 전체(5분+1시간), cacheWrite1h = 그중 1시간 캐시 몫(단가가 입력의 2배 — lib/ai/pricing.ts) */
-export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h: number };
+/**
+ * 토큰 사용량. cacheWrite = 캐시 쓰기 전체(5분+1시간), cacheWrite1h = 그중 1시간 캐시 몫(단가가 입력의 2배 — lib/ai/pricing.ts).
+ * latency = API 스트림의 첫 응답·첫 글 시각·답 글자 수(structuredApi만 채움 — lib/ai/stream-timing.ts, 호출 기록 timings로 감). 토큰 열(aiUsageColumns)에는 안 들어감
+ */
+export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h: number; latency?: { ttft?: number; text?: number; chars?: number } };
 
 /**
  * API 클라이언트 시간 제한(응답 시작 전 대기 — SDK timeout은 응답 머리까지만). 호출 전체 마감 `API_TOTAL_MS`(770초, lib/ai/api-errors.ts)와 같은 값으로 두고,
@@ -150,6 +154,8 @@ async function structuredApi<T extends z.ZodType>(opts: {
   const keys = keyOrder(allKeys, exhaustedKeys);
   // 호출 전체 마감(키 교차·재시도 포함, 첫 시도 시작부터) — 시도마다 남은 시간만큼의 signal을 SDK에 넘겨 스트림 생성 중에도 끊음
   const startedAt = Date.now();
+  // 첫 응답·첫 글 시각(시도마다 다시 시작 — 성공한 시도 기준)
+  const clock = streamClock(Date.now);
   let response: Awaited<ReturnType<ReturnType<Anthropic["messages"]["stream"]>["finalMessage"]>> | undefined;
   for (let k = 0; !response; k++) {
     const key = keys[k];
@@ -160,7 +166,11 @@ async function structuredApi<T extends z.ZodType>(opts: {
       // 마감이 지났으면 다음 키·재시도를 시작하지 않고 시간 초과로 끝냄(apiErrorKind가 APIUserAbortError를 timeout으로 분류)
       if (deadlinePassed(startedAt, Date.now())) throw new Anthropic.APIUserAbortError();
       try {
-        response = await client.messages.stream(params, { signal: AbortSignal.timeout(remainingMs(startedAt, Date.now())) }).finalMessage();
+        clock.start();
+        response = await client.messages
+          .stream(params, { signal: AbortSignal.timeout(remainingMs(startedAt, Date.now())) })
+          .on("streamEvent", (event) => clock.event(event))
+          .finalMessage();
         exhaustedKeys.delete(key);
         break;
       } catch (e) {
@@ -184,7 +194,7 @@ async function structuredApi<T extends z.ZodType>(opts: {
   return {
     output: response.parsed_output as z.infer<T>,
     model: response.model,
-    usage: { input: u.input_tokens, output: u.output_tokens, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, cacheWrite1h: u.cache_creation?.ephemeral_1h_input_tokens ?? 0 },
+    usage: { input: u.input_tokens, output: u.output_tokens, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, cacheWrite1h: u.cache_creation?.ephemeral_1h_input_tokens ?? 0, latency: clock.latency(response.content) },
   };
 }
 
@@ -738,6 +748,7 @@ export async function callReportSectionFitted(
   };
   const first = await callReportSection(input);
   let best = { call: first, check: check(first.output) };
+  // 고치기 호출의 토큰은 아래에서 더하고, 첫 응답 시각(latency — API만)은 1차 호출 값이 남음
   const usage = { ...first.usage };
   const report = fitReport(best.check.spec);
   const need = fitNeeded(report);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ASSIST_EXPECT, INSPECT_EXPECT, OUTLINE_RUNS, assistProgress, blockShapesProgress, draftExpect, draftProgress, expectLabel, fmtElapsed, overdue, rangeText } from "./progress.ts";
+import { ASSIST_EXPECT, FIRST_SAVED_LOCK, FIRST_SAVED_TITLE, INSPECT_EXPECT, OUTLINE_RUNS, assistProgress, blockShapesProgress, draftExpect, draftProgress, expectLabel, firstSavedProgress, fmtElapsed, overdue, rangeText, remoteDraftProgress } from "./progress.ts";
 import { MG_FILL } from "../reports/mg-fill-limits.ts";
 
 test("경과 시간 m:ss, 보통 걸리는 시간 글, 넘겼는지", () => {
@@ -264,4 +264,16 @@ test("지표 진행 줄(unit — 2026-11-24 W2b): 지표 요청이 실제로 넣
   assert.deepEqual(shape.sources.map((x) => x.label), ["이 블록", "매칭 과제 원장", "초안 근거", "새 자료 1건"]);
   assert.deepEqual(blockShapesProgress({ blockNo: 2, want: null }, false), blockShapesProgress({ blockNo: 2, want: null }));
   assert.equal(blockShapesProgress({ blockNo: 2, want: null }).sources[1].label, "카드");
+});
+
+test("1차 초안 저장 뒤 진행 줄(2026-11-25 ⑤ — 서버 단계 first_saved): 제목만 「1차 초안을 저장했어요 — …」로, 보통 걸리는 시간·근거는 그대로 — 주요사업은 고치는 중, 경영관리·지표는 분량을 채우는 중", () => {
+  const biz = draftProgress("plan", { files: ["a.pdf"], prior: [], lens: 2 });
+  const fixed = firstSavedProgress(biz);
+  assert.equal(fixed.title, "1차 초안을 저장했어요 — 판면·경고를 고치는 중");
+  assert.deepEqual({ ...fixed, title: biz.title }, biz, "제목 밖은 그대로");
+  assert.equal(firstSavedProgress(draftProgress("revise", { files: [], prior: [], lens: 0, mg: true }), true).title, "1차 초안을 저장했어요 — 분량을 채우는 중");
+  assert.equal(firstSavedProgress(draftProgress("plan", { files: [], prior: [], lens: 0, mg: true }, true), true).title, FIRST_SAVED_TITLE.fill, "평가구분 지표도 보강");
+  assert.equal(firstSavedProgress(remoteDraftProgress("draft")).title, FIRST_SAVED_TITLE.fix, "다른 화면에서 시작한 작업도");
+  assert.equal(FIRST_SAVED_LOCK.fix, "고치는 중에는 직접 고치기를 잠시 막습니다 — 끝나면 고친 판으로 바뀝니다");
+  assert.equal(FIRST_SAVED_LOCK.fill, "분량을 채우는 중에는 직접 고치기를 잠시 막습니다 — 끝나면 채운 판으로 바뀝니다");
 });

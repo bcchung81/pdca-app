@@ -339,9 +339,11 @@ export function launchUnitJob(r: UnitJob, started: string, work: (r: UnitJob) =>
 export const saveUnitDraft = (db: SupabaseClient, unitId: string, year: number, row: Record<string, unknown>, base: string | null, kind?: DraftSaveKind): Promise<DraftSaveResult> => saveUnitDraftRow(db, { evalUnitId: unitId, year }, row, base, kind);
 
 /** mg-fill.ts saveFirstThenFill의 지표판(1차 저장 → 보강 → 1차 버전 조건으로 갱신) */
-export async function saveUnitFirstThenFill<T>(db: SupabaseClient, unitId: string, year: number, row: Record<string, unknown>, base: string | null, fill: () => Promise<{ patch: Record<string, unknown>; value: T } | null>): Promise<{ ok: false; conflict: boolean; message: string } | { ok: true; version: string; second: "none" | "saved" | "conflict" | "error"; value: T | null; message: string | null }> {
+export async function saveUnitFirstThenFill<T>(db: SupabaseClient, unitId: string, year: number, row: Record<string, unknown>, base: string | null, fill: () => Promise<{ patch: Record<string, unknown>; value: T } | null>, onFirst?: () => Promise<unknown>): Promise<{ ok: false; conflict: boolean; message: string } | { ok: true; version: string; second: "none" | "saved" | "conflict" | "error"; value: T | null; message: string | null }> {
   const first = await saveUnitDraft(db, unitId, year, row, base);
   if (!first.ok) return { ok: false, conflict: first.conflict, message: first.message };
+  // 1차 저장 성공 직후 한 번(단계 표시 — lib/reports/mg-fill.ts saveFirstThenFill과 같음)
+  if (onFirst) await onFirst().catch((e: unknown) => console.error("saveUnitFirstThenFill onFirst", e));
   let got: { patch: Record<string, unknown>; value: T } | null;
   try {
     got = await fill();

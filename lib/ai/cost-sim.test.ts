@@ -10,12 +10,12 @@ test("통째로 넣기 cold: 271000×2.5 + 10000×2 + 26646×10 (/1e6)", () => {
   near(requestCost(FULL, "cold"), (271000 * 2.5 + 10000 * 2 + 26646 * 10) / 1e6);
 });
 
-test("통째로 넣기 warmCard: 읽기 단가", () => {
-  near(requestCost(FULL, "warmCard"), (271000 * 0.2 + 20000 + 266460) / 1e6);
+test("통째로 넣기 warmCard: 읽기 단가(Sonnet 5.5 $0.10)", () => {
+  near(requestCost(FULL, "warmCard"), (271000 * 0.1 + 20000 + 266460) / 1e6);
 });
 
 test("선별 warmShared: shared 읽기 + card 쓰기", () => {
-  near(requestCost(SEL, "warmShared"), (45000 * 0.2 + 40000 * 2.5 + 20000 + 266460) / 1e6);
+  near(requestCost(SEL, "warmShared"), (45000 * 0.1 + 40000 * 2.5 + 20000 + 266460) / 1e6);
 });
 
 test("1시간 TTL: 쓰기 단가는 입력 ×2", () => {

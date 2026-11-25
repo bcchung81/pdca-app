@@ -1,8 +1,8 @@
-// 동시 실행 풀(lib/ai/pool.ts) 시험 — 2026-10-10 개선 계획 B5: 월간 일괄 점검이 한 건씩(과제당 6~7분, 59장 ≈ 6.5시간)이라 동시 2건으로.
+// 동시 실행 풀(lib/ai/pool.ts) 시험 — 2026-10-10 개선 계획 B5: 월간 일괄 점검이 한 건씩(과제당 6~7분, 59장 ≈ 6.5시간)이라 동시 2건으로, 2026-11-25 동시 4건으로.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AI_LIMITS } from "./request-log.ts";
+import { AI_LIMITS, INSPECT_LIMITS } from "./request-log.ts";
 import { BATCH_CONCURRENCY, runPool } from "./pool.ts";
 
 const tick = () => new Promise((r) => setTimeout(r, 1));
@@ -45,6 +45,8 @@ test("runPool: 일이 던져도 다른 일은 계속(던진 자리는 onError로
   assert.deepEqual(errors, [1]);
 });
 
-test("BATCH_CONCURRENCY는 AI 동시 실행 제한(AI_LIMITS.running)과 같음 — 넘으면 서버가 「이미 N건」으로 거절", () => {
-  assert.equal(BATCH_CONCURRENCY, AI_LIMITS.running);
+test("BATCH_CONCURRENCY는 월간 점검 동시 한도(INSPECT_LIMITS.running = 4)와 같음 — 넘으면 서버가 「이미 N건」으로 거절, 다른 기능 한도(2)는 그대로", () => {
+  assert.equal(BATCH_CONCURRENCY, INSPECT_LIMITS.running);
+  assert.equal(BATCH_CONCURRENCY, 4);
+  assert.equal(AI_LIMITS.running, 2);
 });

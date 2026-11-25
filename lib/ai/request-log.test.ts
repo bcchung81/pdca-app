@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { AI_LIMITS, AI_PAUSED_MESSAGE, DESCRIBE_FEATURE, DESCRIBE_LIMITS, batchLimitMessage, startAiRequest, startAiRequests } from "./request-log.ts";
+import { AI_LIMITS, AI_PAUSED_MESSAGE, DESCRIBE_FEATURE, DESCRIBE_LIMITS, INSPECT_FEATURE, INSPECT_LIMITS, batchLimitMessage, mergedTimings, startAiRequest, startAiRequests } from "./request-log.ts";
 import { fakeAiRequestRpc } from "./request-log-fake.ts";
 
 type Row = Record<string, any>;
@@ -44,6 +44,31 @@ test("startAiRequest: rpc로 running 행을 넣고, finish가 토큰·모델·�
   assert.equal(f.rows[0].duration_ms, 1234);
   assert.deepEqual(f.rows[0].timings, { call: 900 });
   assert.ok(f.rows[0].finished_at);
+});
+
+test("finish: usage.latency(API 스트림 ttft·text·chars)를 timings에 합침 — 기능이 준 같은 이름 키가 앞서고, 토큰 열에는 안 들어감", async () => {
+  const f = fakeDb();
+  const r = await startAiRequest(f.db, { userId: me, feature: "inspection" }, NOW);
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  await r.finish({ status: "ok", model: "claude-sonnet-5-5", usage: { input: 10, output: 200, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, latency: { ttft: 1500, text: 42_000, chars: 9000 } }, timings: { call: 300_000 } }, NOW + 1);
+  assert.deepEqual(f.calls[1].args.p_timings, { ttft: 1500, text: 42_000, chars: 9000, call: 300_000 });
+  assert.equal(f.calls[1].args.p_output_tokens, 200);
+  assert.ok(!("p_latency" in f.calls[1].args));
+  assert.deepEqual(mergedTimings({ usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, latency: { ttft: 5, chars: 1 } }, timings: { ttft: 9 } }), { ttft: 9, chars: 1 }, "기능 값이 앞섬");
+  assert.deepEqual(mergedTimings({ usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, latency: { ttft: Number.NaN } } }), null, "숫자가 아닌 값은 버리고, 남는 게 없으면 null");
+  assert.equal(mergedTimings({}), null);
+  assert.deepEqual(mergedTimings({ timings: { call: 1, skip: "none" } }), { call: 1, skip: "none" }, "CLI처럼 latency가 없으면 예전과 같음");
+});
+
+test("월간 점검 동시 한도 안내(INSPECT_LIMITS): 점검은 4건부터 「이미 4건」, DB가 다른 기능을 2건에서 거절하면 「이미 2건」", async () => {
+  assert.equal(INSPECT_FEATURE, "inspection");
+  assert.equal(INSPECT_LIMITS.running, 4);
+  const denied = (running: number) => ({ rpc: async () => ({ data: { ok: false, running, recent: 0 }, error: null }) }) as any;
+  const r4 = await startAiRequest(denied(INSPECT_LIMITS.running), { feature: INSPECT_FEATURE }, NOW);
+  assert.match(!r4.ok ? r4.message : "", /이미 4건/);
+  const r2 = await startAiRequest(denied(AI_LIMITS.running), { feature: "card_assist" }, NOW);
+  assert.match(!r2.ok ? r2.message : "", /이미 2건/);
 });
 
 test("끝맺기 키: 시작 때는 키의 sha256만 보내고, 끝맺기 때 보낸 키가 그 해시와 맞음(키는 행마다 다름)", async () => {

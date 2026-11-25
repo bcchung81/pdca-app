@@ -1,6 +1,8 @@
 "use client";
 
-import { draftExpect, draftProgress, rangeText } from "../../lib/ai/progress.ts";
+import { FIRST_SAVED_LOCK, draftExpect, draftProgress, rangeText } from "../../lib/ai/progress.ts";
+import { firstSavedRunning, jobOfKey } from "../../lib/ai/jobs.ts";
+import { useAiJobs } from "../workspace/ai-jobs";
 import type { FrameChoice } from "../../lib/reports/framework-pick.ts";
 import { ChevronLeft, ChevronRight, Ellipsis, FolderOpen, History, PanelRightClose, PanelRightOpen, Save, Sparkles, X } from "lucide-react";
 import Link from "next/link";
@@ -160,6 +162,9 @@ export function DraftWorkspace(
   const sinceDraft = mergeSources(props.used, pick).added;
   const addedSinceDraft = [...props.cardFiles.filter((f) => sinceDraft.card.includes(f.id)).map((f) => f.fileName), ...(props.reportFiles ?? []).filter((f) => sinceDraft.report.includes(f.id)).map((f) => f.fileName)];
   const [busy, setBusy] = useState<DraftBusy>(false);
+  // 집필이 1차 초안을 저장하고 자동 고치기·분량 보강 중(서버 단계 first_saved — lib/ai/request-phase.ts, 2026-11-25 ⑤): 화면은 1차 초안을 보이되(DraftCompose가 한 번 새로 그림)
+  // 끝날 때까지 직접 고치기·블록 고치기·되돌리기·모양 바꾸기·구성안 고치기를 막음 — 그 사이 저장하면 고친 판 저장이 버전 충돌로 버려짐(조용히 잃지 않게 아예 막음). 질문은 그대로
+  const fixing = useAiJobs().some((j) => jobOfKey(j, props.uid) && firstSavedRunning(j));
   // 「다른 짜임 여러 안」 대화 창(짜임 고르기에서 시작 — 요청 칸·구성안 패널·경영관리 절 모두 여기 하나)
   const [alts, setAlts] = useState<AltsRequest | null>(null);
   // 진행 줄의 「공통 지식」: 이 카드에 선별 방식이 적용되면 고른 원문 수(서버가 요청 때와 같은 묶음으로 셈, null이면 통째로 넣기) — 요청 칸(DraftCompose)과 여러 안이 같은 값을 씀. 요청을 보낼 수 없으면 안 물음
@@ -213,7 +218,11 @@ export function DraftWorkspace(
   // 블록 고치기(초안 판·블록 목록 초안): 끌어 고른 글 → 도구줄 → 여백 작성 카드 → 결과 메모. 여백 열은 좁은 창에서도 이때는 둠
   // 좁은 폭(64rem 미만)에서는 끌어 고르기·여백 메모 열(272px)을 쓰지 않음 — 구성안 메모는 시트의 구성안 목록으로, 고친 이력은 수정 이력으로
   const reviewOn = shown === "draft" && Boolean(props.version) && !props.deptView && !narrow;
-  const review = useDraftReview({ uid: props.uid, userId: props.userId, version: props.version, enabled: reviewOn, canEdit: props.canWrite, paper: paperRef, content: contentRef, pick });
+  // 고칠 수 있음(쓰기 권한 + 1차 저장 뒤 고치는 중이 아님 — fixing)
+  const canEdit = props.canWrite && !fixing;
+  const review = useDraftReview({ uid: props.uid, userId: props.userId, version: props.version, enabled: reviewOn, canEdit, paper: paperRef, content: contentRef, pick });
+  // 고치는 중이 되면 열어 둔 「다른 모양」 창을 닫음(적용하면 고친 판과 부딪힘)
+  if (fixing && other === "shapes") setOther(null);
   // 왼쪽 열 폭 → 여백 메모를 둘 수 있는지(margin) · 맞춤 확대(종이는 늘 182mm 고정 폭 — docWidthPx)
   // 구성안 블록 메모(도식 구조)는 「구성안」 판에서만 여백에(2026-09-28 사용자 요구 — 초안 판에 도식 구조가 섞여 보였음). 초안 판의 여백은 블록 고치기 메모만
   const marginOf = (leftW: number) => !narrow && Boolean(outline) && shown === "outline" && leftW > 0 && leftW >= PAPER_PX * FIT_ZOOM.min + NOTES_PX + PAD_PX;
@@ -424,7 +433,7 @@ export function DraftWorkspace(
   // ── 글 직접 고치기(2026-09-28 「과제원장처럼 두 번 눌러 고치기」 + 자동 저장·저장 단추): components/reports/draft-text-edit.ts
   const [textToast, setTextToast] = useState<{ key: number; spec: ToastSpec } | null>(null);
   // 휴대폰 폭(md 미만)은 보기 중심 — 판면 글 직접 고치기를 켜지 않음(실수 입력 방지, 데스크톱·태블릿은 그대로)
-  const textEditable = shown === "draft" && Boolean(props.version) && props.canWrite && !props.locked && !phone;
+  const textEditable = shown === "draft" && Boolean(props.version) && canEdit && !props.locked && !phone;
   const text = useDraftTextEdit({ uid: props.uid, version: props.version, enabled: textEditable, paperRef, onError: (m) => setTextToast({ key: Date.now(), spec: { text: m, tone: "warn", ms: 5000 } }) });
   // 두 번 누를 때 낱말 고르기를 막고(고치기), 그 밖에는 블록 고치기의 끌어 고르기
   const onPaperMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
@@ -456,7 +465,7 @@ export function DraftWorkspace(
     ed.setOpenKey(it.key);
     if (!margin) openSide("outline");
   };
-  const outlinePanel = outline ? <OutlinePanel uid={props.uid} canWrite={props.canWrite} ed={ed} margin={margin} humanEdits={props.humanEdits} onShowMaterial={showMaterial} pick={pick} /> : null;
+  const outlinePanel = outline ? <OutlinePanel uid={props.uid} canWrite={canEdit} ed={ed} margin={margin} humanEdits={props.humanEdits} onShowMaterial={showMaterial} pick={pick} /> : null;
   // 구성안 판면(와이어프레임): 고치는 동안에도 서버 미리보기(previewReportOutline)가 다시 그린 판면 — 블록마다 data-block = 지금 순서
   const sheetView = ed.view ?? outline?.view ?? null;
   const sheet =
@@ -476,6 +485,11 @@ export function DraftWorkspace(
       <style>{PAPER_MARK_CSS}</style>
       <style>{PICK_HIGHLIGHT_CSS}</style>
       {head}
+      {fixing && props.canWrite && (
+        <div role="status" className="flex shrink-0 items-center border-b border-line bg-thead px-5 py-2 text-ui text-muted-2">
+          <span className="min-w-0 break-keep">{props.mg ? FIRST_SAVED_LOCK.fill : FIRST_SAVED_LOCK.fix}</span>
+        </div>
+      )}
       {props.locked && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-warn-bg px-5 py-2 text-ui text-warn max-md:hidden">
           <span>확정(또는 제출)한 보고서의 과제입니다 — 고치려면 「경평 초안」에서 확정 취소(또는 제출 취소)를 해 주세요.</span>
@@ -548,12 +562,12 @@ export function DraftWorkspace(
                   data={outline}
                   showOutline={Boolean(outline) && margin}
                   ed={ed}
-                  canEdit={props.canWrite && !props.locked}
+                  canEdit={canEdit && !props.locked}
                   match={props.match}
                   zoom={zoom}
                   onShowMaterial={showMaterial}
                   onShowOutline={() => setView("outline")}
-                  composer={reviewOn && review.composer ? <DraftComposer state={review.composer} canEdit={props.canWrite} onChange={review.setComposer} onSend={review.sendComposer} onClose={review.closeComposer} /> : null}
+                  composer={reviewOn && review.composer ? <DraftComposer state={review.composer} canEdit={canEdit} onChange={review.setComposer} onSend={review.sendComposer} onClose={review.closeComposer} /> : null}
                   reviewNotes={
                     reviewOn
                       ? review.notes.map((n) => (
@@ -561,7 +575,7 @@ export function DraftWorkspace(
                             key={n.id}
                             n={n}
                             paused={review.paused}
-                            canEdit={props.canWrite}
+                            canEdit={canEdit}
                             onGoto={() => flashBlock(paperRef.current, n.blockIndex)}
                             onHover={(on) => hoverBlock(paperRef.current, on ? n.blockIndex : null)}
                             onCancel={() => {
@@ -583,7 +597,7 @@ export function DraftWorkspace(
                 <DraftSelectionBar
                   top={review.pick.top}
                   left={review.pick.left}
-                  canEdit={props.canWrite}
+                  canEdit={canEdit}
                   onPick={review.onPick}
                   // 추진성과 상자(RESULT_AT)는 모양 바꾸기 없음 — 「AI 수정 요청」·「질문」만
                   onShape={
@@ -683,7 +697,7 @@ export function DraftWorkspace(
             <div className={pane(side === "sources")}>
               <DraftSources {...props} sel={sel} busy={Boolean(busy)} onClose={() => setOther(null)} />
             </div>
-            {shapeAt && props.shapeMenu && (
+            {shapeAt && props.shapeMenu && !fixing && (
               <div className={pane(side === "shapes")}>
                 <BlockShapes
                   key={shapeAt.key}

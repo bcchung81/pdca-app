@@ -4,6 +4,7 @@
 //   GET /api/ai/requests?card=<uid>  그 카드의 최근 30분 작업
 //   GET /api/ai/requests?unit=<지표 id>  그 평가구분 지표의 최근 30분 작업(card_id null + mode 앞머리 「unit:<id>|」 — lib/evals/subject.ts)
 //   ?ids=1,2                         창 밖(오래된) 작업도 그 id는 함께
+// 작업마다 단계(phase — 경평 집필 「1차 초안 저장됨」, 20261125120000)를 실어 보냄(lib/ai/jobs.ts toAiJob이 아는 값만 남김)
 import { getCurrentUser } from "../../../../lib/auth/dal.ts";
 import { type AiJob, JOB_WINDOW_MS, type JobRow, parseIds, toAiJob } from "../../../../lib/ai/jobs.ts";
 import { isEvalUnitId } from "../../../../lib/evals/kinds.ts";
@@ -11,7 +12,7 @@ import { unitModePattern, unitOfMode } from "../../../../lib/evals/subject.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 
 const NO_STORE = { "Cache-Control": "no-store" };
-const COLS = "id, feature, job, mode, status, error, created_at, finished_at, card:cards(uid, task_no, title), res:ai_results(ok:result->ok, message:result->>message)";
+const COLS = "id, feature, job, mode, status, error, created_at, finished_at, phase, card:cards(uid, task_no, title), res:ai_results(ok:result->ok, message:result->>message)";
 
 export async function GET(request: Request) {
   const me = await getCurrentUser();

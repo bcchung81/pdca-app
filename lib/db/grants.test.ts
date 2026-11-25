@@ -217,6 +217,8 @@ const FUNCTIONS = [
   // 과제원장 보기(20261125100000 — 표지 확인 맨 앞): 두 트랙 활성 과제 한 장의 원장 JSON·원본 배치(평가담당·성과관리팀, 보기 전용)
   "authenticated EXECUTE public.eval_card_view(p_uid text)",
   "authenticated EXECUTE public.finish_ai_request(p_id bigint, p_key text, p_status text, p_model text, p_input_tokens integer, p_output_tokens integer, p_cache_read_tokens integer, p_cache_write_tokens integer, p_cache_write_1h_tokens integer, p_error text, p_duration_ms integer, p_timings jsonb)",
+  // 경평 집필 단계 표시(20261125120000 — 본인 작업 행만, rpc만)
+  "authenticated EXECUTE public.mark_ai_request_phase(p_id bigint, p_phase text)",
   "authenticated EXECUTE public.mg_biz_ref_texts(p_card_id text, p_year integer, p_biz_ids text[])",
   "authenticated EXECUTE public.mg_biz_refs(p_card_id text, p_year integer)",
   "authenticated EXECUTE public.mg_biz_stale(p_card_ids text[], p_year integer)",

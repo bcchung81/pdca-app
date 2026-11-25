@@ -1151,11 +1151,13 @@ export type FirstThenFill<T> = { ok: false; conflict: boolean; message: string }
 /**
  * 1차 초안 저장 → 보강 → 조건 갱신(draft-store.ts saveDraftRow 두 번): 1차는 base(시작할 때 읽은 버전) 조건으로 먼저 저장(보강이 실패하거나 오래 걸려도 1차가 남음 —
  * 주요사업 자동 고치기 onFirst와 같은 뜻), 1차 저장이 실패하면 보강하지 않음. 보강(fill)이 값을 주면 1차 저장이 돌려준 updated_at 조건으로만 갱신 — 그 사이 사람이
- * 고쳤으면(조건 불일치) 덮지 않고 건너뜀. fill이 던지면 1차만 남기고 error
+ * 고쳤으면(조건 불일치) 덮지 않고 건너뜀. fill이 던지면 1차만 남기고 error.
+ * onFirst = 1차 저장이 성공한 직후·보강 전에 한 번(단계 표시 「1차 초안 저장됨」 — lib/ai/request-phase.ts, 2026-11-25). 던져도 보강은 이어감
  */
-export async function saveFirstThenFill<T>(db: SupabaseClient, key: { cardId: string; year: number }, row: Record<string, unknown>, base: string | null, fill: () => Promise<{ patch: Record<string, unknown>; value: T } | null>): Promise<FirstThenFill<T>> {
+export async function saveFirstThenFill<T>(db: SupabaseClient, key: { cardId: string; year: number }, row: Record<string, unknown>, base: string | null, fill: () => Promise<{ patch: Record<string, unknown>; value: T } | null>, onFirst?: () => Promise<unknown>): Promise<FirstThenFill<T>> {
   const first = await saveDraftRow(db, key, row, base);
   if (!first.ok) return { ok: false, conflict: first.conflict, message: first.message };
+  if (onFirst) await onFirst().catch((e: unknown) => console.error("saveFirstThenFill onFirst", e));
   let got: { patch: Record<string, unknown>; value: T } | null;
   try {
     got = await fill();

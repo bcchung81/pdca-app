@@ -8,8 +8,8 @@ import { finishCardMaterialUpload, startCardMaterialUpload } from "../../app/(ap
 import { getCardConsultTitles } from "../../app/(app)/cards/actions";
 import { runReportSectionDraft } from "../../app/(app)/reports/cards/actions";
 import { runReportOutline } from "../../app/(app)/reports/cards/outline-actions";
-import { type DraftRunKind, draftExpect, draftProgress, rangeText, remoteDraftProgress } from "../../lib/ai/progress.ts";
-import { type AiJob, JOB_KINDS, type JobKind } from "../../lib/ai/jobs.ts";
+import { type DraftRunKind, type ProgressSpec, draftExpect, draftProgress, firstSavedProgress, rangeText, remoteDraftProgress } from "../../lib/ai/progress.ts";
+import { type AiJob, JOB_KINDS, type JobKind, firstSavedRunning, jobOfKey } from "../../lib/ai/jobs.ts";
 import { markAiJobSeen, seenAiJob, settleAiJob, useAiJobs, useAiJobsDone } from "../workspace/ai-jobs";
 import { ATTACH_ACCEPT, ATTACH_LABEL, isAttachableName } from "../../lib/ai/writer.ts";
 import type { DraftThreadData } from "../../lib/reports/draft-thread.ts";
@@ -201,7 +201,7 @@ export function DraftCompose(props: {
   // 이 카드의 경평 초안 작업(서버 기록 — 어느 화면·어느 PC에서 시작했든, components/workspace/ai-jobs.ts). 이 화면에서 지금 보낸 요청(live)이 없을 때
   // 진행 중이면 진행 차례로, 다른 화면에 가 있는 동안 실패했으면 그 이유를, 여러 안이 다 됐으면 「여러 안 보기」를 보임(한 번 본 것은 다시 안 띄움)
   const allJobs = useAiJobs();
-  const latestJob = allJobs.filter((j) => j.card?.uid === props.uid && JOB_KINDS[j.kind].group === "report").sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
+  const latestJob = allJobs.filter((j) => jobOfKey(j, props.uid) && JOB_KINDS[j.kind].group === "report").sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
   const [dismissed, setDismissed] = useState<number | null>(null);
   const serverJob = !live && latestJob && latestJob.id !== dismissed && (latestJob.state === "running" || (!seenAiJob(latestJob.id) && (latestJob.state === "error" || latestJob.kind === "alts"))) ? latestJob : null;
   const dismissJob = (id: number) => {
@@ -211,11 +211,24 @@ export function DraftCompose(props: {
   // 이 카드의 경평 초안 작업이 끝나면 화면을 새로 그림(구성안·초안은 서버가 저장함 — 다른 화면에서 시작한 것도)
   const onJobsDone = useCallback(
     (done: AiJob[]) => {
-      if (done.some((j) => j.card?.uid === props.uid && JOB_KINDS[j.kind].group === "report" && j.state === "ok" && j.kind !== "alts")) router.refresh();
+      if (done.some((j) => jobOfKey(j, props.uid) && JOB_KINDS[j.kind].group === "report" && j.state === "ok" && j.kind !== "alts")) router.refresh();
     },
     [props.uid, router],
   );
   useAiJobsDone(onJobsDone);
+  // 보고 있는 작업(이 화면에서 보낸 것은 서버가 돌려준 작업 id로, 아니면 서버 기록의 작업)이 1차 초안을 저장했으면(서버 단계 first_saved — lib/ai/request-phase.ts, 2026-11-25 ⑤)
+  // 자동 고치기·분량 보강이 끝나기를 기다리지 않고 한 번만 새로 그려 1차 초안을 보이고, 진행 줄 제목을 바꿈(경과 시간은 작업 시작부터 그대로). 끝나면 지금처럼 다시 그림
+  const watched = live?.state === "run" ? (live.requestId ? (allJobs.find((j) => j.id === live.requestId) ?? null) : null) : serverJob;
+  const firstSaved = Boolean(watched && firstSavedRunning(watched));
+  const firstSavedId = firstSaved && watched ? watched.id : null;
+  const shownFirst = useRef<number | null>(null);
+  useEffect(() => {
+    if (firstSavedId === null || shownFirst.current === firstSavedId) return;
+    shownFirst.current = firstSavedId;
+    router.refresh();
+  }, [firstSavedId, router]);
+  // 경영관리 카드·평가구분 지표(mg)는 분량 보강, 주요사업은 자동 고치기
+  const phased = (s: ProgressSpec) => (firstSaved ? firstSavedProgress(s, props.mg) : s);
 
   const running = live?.state === "run" ? live : null;
   const blocked = Boolean(running) || Boolean(busy) || Boolean(uploading) || serverJob?.state === "running";
@@ -489,7 +502,7 @@ export function DraftCompose(props: {
             // 서버 기록의 작업(다른 화면·다른 PC에서 시작했거나 이 화면을 떠난 사이 끝난 것) — 근거 목록은 이 화면이 모르므로 비움
             <div data-live data-job={serverJob.id} className="flex min-w-0 flex-col gap-2.5">
               <AskBubble label={JOB_KINDS[serverJob.kind].label} lines={[]} />
-              {serverJob.state === "running" && <AiProgress key={`job-${serverJob.id}`} spec={remoteDraftProgress(serverJob.kind, props.mg)} startedAt={Date.parse(serverJob.at)} />}
+              {serverJob.state === "running" && <AiProgress key={`job-${serverJob.id}`} spec={phased(remoteDraftProgress(serverJob.kind, props.mg))} startedAt={Date.parse(serverJob.at)} />}
               {serverJob.state === "error" && (
                 <div role="alert" className="flex min-w-0 items-start gap-2 rounded-md border border-error-line bg-error-bg px-3 py-2 text-ui text-error-strong">
                   <span className="min-w-0 grow">{serverJob.message}</span>
@@ -516,7 +529,7 @@ export function DraftCompose(props: {
           {live && (
             <div data-live className="flex min-w-0 flex-col gap-2.5">
               <AskBubble label={live.label} lines={live.lines} />
-              {live.state === "run" && spec && <AiProgress key={`${live.kind}-${live.at}`} spec={spec} startedAt={live.at} />}
+              {live.state === "run" && spec && <AiProgress key={`${live.kind}-${live.at}`} spec={phased(spec)} startedAt={live.at} />}
               {live.state === "done" && (
                 <AnswerHead at={null}>
                   <span role="status" className="text-ui text-muted-2">

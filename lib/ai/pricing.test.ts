@@ -16,6 +16,15 @@ test("모델 이름 정규화 · 단가 찾기", () => {
   assert.notDeepEqual(pricingFor("claude-opus-5"), pricingFor("claude-opus-5-5"));
 });
 
+test("Sonnet 5.5는 캐시 읽기 $0.10(2026-11-25 확인), Sonnet 5는 그대로 $0.20 — 5-5가 5 접두에 붙지 않음", () => {
+  assert.deepEqual(pricingFor("claude-sonnet-5-5"), { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 });
+  assert.deepEqual(pricingFor("cli/claude-sonnet-5-5 · Claude Code"), pricingFor("claude-sonnet-5-5"));
+  assert.deepEqual(pricingFor("claude-sonnet-5-5-20261101"), pricingFor("claude-sonnet-5-5"));
+  assert.deepEqual(pricingFor("claude-sonnet-5"), { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.2 });
+  assert.equal(estimateUsd("claude-sonnet-5-5", { input: 0, output: 0, cacheRead: 1_000_000 }), 0.1);
+  assert.equal(estimateUsd("claude-sonnet-5", { input: 0, output: 0, cacheRead: 1_000_000 }), 0.2);
+});
+
 test("모르는 모델은 null", () => {
   assert.equal(pricingFor("gpt-5"), null);
   assert.equal(pricingFor(null), null);

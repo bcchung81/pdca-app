@@ -64,9 +64,9 @@ export const FEATURE_EFFORT: Partial<Record<AiFeature, Effort>> = {
 type Env = Record<string, string | undefined>;
 
 /**
- * 기본 모델(API) — 두 등급 모두 Sonnet 5.5. 입력 $2·출력 $10 /100만 토큰(캐시 읽기 $0.20), 입력 한도 100만.
- * 설계 문서 §5의 claude-sonnet-5와 단가가 같고(2026-09-29 claude-api 모델 표로 확인), CLI `sonnet` 별칭이 부르는 모델과 같아 API·CLI가 같은 모델을 씀.
- * 단가표(lib/ai/pricing.ts)는 접두 일치(claude-sonnet-5)로 이 id도 같은 단가를 붙임
+ * 기본 모델(API) — 두 등급 모두 Sonnet 5.5. 입력 $2·출력 $10 /100만 토큰(캐시 쓰기(5분) $2.50·캐시 읽기 $0.10 — 2026-11-25 claude-api 모델 표로 확인), 입력 한도 100만.
+ * 설계 문서 §5의 claude-sonnet-5와 입력·출력·캐시 쓰기 단가가 같고(캐시 읽기만 Sonnet 5 $0.20), CLI `sonnet` 별칭이 부르는 모델과 같아 API·CLI가 같은 모델을 씀.
+ * 단가표(lib/ai/pricing.ts)에 이 id 줄(claude-sonnet-5-5)이 따로 있음
  */
 export const HEAVY_MODEL_DEFAULT = "claude-sonnet-5-5";
 export const LIGHT_MODEL_DEFAULT = "claude-sonnet-5-5";

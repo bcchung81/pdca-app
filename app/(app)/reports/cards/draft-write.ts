@@ -14,6 +14,7 @@ import { relevantRefs } from "../../../../lib/knowledge/bundle.ts";
 import { mgPartLabel } from "../../../../lib/reports/mg-outline.ts";
 import type { PlanRevise } from "../../../../lib/reports/draft-sources.ts";
 import type { JobKind } from "../../../../lib/ai/jobs.ts";
+import { markAiPhase } from "../../../../lib/ai/request-phase.ts";
 import { type Prepared, type ReportDraftState, type ReportJob, beginAi, beginJob, launchReportJob, logAiError, mgAiFiles } from "./draft-prepare.ts";
 import { evFillVolume } from "../../../../lib/evals/engine.ts";
 import { evItemPages } from "../../../../lib/evals/unit-card.ts";
@@ -91,12 +92,20 @@ async function writeMgDraftWork(p: Prepared & { mg: MgDraftContext }, r: ReportJ
     // 1차 초안을 먼저 저장한 뒤 분량 채움 보강(사유가 없으면 보강 없이 1차만) — 보강 판은 1차 저장 버전 조건으로만 씀(자료 반영 고치기도 이 경로)
     // 빠진 구성안 블록 되살리기는 앱이 뺀 블록(droppedShapes)을 빼고 셈(구성안 지킴 셈과 같음), 보탤 재료는 숫자 근거(known)와 같은 연결 조각(relevantRefs)
     const fillIn: MgFillInput = { card: card.data, known, quoteOnly, year, today: actuals.today, closed: v.closed, plan, dropped: v.droppedShapes, refs: relevantRefs(p.kb), ...(p.promptKnown ? { promptKnown: p.promptKnown } : {}) };
-    const saved = await saveFirstThenFill<MgFillRun>(supabase, { cardId: card.id, year }, row, p.base, async () => {
-      const run = await runMgFill(spec, fillIn, { prompts: reportBlockPromptsMg().prompts, call: fillCall(p), t0, firstMs, deadlineMs: fixDeadlineMs() });
-      if (!run) return null;
-      const patch = mgFillPatch({ spec, warnings }, run, fillIn);
-      return { patch: { spec: patch.spec, warnings: patch.warnings, unknown_numbers: patch.unknownNumbers }, value: run };
-    });
+    // 1차 저장이 성공하면 곧바로 단계 「1차 초안 저장됨」(화면이 보강을 기다리지 않고 1차 초안을 그림 — lib/ai/request-phase.ts)
+    const saved = await saveFirstThenFill<MgFillRun>(
+      supabase,
+      { cardId: card.id, year },
+      row,
+      p.base,
+      async () => {
+        const run = await runMgFill(spec, fillIn, { prompts: reportBlockPromptsMg().prompts, call: fillCall(p), t0, firstMs, deadlineMs: fixDeadlineMs() });
+        if (!run) return null;
+        const patch = mgFillPatch({ spec, warnings }, run, fillIn);
+        return { patch: { spec: patch.spec, warnings: patch.warnings, unknown_numbers: patch.unknownNumbers }, value: run };
+      },
+      () => markAiPhase(supabase, ai.id, "first_saved"),
+    );
     if (!saved.ok) {
       if (!saved.conflict) console.error("writeMgDraft save", saved.message);
       return { ok: false, message: saved.conflict ? saved.message : "초안을 저장하지 못했습니다(권한을 확인해 주세요)." };
@@ -178,8 +187,11 @@ async function writeDraftWork(r: ReportJob, plan?: Composition, revise?: PlanRev
         // 자동 고치기 전에 1차 초안을 먼저 저장 — 고치기 도중 함수가 끊겨도 1차 초안이 남음(2026-10-10 B2a). 저장 충돌이면 고치지 않고 멈춤
         onFirst: async (first) => {
           const saved = await saveDraftRow(supabase, { cardId: card.id, year }, rowOf(first.call, first.check, null), base);
-          if (saved.ok) base = saved.version;
-          else if (saved.conflict) conflict = saved.message;
+          if (saved.ok) {
+            base = saved.version;
+            // 1차 저장 성공 직후 단계 표시(화면이 고치기를 기다리지 않고 1차 초안을 그림 — lib/ai/request-phase.ts). 실패해도 고치기는 이어감
+            await markAiPhase(supabase, ai.id, "first_saved");
+          } else if (saved.conflict) conflict = saved.message;
           else console.error("writeDraft first save", saved.message);
           return !(!saved.ok && saved.conflict);
         },
@@ -266,12 +278,21 @@ async function writeUnitDraftWork(r: UnitJob, plan: Composition & { mg: NonNulla
     const row: Record<string, unknown> = { spec, warnings, unknown_numbers: v.unknownNumbers, model: modelLabel(call), created_by: me.id, outline: plan, outline_status: "approved", outline_approved_by: me.id, outline_approved_at: new Date().toISOString() };
     // 보탤 재료는 원장 사실만(공통 지식 조각 없음), 목표는 절이 선 평가내용 쪽만·규정을 넘은 평가내용은 안 보탬(evFillVolume), 1쪽 이하 지표는 보강 라운드 상한(evMinShape)
     const fillIn: MgFillInput = { card: card.data, known, quoteOnly, year, today: actuals.today, closed: v.closed, plan, dropped: v.droppedShapes, refs: [], volume: evFillVolume(evItemPages(p.unit.view), p.unit.view.pagesBasis), ...(p.unit.min ? { rounds: p.unit.min.fillRounds } : {}) };
-    const saved = await saveUnitFirstThenFill<MgFillRun>(supabase, p.unit.id, year, row, p.base, async () => {
-      const run = await runMgFill(spec, fillIn, { prompts: p.unit.engine.sets.block.prompts, call: unitFillCall(p), t0, firstMs, deadlineMs: fixDeadlineMs() });
-      if (!run) return null;
-      const patch = mgFillPatch({ spec, warnings }, run, fillIn);
-      return { patch: { spec: patch.spec, warnings: [...patch.warnings.filter((w) => !extra.includes(w)), ...unitWarnings(patch.spec, p)], unknown_numbers: patch.unknownNumbers }, value: run };
-    });
+    const saved = await saveUnitFirstThenFill<MgFillRun>(
+      supabase,
+      p.unit.id,
+      year,
+      row,
+      p.base,
+      async () => {
+        const run = await runMgFill(spec, fillIn, { prompts: p.unit.engine.sets.block.prompts, call: unitFillCall(p), t0, firstMs, deadlineMs: fixDeadlineMs() });
+        if (!run) return null;
+        const patch = mgFillPatch({ spec, warnings }, run, fillIn);
+        return { patch: { spec: patch.spec, warnings: [...patch.warnings.filter((w) => !extra.includes(w)), ...unitWarnings(patch.spec, p)], unknown_numbers: patch.unknownNumbers }, value: run };
+      },
+      // 1차 저장 성공 직후 단계 「1차 초안 저장됨」(writeMgDraftWork와 같음)
+      () => markAiPhase(supabase, ai.id, "first_saved"),
+    );
     if (!saved.ok) {
       if (!saved.conflict) console.error("writeUnitDraft save", saved.message);
       return { ok: false, message: saved.conflict ? saved.message : "초안을 저장하지 못했습니다(권한을 확인해 주세요)." };

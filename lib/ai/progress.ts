@@ -1,5 +1,6 @@
 // AI 요청을 기다리는 동안의 진행 줄(components/workspace/ai-progress.tsx)의 글과 셈(순수) — 과제원장 「AI 작성지원」·경평 초안 「AI 초안」이 함께 씀.
 // 서버가 단계를 알려 주지 않으므로 단계·진행률은 지어내지 않습니다: 경과 시간과 「보통 걸리는 시간」만 보이고, 넘기면 「조금 더 걸리고 있습니다」.
+// 예외는 서버가 실제로 남기는 단계 하나(경평 집필 「1차 초안 저장됨」 — lib/ai/request-phase.ts, firstSavedProgress)뿐입니다.
 // 「넣은 근거」는 서버 액션이 실제로 넣는 자료만 적습니다 — 과제원장은 app/(app)/cards/actions.ts(runCardChat의 loadCardBundle — 규칙 범위 전부, runCardAssist는 요청 종류별 범위
 // lib/knowledge/mode-profile.ts writerScope + 최종 점검표, 선별 방식이 적용되는 요청은 getCardSelectPreview가 미리 알려 준 고른 수로 「공통 규칙 문서 + 고른 자료 + 제목 목록」),
 // 경평 초안은 app/(app)/reports/cards/draft-prepare.ts(prepareDraft — 고른 근거, 구성안대로 집필·자료 반영 고치기는 구성안에 저장된 근거 ∪ 지금 고른 첨부(lib/reports/draft-sources.ts mergeSources),
@@ -305,6 +306,26 @@ const JOB_RUN: Partial<Record<JobKind, DraftRunKind>> = { outline: "outline", al
 export function remoteDraftProgress(kind: JobKind, mg = false): ProgressSpec {
   const run = JOB_RUN[kind] ?? "outline";
   return { title: DRAFT_TITLE[run], expect: draftExpect(run, mg), sources: [] };
+}
+
+/** 1차 초안을 저장한 뒤(서버 단계 first_saved) 진행 줄 제목 — fix: 주요사업 자동 고치기, fill: 경영관리·평가구분 지표 분량 보강 */
+export const FIRST_SAVED_TITLE = {
+  fix: "1차 초안을 저장했어요 — 판면·경고를 고치는 중",
+  fill: "1차 초안을 저장했어요 — 분량을 채우는 중",
+} as const;
+
+/** 그동안 초안 위에 띄우는 한 줄(직접 고치기·블록 도구를 잠시 막음 — components/reports/draft-workspace.tsx) */
+export const FIRST_SAVED_LOCK = {
+  fix: "고치는 중에는 직접 고치기를 잠시 막습니다 — 끝나면 고친 판으로 바뀝니다",
+  fill: "분량을 채우는 중에는 직접 고치기를 잠시 막습니다 — 끝나면 채운 판으로 바뀝니다",
+} as const;
+
+/**
+ * 경평 집필이 1차 초안을 저장한 뒤의 진행 줄(2026-11-25 ⑤): 제목만 바꾸고 보통 걸리는 시간·근거 목록은 그대로(경과 시간은 부르는 쪽이 작업 시작부터 셈).
+ * mg = 경영관리 카드·평가구분 지표(집필 뒤 분량 보강 — draft-write.ts writeMgDraftWork·writeUnitDraftWork), 아니면 주요사업 자동 고치기(onFirst)
+ */
+export function firstSavedProgress(spec: ProgressSpec, mg = false): ProgressSpec {
+  return { ...spec, title: mg ? FIRST_SAVED_TITLE.fill : FIRST_SAVED_TITLE.fix };
 }
 
 // ---------------------------------------------------------------------------

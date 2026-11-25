@@ -145,3 +145,11 @@ test("평가구분 rpc 표지 확인(20261123120000·20261123130000·20261125100
   await assert.rejects(() => run(EVAL_RPCS.eval_unit_confirm.sql, [], null, null), refused, "로그인 없음이어도 표지 거절이 먼저");
   assert.equal((await db.query<{ n: number }>("select count(*)::int as n from public.eval_unit_draft_edits")).rows[0].n, 0, "거절된 호출은 이력을 남기지 않음");
 });
+
+test("AI 작업 단계 표시 rpc(20261125120000): 표지가 없거나 틀리면 42501로 거절, 맞는 표지면 본문 판정으로(없는 행 → false, 로그인 없음 → 로그인 확인)", async () => {
+  const sql = "select public.mark_ai_request_phase(0, 'first_saved') as r";
+  for (const mark of [null, "", "wrong", `${KEY} `]) await assert.rejects(() => run(sql, [], mark), refused, `표지 ${JSON.stringify(mark)}`);
+  assert.equal((await run(sql, [], KEY)).rows[0].r, false, "없는 행은 false");
+  await assert.rejects(() => run(sql, [], KEY, null), /로그인이 필요/);
+  await assert.rejects(() => run(sql, [], null, null), refused, "로그인 없음이어도 표지 거절이 먼저");
+});

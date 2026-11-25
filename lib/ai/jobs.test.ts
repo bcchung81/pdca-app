@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { AI_LIMITS } from "./request-log.ts";
-import { JOB_KINDS, JOB_STALE_MSG, type JobRow, busyJobMessage, elapsedLabel, finishedSince, jobHref, jobNotice, jobState, jobTitle, parseIds, shouldPoll, toAiJob } from "./jobs.ts";
+import { JOB_KINDS, JOB_STALE_MSG, type JobRow, busyJobMessage, elapsedLabel, finishedSince, firstSavedRunning, jobHref, jobNotice, jobOfKey, jobState, jobTitle, parseIds, shouldPoll, toAiJob } from "./jobs.ts";
 
 const NOW = Date.parse("2026-11-06T10:00:00Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -25,6 +25,27 @@ test("toAiJob: 작업 종류가 없거나 모르는 행은 null, 카드는 uid·
   assert.equal(toAiJob(row({ job: "nope" }), NOW), null);
   const j = toAiJob(row({ id: 5, job: "plan", feature: "report_section", card: [{ uid: "u-2", task_no: "2-나", title: "둘" }] }), NOW)!;
   assert.deepEqual({ id: j.id, kind: j.kind, state: j.state, card: j.card }, { id: 5, kind: "plan", state: "running", card: { uid: "u-2", taskNo: "2-나", title: "둘" } });
+});
+
+test("작업 단계(2026-11-25 ⑤ — ai_requests.phase): 아는 값(first_saved)만 실어 보내고 모르는 값·빈 값·칸 없음은 버림, 「1차 저장 뒤 고치는 중」은 경평 초안 작업이 진행 중일 때만", () => {
+  const plan = (o: Partial<JobRow> = {}) => row({ job: "plan", feature: "report_section", ...o });
+  assert.equal(toAiJob(plan({ phase: "first_saved" }), NOW)!.phase, "first_saved");
+  for (const phase of ["fixing", "", null, undefined]) assert.equal("phase" in toAiJob(plan({ phase }), NOW)!, false, String(phase));
+  assert.equal(firstSavedRunning(toAiJob(plan({ phase: "first_saved" }), NOW)!), true, "진행 중 + 1차 저장됨");
+  assert.equal(firstSavedRunning(toAiJob(plan({ status: "ok", phase: "first_saved" }), NOW)!), true, "경영관리: 1차 호출을 ok로 끝맺었어도 결과 전이면 진행 중");
+  assert.equal(firstSavedRunning(toAiJob(plan({ status: "ok", phase: "first_saved", res: { ok: true, message: "끝" } }), NOW)!), false, "끝난 작업");
+  assert.equal(firstSavedRunning(toAiJob(plan(), NOW)!), false, "단계 없음(1차 저장 전)");
+  assert.equal(firstSavedRunning({ kind: "assist", state: "running", phase: "first_saved" }), false, "경평 초안 묶음만");
+});
+
+test("jobOfKey: 경평 초안 화면 열쇠(카드 uid · 지표 unit:<id>)의 작업인가 — 카드 작업은 uid로, 지표 작업은 mode 앞머리의 지표로", () => {
+  const card = toAiJob(row({ job: "plan" }), NOW)!;
+  assert.equal(jobOfKey(card, "u-1"), true);
+  assert.equal(jobOfKey(card, "u-2"), false);
+  const unit = toAiJob(row({ job: "plan", card: null, mode: "unit:SG-3|plan" }), NOW)!;
+  assert.equal(jobOfKey(unit, "unit:SG-3"), true);
+  assert.equal(jobOfKey(unit, "unit:SG-4"), false);
+  assert.equal(jobOfKey({ card: null, unit: null }, "unit:SG-3"), false);
 });
 
 test("busyJobMessage: 같은 카드에서 같은 묶음(경평 초안끼리·작성지원과 질문끼리) 작업이 돌면 거절, 다른 묶음·끝난 작업·끊긴 작업은 통과", () => {
