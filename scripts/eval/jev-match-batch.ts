@@ -1,4 +1,4 @@
-// Jev 2차 실험(docs/plan/참고자료-진행현황.md 「Jev 2차 실험 — 사전 기록」): 여러 과제 × 질문 문구 변형(strict·loose).
+// Jev 2차 실험(docs/archive/참고자료-진행현황.md 「Jev 2차 실험 — 사전 기록」): 여러 과제 × 질문 문구 변형(strict·loose).
 // 운영 DB는 읽기만 하고(아무것도 쓰지 않음), Jev에는 각 과제의 요약과 그 사업 매칭 후보 조각 글을 보낸다(외부 서비스 전송 — 사용자 승인 뒤에만).
 // 사전에 적어 둔 결정 규칙(evaluateRule)과 예측 네 개를 결과에 자동으로 대조한다.
 // 실행: node --conditions=react-server --env-file=.env.local scripts/eval/jev-match-batch.ts [--dry-run]

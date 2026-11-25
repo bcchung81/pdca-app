@@ -5,8 +5,6 @@ CLAUDE.md를 짧게 유지하려고 기능별 상세를 여기로 옮겼습니�
 | 문서 | 내용 |
 |---|---|
 | [`경평초안-한글변환-글꼴-핸드오프-2026-10-26.md`](./경평초안-한글변환-글꼴-핸드오프-2026-10-26.md) | 경평 초안 한글(HWPX) 화면 동일 변환 — 현재 상태 실측, 글꼴 기준(KoPub 2.0 링크·한컴/윈도 글꼴), 자간 보정 표지, 글꼴 안내 화면, 남은 순서(줄바꿈 실험·경영관리 확장), 2026-10-28 진행 결과(A안 실측 → 화면 DOM 변환 전환·남은 일) |
-| [`로고-개선-핸드오프-2026-10-26.md`](./로고-개선-핸드오프-2026-10-26.md) | Sherpa 남색·블루 로고와 경영평가 Agent 부제 — 반영 파일·HTML 개선안·검증 결과·후속 QA |
-| [`UI-UX-개선-핸드오프-2026-10-21.md`](./UI-UX-개선-핸드오프-2026-10-21.md) | 일반 사용자 관점 UI/UX 개선 제안 — 개인 시작 화면·현황·과제관리카드·경평 초안, 구현 티켓·수용 기준·검증 계획 |
 | [`ai-assist.md`](./ai-assist.md) | AI 작성지원(카드 본문: 개선 제안·실적 발굴·실적 반영) · AI 작성지원 「질문」 · 카드 리뷰어(드래그 코멘트) |
 | [`cards.md`](./cards.md) | 카드 현행화·보관·한글(HWPX) 내려받기 · 과제관리카드는 원본 그대로(한글 원본 배치 읽기·그리기·쪽 보기·편집기·작성본·고정 영역) |
 | [`inspections.md`](./inspections.md) | 월간 점검(점검표 양식·AI 점검 초안·최종 점검현황·취합 보고·★사례제안) |
@@ -24,5 +22,7 @@ CLAUDE.md를 짧게 유지하려고 기능별 상세를 여기로 옮겼습니�
 
 - **넓은 외부 값의 타입**: 모양이 넓은 외부 경계값(카드 JSON `card.data`·kordoc 결과)은 `lib/loose-json.ts`의 `LooseJson`(= `any`)을 쓰고 파일마다 `eslint-disable no-explicit-any`를 두지 않음. 모양을 아는 값은 좁은 타입 — Supabase select 결과는 파일 안 `…DbRow` 인터페이스(조인은 객체·배열 둘 다 올 수 있어 기존 `first()` 방식으로 읽음), 검증 전 jsonb(`inspections.result`·`reports.blocks`·초안 spec·지표 단위 부분)는 `unknown` + 지역 `Raw…` 타입. `LooseJson`은 2026-10-17 394곳 → 264곳(남은 곳은 대부분 카드 JSON — 다음 단계는 읽기 전용 함수부터 `CardData` 인터페이스, 또는 Supabase DB 타입 생성 검토).
 - **2-gram Dice는 두 계열**: `lib/knowledge/similarity.ts`의 `dice`는 `compactKey`를 거치는 집합 Dice(공통 지식 닮은 순), `bigramDice`는 정규화 없는 다중집합 Dice(카드 칸 맞춤 `layout-bind`·팀 이름 비교 `team-match`가 씀 — 팀 이름은 빈 글이면 0). 세 벌이던 것을 결과가 같은 둘만 합침(집합 Dice는 결과가 달라 그대로).
+
+끝난 핸드오프(로고·UI/UX 개선)와 옛 계획·점검 기록은 [`docs/archive/README.md`](../archive/README.md)로 옮겼습니다.
 
 상위 문서: [`/CLAUDE.md`](../../CLAUDE.md), 운영 절차는 [`/docs/ops/`](../ops/README.md).

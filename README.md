@@ -1,6 +1,6 @@
 # 경평AI비서 — KCA 경영평가 PDCA 웹앱 (pdca-app)
 
-> 로고: Summit Guide(정상으로 안내하는 길) — 심볼 `components/shell/brand-mark.tsx`·탭 아이콘 `app/icon.svg`, 시안 `public/sherpa-logos.html`
+> 로고: Summit Guide(정상으로 안내하는 길) — 심볼 `components/shell/brand-mark.tsx`·탭 아이콘 `app/icon.svg`, 시안 `docs/archive/sherpa-logos.html`
 
 과제관리카드 원장, 작성지원 AI, 종합점검 AI, 12월 경영실적보고서(HWPX) 작성을 한 곳에서 처리하는 독립 웹앱입니다.
 기존 claude.ai Project 4종과 Notion DB를 대체합니다. 실행 환경은 Vercel(Next.js), Supabase, Claude API입니다.
