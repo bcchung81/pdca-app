@@ -560,6 +560,7 @@ test("평가구분 지표 초안(-ev, 2026-11-23): 경영관리 절 전부 + 평
     }
   // 새 판(평가구분 폴더 또는 끼운 경영관리·공용 조각을 고치면 바뀜 — 기존 판 고정 시험은 그대로). 2026-11-25 지표 작성 지침 문구·자리(guide.*·inputs·role·stories·구성안 system)·성과 대주제 닫기(close.themes)·공통 파일 몫(items.group.common·shared, mode.project)으로 바뀜
   assert.equal(dr.version, "report-draft-ev@974bcbf6");
-  assert.equal(reportOutlinePromptsEv().prompts.version, "report-outline-ev@7dcacf7b");
+  // 2026-11-25 저녁 구성안 평가내용별 분량 묶음(report-outline-ev/request.md#volume.tail — 영역·평가내용 쪽 목표의 약 80%, lib/evals/engine.ts evPlanTrim)으로 판 바뀜(@7dcacf7b → @bf9f3d44 — 경영관리 report-outline-mg 그대로)
+  assert.equal(reportOutlinePromptsEv().prompts.version, "report-outline-ev@bf9f3d44");
   assert.equal(reportBlockPromptsEv().prompts.version, "report-block-ev@083770a1");
 });

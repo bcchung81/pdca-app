@@ -947,7 +947,7 @@ export function mgDiagramPrompt(p: PromptSet, hints: DiagramHint[]): string {
 }
 
 /** 성과로 닫는 블록인지: 라벨에 「추진성과」·「추진실적」·「성과」(띄어쓰기 무시) */
-const closesResult = (label: string) => /추진성과|추진실적|성과/.test(label.replace(/\s/g, ""));
+export const closesResult = (label: string) => /추진성과|추진실적|성과/.test(label.replace(/\s/g, ""));
 
 /** 2025 절 글의 라벨 「추진성과」 행 — 조각 글은 kordoc이 표를 「라벨 | 내용」 줄로 편 것이라 줄머리에 남음(lib/knowledge/parsers/report25-mg.ts) */
 const RESULT_ROW_RE = /(^|\n)\s*추진\s*성과\s*\|/;

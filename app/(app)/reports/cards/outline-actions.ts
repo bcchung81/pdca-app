@@ -34,6 +34,8 @@ import { type AiReq, DRAFT_LOCKED_MSG, MISSING_MATERIAL_MSG, OUTLINE_MATERIAL_GO
 import { writeDraft, writeUnitDraft } from "./draft-write.ts";
 import { type DraftPick, type PlanRevise, mergeSources, readPick } from "../../../../lib/reports/draft-sources.ts";
 import { UNIT_DRAFT_CONFLICT_MSG } from "../../../../lib/reports/draft-store.ts";
+import { evPlanTrim, evPlanVolumeWarnings } from "../../../../lib/evals/engine.ts";
+import { evItemPages } from "../../../../lib/evals/unit-card.ts";
 import { type UnitPrepared, beginUnitJob, launchUnitJob, loadUnitOutline, mergeUnitPick, prepareUnitDraft, recordedUnitModel, refreshUnit, saveUnitDraft, unitCompositionSources, unitFileIds, unitGate, unitOf, unitOutlineSources } from "../../evals/prepare-unit.ts";
 
 /** 구성안 경고 = 재료 대조 경고 + 같은 실행과제 형제와 다른 갈래 축·같은 칩(경고만) + 구성안 점검(판면·자료 필요) */
@@ -656,10 +658,14 @@ function unitPartMerge(p: UnitPrepared, o: UnitOutline, out: MgOutlineOutput, ke
   const cleaned = cleanMgComposition(out, hayKey, known, { indicator: p.mg.indicator, prior: p.mg.prior, axis: o.outline.mg?.axis ?? "", files: p.files, ...(p.mg.pageMm ? { pageMm: p.mg.pageMm } : {}), ...(p.mg.closeThemes ? { closeThemes: p.mg.closeThemes } : {}) }, limits);
   const merged = replaceMgPart(o.outline, cleaned.composition, key, { story, frame }, limits);
   const data = merged.changed ? addMgDataBlocks(merged.composition, p.mg.pages, key, p.mg.pageMm ?? undefined, limits) : { composition: merged.composition, notes: [] };
-  const r = { ...merged, composition: data.composition };
+  // 평가내용별 분량 묶음은 다시 짠 절의 평가내용을 재고 그 절 블록만 덞(다른 절은 그대로 — evPlanTrim only)
+  const items = evItemPages(p.unit.view);
+  const trim = merged.changed ? evPlanTrim(data.composition, items, { pageMm: p.mg.pageMm ?? undefined, only: key }) : { composition: data.composition, notes: [] };
+  const r = { ...merged, composition: trim.composition };
   const newMaterialWarnings = cleaned.warnings.filter((w) => w.startsWith("재료:"));
   const chipWarnings = cleaned.warnings.filter((w) => w.startsWith("갈래:"));
-  return { r, newMaterialWarnings, dataNotes: data.notes, warnings: [...o.materialWarnings, ...newMaterialWarnings, ...chipWarnings, ...data.notes, ...mgCompositionIssues(r.composition, mgPdcaSkeleton(p.card.data))] };
+  const dataNotes = [...data.notes, ...trim.notes];
+  return { r, newMaterialWarnings, dataNotes, warnings: [...o.materialWarnings, ...newMaterialWarnings, ...chipWarnings, ...dataNotes, ...evPlanVolumeWarnings(r.composition, items, p.mg.pageMm ?? undefined), ...mgCompositionIssues(r.composition, mgPdcaSkeleton(p.card.data))] };
 }
 
 async function runUnitReportOutline(unitId: string, sources: DraftSources | undefined, memo: string | undefined, pick: string | FrameChoice | undefined): Promise<ReportDraftState> {
@@ -680,8 +686,11 @@ async function runUnitReportOutline(unitId: string, sources: DraftSources | unde
       // 평가 항목(평가내용·착안사항 — 지표 설정), 절 성과 재료(확정 매칭 원장의 성과 줄)
       const cleaned = cleanMgComposition(oc.output, hayKey, numbers, { indicator: jp.mg.indicator, prior: jp.mg.prior, outcomes: ledgerOutcomeItems(jp.card.data, cleanLine, Infinity), files: jp.files, items: jp.mg.items, ...(jp.mg.pageMm ? { pageMm: jp.mg.pageMm } : {}), ...(jp.mg.closeThemes ? { closeThemes: jp.mg.closeThemes } : {}), renumberMarks: true }, limits);
       const data = addMgDataBlocks(cleaned.composition, jp.mg.pages, undefined, jp.mg.pageMm ?? undefined, limits);
-      const composition: Composition = { ...data.composition, memo: (memo ?? "").slice(0, 500), module: 1, head: "all", sources: unitCompositionSources(jp) };
-      const warnings = [...cleaned.warnings, ...data.notes, ...mgItemIssues(composition, jp.mg.items ?? [], { evals: jp.mg.evals, taskNo: jp.mg.taskNo, prior: jp.mg.prior }), ...mgCompositionIssues(composition, mgPdcaSkeleton(jp.card.data))];
+      // 평가내용별 분량 묶음(배정 쪽에 비례한 블록·어림 예산 — 넘치면 덜 수 있는 블록부터 덜고, 남은 넘침은 막힘 경고)
+      const items = evItemPages(jp.unit.view);
+      const trim = evPlanTrim(data.composition, items, { pageMm: jp.mg.pageMm ?? undefined });
+      const composition: Composition = { ...trim.composition, memo: (memo ?? "").slice(0, 500), module: 1, head: "all", sources: unitCompositionSources(jp) };
+      const warnings = [...cleaned.warnings, ...data.notes, ...trim.notes, ...evPlanVolumeWarnings(composition, items, jp.mg.pageMm ?? undefined), ...mgItemIssues(composition, jp.mg.items ?? [], { evals: jp.mg.evals, taskNo: jp.mg.taskNo, prior: jp.mg.prior }), ...mgCompositionIssues(composition, mgPdcaSkeleton(jp.card.data))];
       const saved = await saveUnitOutlineRow(jp.supabase, unitId, jp.year, composition, warnings, modelLabel(oc), jp.base);
       if (!saved.ok) {
         if (!saved.conflict) console.error("runUnitReportOutline save", saved.message);
@@ -836,7 +845,7 @@ async function saveUnitOutline(unitId: string, change: { edit: CompositionEdit }
   if ("fit" in change) return { ok: false, message: "지표 구성안은 판면을 어림하지 않습니다(분량은 배정 쪽수와 견줘 경고만 합니다)." };
   const r = applyMgCompositionEdit(o.outline, change.edit, o.hayKey, o.limits);
   if (!r.composition.blocks.length) return { ok: false, message: "블록을 모두 뺄 수는 없습니다." };
-  const saved = await saveUnitDraft(o.supabase, unitId, o.year, { outline: r.composition, outline_status: "draft", outline_warnings: [...o.materialWarnings, ...mgCompositionIssues(r.composition, mgPdcaSkeleton(o.card))], outline_approved_by: null, outline_approved_at: null }, o.version);
+  const saved = await saveUnitDraft(o.supabase, unitId, o.year, { outline: r.composition, outline_status: "draft", outline_warnings: [...o.materialWarnings, ...evPlanVolumeWarnings(r.composition, evItemPages(o.view)), ...mgCompositionIssues(r.composition, mgPdcaSkeleton(o.card))], outline_approved_by: null, outline_approved_at: null }, o.version);
   if (!saved.ok) return { ok: false, message: saved.conflict ? saved.message : "구성안을 저장하지 못했습니다(권한을 확인해 주세요)." };
   refreshUnit(unitId);
   return { ok: true, message: `구성안을 고쳤습니다(절 ${r.composition.mg?.parts.length ?? 0}개 · 블록 ${r.composition.blocks.length}개).${r.notes.length ? ` 바꾸지 않은 것: ${r.notes.join(" · ")}` : ""}` };
@@ -846,7 +855,7 @@ async function previewUnitOutline(unitId: string, edit: CompositionEdit): Promis
   const o = await loadUnitOutline(unitId, false);
   if (!o.ok) return o;
   const r = applyMgCompositionEdit(o.outline, edit, o.hayKey, o.limits);
-  return { ok: true, view: outlineView(r.composition, o.ctx.module, o.ctx.head, [...o.materialWarnings], mgPdcaSkeleton(o.card)), notes: r.notes };
+  return { ok: true, view: outlineView(r.composition, o.ctx.module, o.ctx.head, [...o.materialWarnings, ...evPlanVolumeWarnings(r.composition, evItemPages(o.view))], mgPdcaSkeleton(o.card)), notes: r.notes };
 }
 
 async function unitShapeChoices(unitId: string, edit: CompositionEdit, target: { pos: number; mode: "change" | "add" }): Promise<{ ok: true; choices: ShapeChoice[] } | { ok: false; message: string }> {

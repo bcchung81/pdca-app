@@ -61,30 +61,35 @@ function cellLines(cells: BlockCell[], lead: (c: BlockCell, i: number) => string
   });
 }
 
-/** 놓인 블록 하나의 줄(그림 자리표시 포함). warnings에 못 펼친 것을 더함 */
-/** 한글 원고 선택값 — unit: 평가구분 지표 초안(spec.ev — 인용 출처 괄호를 감싼 짝일 때만 걷음, 2026-11-25 C2 r3). 없으면(경영관리·주요사업) 지금 그대로 */
-type MdOpts = { unit?: boolean };
-
-/** 인용 출처(note) 겉 괄호 걷기: unit이면 처음 「(」와 끝 「)」가 서로 짝일 때만(「’25년, 이사회 발언(…답변서)」의 끝 「)」는 안쪽 괄호 짝이라 그대로), 아니면 예전처럼 앞뒤 하나씩 */
-function citeText(note: string, o: MdOpts): string {
-  if (!o.unit) return note.replace(/^\(|\)$/g, "");
-  if (!note.startsWith("(") || !note.endsWith(")")) return note;
-  let depth = 0;
+/**
+ * 인용 출처(note) 겉 괄호 걷기(모든 초안 — 2026-11-25 경영관리·주요사업에도 켬): 처음 「(」와 끝 「)」가 서로 짝이면 둘 다, 짝이 없는 처음 「(」·끝 「)」는 그것만 걷음.
+ * 처음 「(」·끝 「)」의 짝이 안쪽에 있으면 그대로 — 「’25년, 이사회 발언(…답변서)」의 끝 「)」는 안쪽 괄호 짝(예전에는 지워 원고 줄 괄호가 어긋남). 그 밖의 출처는 예전과 같은 글
+ */
+function citeText(note: string): string {
+  const pair = new Map<number, number>();
+  const open: number[] = [];
   for (let i = 0; i < note.length; i++) {
-    if (note[i] === "(") depth += 1;
-    else if (note[i] === ")") depth -= 1;
-    if (depth === 0 && i < note.length - 1) return note;
+    if (note[i] === "(") open.push(i);
+    else if (note[i] === ")" && open.length) {
+      const j = open.pop()!;
+      pair.set(j, i).set(i, j);
+    }
   }
-  return note.slice(1, -1);
+  const last = note.length - 1;
+  const head = note.startsWith("(");
+  const tail = note.endsWith(")");
+  if (head && tail && last > 0 && pair.get(0) === last) return note.slice(1, -1);
+  return note.slice(head && !pair.has(0) ? 1 : 0, tail && !pair.has(last) ? last : note.length);
 }
 
-function blockLines(b: Block, warnings: string[], o: MdOpts = {}): string[] {
-  const out = body(b, warnings, o);
+/** 놓인 블록 하나의 줄(그림 자리표시 포함). warnings에 못 펼친 것을 더함 */
+function blockLines(b: Block, warnings: string[]): string[] {
+  const out = body(b, warnings);
   // 그림 자리표시는 블록 뒤에(위치 left/right/center는 한글에서 담당자가 정함)
   return [...out, ...(b.figures ?? []).map(figLine)];
 }
 
-function body(b: Block, warnings: string[], o: MdOpts = {}): string[] {
+function body(b: Block, warnings: string[]): string[] {
   const title = b.title ? [bullet(`**${t(b.title)}**`)] : [];
   switch (b.kind) {
     case "bullets":
@@ -124,7 +129,7 @@ function body(b: Block, warnings: string[], o: MdOpts = {}): string[] {
       return [...title, ...box(b.cells.map((c) => `${t(c.head) || "현장"}: “${t(c.bullets[0])}”`))];
     case "quotes":
       return box(
-        b.cells.flatMap((c, i) => [...(i ? [""] : []), [c.tag ? `[${t(c.tag)}]` : "", t(c.head)].filter(Boolean).join(" "), `“${t(c.bullets[0])}”${c.note ? ` (${t(citeText(c.note, o))})` : ""}`]),
+        b.cells.flatMap((c, i) => [...(i ? [""] : []), [c.tag ? `[${t(c.tag)}]` : "", t(c.head)].filter(Boolean).join(" "), `“${t(c.bullets[0])}”${c.note ? ` (${t(citeText(c.note))})` : ""}`]),
       );
     case "define":
       return [bullet(`**${t(b.title)}**`), ...(b.text ? [sub(b.text)] : []), ...(b.items.length ? [sub(b.items.map(t).join(" → "))] : [])];
@@ -219,11 +224,11 @@ function unknownBlock(b: Block, warnings: string[]): string[] {
 }
 
 /** 블록 목록 → 줄: 라벨 사다리·단 띠는 □ 라벨 아래에 묶고, 라벨 없는(전폭) 블록은 그대로(layoutGroups — 렌더러·판면 어림과 같은 묶음) */
-function blocksLines(blocks: Block[], warnings: string[], o: MdOpts = {}): string[] {
+function blocksLines(blocks: Block[], warnings: string[]): string[] {
   const out: string[] = [];
   for (const g of layoutGroups(blocks)) {
     if (g.type !== "full") out.push(`□ ${t(g.label)}`);
-    for (const j of g.units.flat()) out.push(...blockLines(blocks[j], warnings, o));
+    for (const j of g.units.flat()) out.push(...blockLines(blocks[j], warnings));
   }
   return out;
 }
@@ -323,13 +328,13 @@ function mgLines(spec: ReportSectionSpec, blocks: Block[], mg: NonNullable<Repor
     const idx = mg.at.flatMap((key, i) => (key === p.key ? [i] : []));
     if (!idx.length) continue;
     idx.forEach((i) => used.add(i));
-    out.push(...blocksLines(blocks.slice(idx[0], idx.at(-1)! + 1), warnings, { unit: Boolean(spec.ev) }));
+    out.push(...blocksLines(blocks.slice(idx[0], idx.at(-1)! + 1), warnings));
   }
   // 어느 절에도 안 놓인 블록(절 열쇠가 골격에 없음)도 글을 잃지 않게 끝에
   const orphan = blocks.map((_, i) => i).filter((i) => !used.has(i));
   if (orphan.length) {
     warnings.push(`절 열쇠가 골격에 없는 블록 ${orphan.length}개를 끝에 모았습니다.`);
-    out.push(...blocksLines(orphan.map((i) => blocks[i]), warnings, { unit: Boolean(spec.ev) }));
+    out.push(...blocksLines(orphan.map((i) => blocks[i]), warnings));
   }
   return out;
 }

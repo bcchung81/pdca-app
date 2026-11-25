@@ -47,7 +47,7 @@ test("절 표지 다시 매기기(renumberMgMarks — a3 CE-2·CE-6 모양): 대
   assert.equal(renumberMgMarks(body), body, "표지 없는 대주제 본문은 그대로");
 });
 
-test("괄호 짝(a3 SG-1·CE-6·CE-2 모양): 2단 라벨 표 하위 라벨·수치 표 열 머리·인용 출처가 평가구분에서는 잘리거나 괄호를 잃지 않음 — 개조식 원고 줄 0, 경영관리는 예전 그대로", () => {
+test("괄호 짝(a3 SG-1·CE-6·CE-2 모양): 2단 라벨 표 하위 라벨·수치 표 열 머리·인용 출처가 평가구분에서는 잘리거나 괄호를 잃지 않음 — 개조식 원고 줄 0, 경영관리는 표 칸만 예전 그대로(인용 출처는 2026-11-25부터 같은 규칙)", () => {
   const ladder = blk({ kind: "table", variant: "ladder", cells: [cell("② 공정거래·판로 기반 강화", ["담당 판로팀(시범구매 부서KPI 반영)"], "②-1 공공·해외 판로개척(중소기업 판로지원)"), cell("② 공정거래·판로 기반 강화", ["담당 회계팀"], "②-2 신속·안전한 대금지급(결제환경 개선)")] });
   const grid = blk({ kind: "table", variant: "", items: ["성과목표", "실행과제(계획)", "연계 전략과제·수행부서(’27~’31 중장기 계획 기준)"], cells: [cell("1", ["과제 A", "전략과제 1"]), cell("2", ["과제 B", "전략과제 2"])] });
   const quote = blk({ kind: "quotes", cells: [cell("기관장", ["지속가능성이 중요하다"], "", "’25년, 이사회 발언(2025년도 체크리스트 답변서)"), cell("이사", ["현장 의견을 듣는다"], "", "(’25년 제3차 이사회)")] });
@@ -58,8 +58,31 @@ test("괄호 짝(a3 SG-1·CE-6·CE-2 모양): 2단 라벨 표 하위 라벨·수
     return sectionMarkdown(spec).md;
   };
   const old = unbalanced(md(false));
-  assert.ok(old.some((l) => l.includes("판로개척(중소기업")) && old.some((l) => l.includes("중장기 계획 기준 |")) && old.some((l) => l.includes("답변서")), `예전(경영관리) 출력은 그대로 — ${old.length}줄`);
+  assert.ok(old.some((l) => l.includes("판로개척(중소기업")) && old.some((l) => l.includes("중장기 계획 기준 |")), `경영관리 표 칸 자르기는 예전 그대로 — ${old.length}줄`);
+  assert.ok(!old.some((l) => l.includes("답변서")) && md(false).includes("(’25년, 이사회 발언(2025년도 체크리스트 답변서))"), "경영관리 인용 출처도 안쪽 괄호 짝을 지키고 겉 괄호를 씌움");
   const now = md(true);
   assert.deepEqual(unbalanced(now), [], now);
   assert.ok(now.includes("(’25년 제3차 이사회)") && !now.includes("((’25년"), "겉 괄호가 짝인 출처는 예전처럼 한 겹만");
+});
+
+test("인용 출처 괄호(경영관리·주요사업·평가구분 같은 규칙 — 2026-11-25): 「…(…)」로 끝나는 출처만 예전과 달라지고 나머지는 예전 글 그대로", () => {
+  const quote = (note: string) => blk({ kind: "quotes", cells: [cell("기관장", ["지속가능성이 중요하다"], "", note)] });
+  const mgMd = (note: string) => {
+    const blocks = cleanBlocks([quote(note)], cleanLine, () => true, { mg: true }).blocks;
+    const part: MgPart = { key: "1.1.가", evalNo: 1, evalTitle: "평가내용", themeNo: 1, themeTitle: "대주제", mark: "가", title: "절", story: "", why: "" };
+    return sectionMarkdown({ version: 3, card: { id: "MG-91", taskNo: "경영관리1/1-가", title: "더미" }, business: { no: 0, name: "더미" }, task: { no: "1-가", title: "더미", bp: false }, sub: { mark: "", title: "더미", markers: [] }, rows: [], blocks, story: "", results: [], caption: "", module: 1, mg: { indicator: "더미", parts: [part], at: blocks.map(() => part.key) } } as ReportSectionSpec).md;
+  };
+  const bizMd = (note: string) => {
+    const blocks = cleanBlocks([quote(note)], cleanLine, () => true).blocks;
+    return sectionMarkdown({ version: 3, card: { id: "B-91", taskNo: "주요사업1/1-가", title: "더미" }, business: { no: 1, name: "더미" }, task: { no: "1-가", title: "더미", bp: false }, sub: { mark: "", title: "더미", markers: [] }, rows: [], blocks, story: "", results: [], caption: "", module: 1 } as ReportSectionSpec).md;
+  };
+  for (const md of [mgMd, bizMd]) {
+    // 바뀌는 것: 끝 「)」가 안쪽 괄호 짝(예전에는 지워 「(…발언(…답변서)」로 짝이 어긋남)
+    assert.ok(md("’25년, 이사회 발언(체크리스트 답변서)").includes("(’25년, 이사회 발언(체크리스트 답변서))"));
+    // 예전 그대로: 겉 괄호가 짝인 출처·괄호 없는 출처·짝 없는 앞 「(」·끝 「)」
+    assert.ok(md("(’25년 제3차 이사회)").includes("(’25년 제3차 이사회)") && !md("(’25년 제3차 이사회)").includes("((’25년"));
+    assert.ok(md("’25년 제3차 이사회").includes("(’25년 제3차 이사회)"));
+    assert.ok(md("(’25년 제3차 이사회").includes("(’25년 제3차 이사회)") && !md("(’25년 제3차 이사회").includes("((’25년"));
+    assert.ok(md("’25년 제3차 이사회)").includes("(’25년 제3차 이사회)") && !md("’25년 제3차 이사회)").includes("이사회))"));
+  }
 });

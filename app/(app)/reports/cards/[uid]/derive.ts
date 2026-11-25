@@ -231,8 +231,8 @@ export function outlineDataOf(composition: Composition | null, draft: DraftRow |
       axes: axesFor(composition.mg ? "mg" : "biz").map((a) => ({ name: a.name, def: a.def, values: a.values })),
     },
     edit: editOf(composition),
-    // 저장할 때 센 재료 대조·경영관리 절 겹침(같은 지표 다른 카드 — 마지막 저장 때 기준)은 저장된 경고에서, 나머지 점검(판면·틀·재료 없는 블록 등)은 지금 구성안으로 다시 셈
-    view: outlineView(composition, outlineModule, outlineHead, Array.isArray(draft?.outline_warnings) ? draft.outline_warnings.map(String).filter((w: string) => w.startsWith("재료:") || w.startsWith("겹침:") || w.startsWith("갈래:")) : [], composition.mg && cardData ? mgPdcaSkeleton(cardData) : undefined),
+    // 저장할 때 센 재료 대조·경영관리 절 겹침(같은 지표 다른 카드 — 마지막 저장 때 기준)·평가구분 평가내용별 분량(덜어 낸 블록·남은 넘침 — lib/evals/engine.ts evPlanTrim·evPlanVolumeWarnings, 저장할 때 셈)은 저장된 경고에서, 나머지 점검(판면·틀·재료 없는 블록 등)은 지금 구성안으로 다시 셈
+    view: outlineView(composition, outlineModule, outlineHead, Array.isArray(draft?.outline_warnings) ? draft.outline_warnings.map(String).filter((w: string) => w.startsWith("재료:") || w.startsWith("겹침:") || w.startsWith("갈래:") || w.startsWith("분량 맞추기:") || w.startsWith("구성안 분량:")) : [], composition.mg && cardData ? mgPdcaSkeleton(cardData) : undefined),
     sheetCss: REPORT_CSS + SHEET_CSS,
     text: outlineText(composition),
   };

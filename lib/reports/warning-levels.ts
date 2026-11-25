@@ -22,6 +22,7 @@ export const WARNING_HEADS: Readonly<Record<string, WarningLevel>> = {
   "로드맵 계획": "block", // 로드맵 표(table:roadmap)의 계획 열 수치가 추진성과·결과 줄에 실적처럼 다시 나옴(lib/reports/branch-checks.ts roadmapPlanWarning, 2026-11-09 P2 C3)
   "비율 차": "block", // 「A%에서 B%로 C% 증가」처럼 두 비율의 차를 %로 씀 — %p여야 함(lib/reports/writing-checks.ts percentPointWarning, 2026-11-09 P6 C6)
   "규정 분량 초과(어림)": "block", // 평가구분 지표: 쪽 근거가 「규정」인 평가내용의 어림 높이가 규정 쪽을 넘음 — 표시만, 저장은 막지 않음(lib/evals/engine.ts evItemVolumeWarnings, 2026-11-23)
+  "구성안 분량": "block", // 평가구분 구성안: 평가내용의 구성안 보통 모양 어림이 배정 쪽을 넘음(덜 블록이 없거나 사람 편집) — 집필 뒤 더 넘침(lib/evals/engine.ts evPlanVolumeWarnings, 2026-11-25)
   "표 칸": "block", // 평가구분 지표: 수치 표 칸 글이 상한(행 머리 80·값 120자)을 넘어 앱이 잘랐음 — 글이 끊겨 보임(lib/reports/blocks.ts cleanBlocks unit, 2026-11-25 C2)
   "없는 숫자 확인 불가": "block", // 저장된 초안의 없는 숫자를 다시 세지 못함(초안 모양이 깨짐·근거 읽기·다시 세기 실패) — 저장값을 믿지 않음(lib/reports/draft-recount.ts, 2026-11-17 3차)
   // ── info: 문장·표현·짜임
@@ -31,6 +32,7 @@ export const WARNING_HEADS: Readonly<Record<string, WarningLevel>> = {
   추진성과: "info", // 추진성과가 블록 수치를 되풀이
   "추진성과 보강": "info", // 집필이 비운 추진성과를 원장 성과 줄로 채움(lib/reports/mg-close.ts, 2026-10-29)
   "분량 보강": "info", // 경영관리 집필 뒤 분량 채움 보강이 다시 쓴 블록·채운 mm(lib/reports/mg-fill.ts, 2026-10-29) — 보탠 글 확인 신호
+  "분량 맞추기": "info", // 평가구분 구성안: 평가내용별 예산(배정 ÷ 집필 늘어남·쪽당 블록 수)을 넘어 앱이 덜어 낸 블록(lib/evals/engine.ts evPlanTrim, 2026-11-25)
   "분량 보강 실패": "info", // 보강하지 못해 1차 글을 유지한 블록과 까닭(근거 밖 숫자·모양 바뀜·시간·호출 한도) — 1차 초안의 경고는 따로 남음
   "성과 배정": "info", // 경영관리 구성안: 두 절 추진성과가 같은 성과 재료 · 수치 없이 닫은 절이 있는데 수치 성과 재료가 남음(lib/reports/mg-outline.ts mgOutcomeIssues, 2026-10-29)
   "데이터 블록": "info", // 경영관리 구성안: 수치 묶음 재료(같은 단위 값 3개 이상)를 맡은 절에 수치 표·막대 표가 없음(lib/reports/mg-outline.ts mgBundleIssues, 2026-10-29 S2)

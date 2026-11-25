@@ -6,10 +6,14 @@ import type { LooseJson } from "../loose-json.ts";
 import { stripNeeds } from "../reports/actuals.ts";
 import { type Block, isGridTable, isLadderTable, resultHeads } from "../reports/blocks.ts";
 import { mgSpecHeight } from "../reports/business-layout.ts";
+import type { Composition, PlanBlock } from "../reports/composition.ts";
+import { shapeName } from "../reports/frameworks.ts";
+import { planHeight } from "../reports/mg-data-blocks.ts";
+import type { MgPart } from "../reports/mg-types.ts";
 import { PAGE_MM, blockRooms, bodyLayout, figuresWidth, slotOf, tableColsMm } from "../reports/fit.ts";
 import { MG_VOLUME_BAND } from "../reports/mg-draft.ts";
 import type { FillVolume } from "../reports/mg-fill.ts";
-import { MG_LIMITS, type MgLimits } from "../reports/mg-outline.ts";
+import { MG_LIMITS, type MgLimits, closesResult, isDataBlock } from "../reports/mg-outline.ts";
 import { type ReportSectionSpec, knownNumbers, numberTokens } from "../reports/section.ts";
 import { type PageFormat, volumeScale } from "./page-format.ts";
 
@@ -135,6 +139,121 @@ export function evFillVolume(items: readonly EvItemBudget[], basis: string | nul
     const out = { target: Math.round(mgSpecHeight(spec) + room), hold };
     return paged === 1 && evItemVolumeWarnings(spec, items, basis, pageMm).length ? { ...out, itemOnly: true as const } : out;
   };
+}
+
+/**
+ * 구성안 높이 예산의 집필 늘어남(2026-11-25 표본 a2·a3·a4 25칸 — 평가내용마다 집필 답 어림 ÷ 구성안 보통 모양 어림(planHeight) 중앙값 1.21, 0.98~1.66):
+ * 구성안 보통 모양 어림을 배정 ÷ 이 값까지로 묶으면 집필 어림이 배정 언저리에 듦
+ */
+export const EV_PLAN_GROWTH = 1.2;
+/** 평가내용 블록 예산의 쪽당 블록 수(판면 기준 환산 쪽) — 구성안 분량 안내의 쪽당 6개(planBlockCap) × (1 + MG_VOLUME_BAND) = 7.5 → 8. 표본 CE-2 평가내용 1(1쪽에 8~9개)이 집필 뒤 +34~45% */
+export const EV_PLAN_BLOCKS_PER_PAGE = 8;
+
+/** 덜 수 있는 블록: 닫는 블록(라벨에 추진성과·추진실적·성과)·데이터 블록(isDataBlock — 수치 표·막대 표·추진실적 열 표·막대)·수치 띠·사람이 넣은 블록은 지킴 */
+const trimmable = (b: PlanBlock) => b.by !== "human" && !isDataBlock(b) && b.kind !== "stats" && !closesResult(b.label);
+
+/** 덜 블록 자리: 블록이 가장 많은 절(같으면 뒤 절)의 마지막 덜 수 있는 블록 — 절의 여는 블록(첫 블록)은 지킴(절이 비지 않음). 없으면 -1 */
+function trimPick(blocks: readonly PlanBlock[], parts: readonly MgPart[]): number {
+  let best = -1;
+  let most = 0;
+  for (const p of parts) {
+    const idx = blocks.flatMap((b, i) => (b.at === p.key ? [i] : []));
+    const free = idx.slice(1).filter((i) => trimmable(blocks[i]));
+    if (free.length && idx.length >= most) {
+      most = idx.length;
+      best = free[free.length - 1];
+    }
+  }
+  return best;
+}
+
+/** k번 블록을 뺌 — 그 블록만 쓰던 재료는 같은 절 앞 블록으로 옮김(재료표·재료 배정이 끊기지 않음 — 여는 블록을 지키므로 앞 블록은 늘 있음) */
+function dropBlock(blocks: readonly PlanBlock[], k: number): PlanBlock[] {
+  const gone = blocks[k];
+  const rest = blocks.filter((_, i) => i !== k);
+  const used = new Set(rest.flatMap((b) => b.materials));
+  const orphan = gone.materials.filter((m) => !used.has(m));
+  const to = blocks.slice(0, k).findLastIndex((b) => b.at === gone.at);
+  return orphan.length && to >= 0 ? rest.map((b, i) => (i === to ? { ...b, materials: [...b.materials, ...orphan] } : b)) : rest;
+}
+
+/** 구성안의 한 평가내용 예산: 배정 높이(mm), 구성안 높이 상한(배정 ÷ EV_PLAN_GROWTH), 블록 상한(절 수와 ⌈환산 쪽 × EV_PLAN_BLOCKS_PER_PAGE⌉ 중 큰 값) */
+function planBudget(pages: number, parts: number, page: number) {
+  const budget = pages * page;
+  return { budget, height: budget / EV_PLAN_GROWTH, blocks: Math.max(parts, Math.ceil((budget / PAGE_MM.height) * EV_PLAN_BLOCKS_PER_PAGE)) };
+}
+
+/** 구성안에서 한 평가내용의 보통 모양 어림(mm — 평가내용 상자·대주제 띠·절 머리 포함)과 블록 수 */
+function planItem(c: Composition, blocks: readonly PlanBlock[], parts: readonly MgPart[]): { mm: number; n: number } {
+  const keys = new Set(parts.map((p) => p.key));
+  const mine = blocks.filter((b) => keys.has(b.at ?? ""));
+  return { mm: planHeight({ ...c, blocks: mine, mg: { ...c.mg!, parts: [...parts] } }), n: mine.length };
+}
+
+/**
+ * 평가구분 구성안 평가내용별 분량 묶음(결정론 — 2026-11-25 사용자 결정 「구성안 단계에서 평가내용별 블록 수를 배정 쪽에 비례하게 묶고, 넘치면 막힘 경고 — AI 호출은 늘리지 않음」).
+ * 표본(CE-2 평가내용 1 +34~45%, CE-5 0.6/2.51/1.42)의 기울기는 집필 단계에서 생기지만 구성안 어림에서 이미 보임 — 평가내용마다 구성안 보통 모양 어림이
+ * 배정 ÷ EV_PLAN_GROWTH를 넘거나 블록이 블록 상한을 넘으면 덜 수 있는 블록(trimmable·여는 블록 아님)을 블록 많은 절 뒤부터 하나씩 덜어 냄(재료는 같은 절 앞 블록으로).
+ * 덜 블록이 없으면 그대로 두고 남은 넘침은 evPlanVolumeWarnings가 막힘으로 알림. 모자란 평가내용은 늘리지 않음(분량 채움 보강이 맡음).
+ * only = 절 열쇠(절 다시 짜기·고른 안 — 그 절이 든 평가내용만 재고 그 절 블록만 덞, 다른 절은 이미 묶었거나 사람이 고친 것이라 그대로). 쪽이 없는 평가내용·절이 없는 평가내용은 보지 않음. 바뀐 것이 없으면 같은 구성안.
+ * 쓰는 곳은 평가구분 구성안(app/(app)/reports/cards/outline-actions.ts runUnitReportOutline·unitPartMerge)뿐 — 경영관리·주요사업 구성안은 부르지 않음
+ */
+export function evPlanTrim(c: Composition, items: readonly EvItemBudget[], opts: { pageMm?: number; only?: string } = {}): { composition: Composition; notes: string[] } {
+  const mg = c.mg;
+  if (!mg) return { composition: c, notes: [] };
+  const onlyEval = opts.only === undefined ? undefined : mg.parts.find((p) => p.key === opts.only)?.evalNo;
+  if (opts.only !== undefined && onlyEval === undefined) return { composition: c, notes: [] };
+  const page = opts.pageMm || mg.pageMm || PAGE_MM.height;
+  let blocks = c.blocks;
+  const notes: string[] = [];
+  for (const it of items) {
+    if (!(typeof it.pages === "number" && it.pages > 0) || (onlyEval !== undefined && it.no !== onlyEval)) continue;
+    const parts = mg.parts.filter((p) => p.evalNo === it.no);
+    if (!parts.length) continue;
+    const pick = opts.only === undefined ? parts : parts.filter((p) => p.key === opts.only);
+    const b = planBudget(it.pages, parts.length, page);
+    const before = planItem(c, blocks, parts);
+    const dropped: PlanBlock[] = [];
+    for (let now = before; now.mm > b.height || now.n > b.blocks; now = planItem(c, blocks, parts)) {
+      const k = trimPick(blocks, pick);
+      if (k < 0) break;
+      dropped.push(blocks[k]);
+      blocks = dropBlock(blocks, k);
+    }
+    if (!dropped.length) continue;
+    const after = planItem(c, blocks, parts);
+    const names = dropped.map((x) => {
+      const p = parts.find((q) => q.key === x.at)!;
+      return `대주제 ${p.themeNo}${p.mark ? ` ${p.mark}.` : ""} 「${x.label.trim() || shapeName(x.kind, x.variant)}」`;
+    });
+    notes.push(
+      `분량 맞추기: 평가내용 ${it.no}의 구성안 블록 ${before.n}개(어림 ${Math.round(before.mm)}mm)가 예산(배정 ${it.pages}쪽 약 ${Math.round(b.budget)}mm ÷ 집필 늘어남 ${EV_PLAN_GROWTH} = ${Math.round(b.height)}mm·블록 ${b.blocks}개)을 넘어 블록 ${dropped.length}개(${names.join(" · ")})를 덜었습니다(어림 ${Math.round(after.mm)}mm) — 덜어 낸 블록의 재료는 같은 절 앞 블록으로 옮겼습니다. 필요하면 구성안에서 블록을 다시 더해 주세요.`,
+    );
+  }
+  return notes.length ? { composition: { ...c, blocks }, notes } : { composition: c, notes };
+}
+
+/**
+ * 평가구분 구성안 평가내용별 넘침(막힘 「구성안 분량」): 구성안 보통 모양 어림이 배정 높이를 넘는 평가내용마다 한 줄 — 집필 글은 보통 모양보다 길어지므로(EV_PLAN_GROWTH) 넘침이 커짐.
+ * 덜어 내기(evPlanTrim) 뒤 남은 넘침과 사람 편집 뒤 넘침에 씀(저장·미리보기 모두 지금 구성안으로 셈). 쪽이 없거나 절이 없는 평가내용은 보지 않음
+ */
+export function evPlanVolumeWarnings(c: Composition, items: readonly EvItemBudget[], pageMm?: number): string[] {
+  const mg = c.mg;
+  if (!mg) return [];
+  const page = pageMm || mg.pageMm || PAGE_MM.height;
+  const out: string[] = [];
+  for (const it of items) {
+    if (!(typeof it.pages === "number" && it.pages > 0)) continue;
+    const parts = mg.parts.filter((p) => p.evalNo === it.no);
+    if (!parts.length) continue;
+    const b = planBudget(it.pages, parts.length, page);
+    const now = planItem(c, c.blocks, parts);
+    if (now.mm > b.budget)
+      out.push(
+        `구성안 분량: 평가내용 ${it.no}(${it.title}) 구성안 어림 ${Math.round(now.mm)}mm(블록 ${now.n}개)가 배정 ${it.pages}쪽(약 ${Math.round(b.budget)}mm)을 넘습니다 — 집필 글은 보통 모양보다 약 ${Math.round((EV_PLAN_GROWTH - 1) * 100)}% 길어져 더 넘칩니다. 블록을 빼거나 칸 수를 줄여 주세요(닫는 추진성과·데이터 블록·사람이 넣은 블록은 앱이 덜지 않음).`,
+      );
+  }
+  return out;
 }
 
 /** 최소 짜임 표의 열 상한(report-draft-ev/request.md volume.min 「표는 2열까지」) */

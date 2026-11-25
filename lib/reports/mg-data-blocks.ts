@@ -32,8 +32,8 @@ function barsFit(m: { text: string; quote: string }, bundle: FigureBundle): bool
   });
 }
 
-/** 구성안 보통 모양 높이(mm) — 블록마다 보통 모양(planBlocks)을 절 머리 위에 얹어 초안과 같은 셈(mgSpecHeight) */
-const planHeight = (c: Composition) => mgSpecHeight({ ...headOnly(c.mg!.parts), blocks: planBlocks(c), mg: { indicator: "", parts: c.mg!.parts, at: c.blocks.map((b) => b.at ?? "") } });
+/** 구성안 보통 모양 높이(mm) — 블록마다 보통 모양(planBlocks)을 절 머리 위에 얹어 초안과 같은 셈(mgSpecHeight). 평가구분 구성안 평가내용별 예산(lib/evals/engine.ts evPlanTrim)도 씀 */
+export const planHeight = (c: Composition) => mgSpecHeight({ ...headOnly(c.mg!.parts), blocks: planBlocks(c), mg: { indicator: "", parts: c.mg!.parts, at: c.blocks.map((b) => b.at ?? "") } });
 
 /** 넣을 자리: 그 절 끝에 이어진 닫는 「추진성과」 블록들 바로 앞, 없으면 그 절 끝. 가로 반씩 짝 가운데면 짝 앞으로 */
 function insertAt(blocks: PlanBlock[], key: string): number {
