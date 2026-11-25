@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { CARD_PSEUDO, NO_VOICE, VIDEO_ALLOW, allowNamePattern, cfrFrames, resolveAt, cleanupTable, finalizeEvents, forbiddenClick, formatWrites, loadPlan, neverClick, parseCardRef, personMaskPairs, planWrites, remapTime, validatePlan } from "./shot-plan.mjs";
+import { AI_JOB_KINDS, CARD_PSEUDO, NO_VOICE, VIDEO_ALLOW, allowNamePattern, cfrFrames, resolveAt, cleanupTable, finalizeEvents, forbiddenClick, formatWrites, loadPlan, neverClick, parseCardRef, personMaskPairs, planWrites, remapTime, validatePlan } from "./shot-plan.mjs";
 
 const good = {
   out: "data/manual/x/shots",
@@ -188,6 +188,37 @@ test("새 단계 모양 오류", () => {
   assert.ok(one({ seedInspection: { card: "MG-1:1-1", period: "2026-13" } }).some((e) => e.includes("period")));
   assert.deepEqual(parseCardRef("MG-13:13-4"), ["MG-13", "13-4"]);
   assert.equal(parseCardRef("MG-13"), null);
+});
+
+test("seedAiJob: 올바른 단계(카드·지표)는 통과하고 쓰기 목록에 「AI 기록」 만듦으로 나옴", () => {
+  const card = { seedAiJob: { card: "MG-1:1-2", kind: "plan", phase: "first_saved" } };
+  const unit = { seedAiJob: { unit: "SG-901", kind: "draft" } };
+  const plan = fixturePlan([["dept", "/my", "a", { steps: [card, unit] }], ["dept", "/my", "b"]]);
+  assert.deepEqual(validatePlan(plan), []); // fixtures 밖 카드도 허용
+  const w = planWrites(plan, "2026-11");
+  assert.equal(w.aiJobs.length, 2);
+  const text = formatWrites(w).join("\n");
+  assert.match(text, /진행 중 행\(seedAiJob.*「a」 MG-1:1-2 plan·first_saved, 「a」 지표 SG-901 draft/);
+  assert.match(text, /AI 기록\(ai_results\): 만들지 않음/);
+});
+
+test("seedAiJob 모양 오류: card·unit 둘/없음, 모르는 kind·phase·키, 비로그인 장면", () => {
+  const one = (st: unknown, who = "dept") => validatePlan(fixturePlan([[who, "/my", "a", { steps: [st] }]]));
+  assert.ok(one({ seedAiJob: { card: "MG-1:1-2", unit: "SG-901", kind: "plan" } }).some((e) => e.includes("하나만")));
+  assert.ok(one({ seedAiJob: { kind: "plan" } }).some((e) => e.includes("하나만")));
+  assert.ok(one({ seedAiJob: { card: "MG-1 1-2", kind: "plan" } }).some((e) => e.includes("card")));
+  assert.ok(one({ seedAiJob: { unit: "X-1", kind: "plan" } }).some((e) => e.includes("unit")));
+  assert.ok(one({ seedAiJob: { card: "MG-1:1-2", kind: "outline" } }).some((e) => e.includes("kind")));
+  assert.ok(one({ seedAiJob: { card: "MG-1:1-2", kind: "plan", phase: "done" } }).some((e) => e.includes("phase")));
+  assert.ok(one({ seedAiJob: { card: "MG-1:1-2", kind: "plan", x: 1 } }).some((e) => e.includes("알 수 없는 키")));
+  assert.ok(one("seedAiJob" as unknown).length > 0);
+  assert.ok(one({ seedAiJob: "x" }).some((e) => e.includes("객체")));
+  assert.ok(one({ seedAiJob: { card: "MG-1:1-2", kind: "plan" } }, "anon").some((e) => e.includes("로그인한 장면")));
+});
+
+test("seedAiJob 허용 kind는 lib/ai/jobs.ts JOB_KINDS의 feature와 같음", async () => {
+  const { JOB_KINDS } = await import("../../lib/ai/jobs.ts");
+  for (const [k, f] of Object.entries(AI_JOB_KINDS)) assert.equal(JOB_KINDS[k as keyof typeof JOB_KINDS].feature, f);
 });
 
 test("fixtures: assign 안의 카드만, 쓰는 단계는 fixtures 카드에만", () => {

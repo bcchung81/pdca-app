@@ -139,8 +139,15 @@ export function parseCardRef(s) {
 const refKey = (unit, no) => `${unit}:${no}`;
 /** 글 속 {{uid:평가단위:과제번호}}들 → 「평가단위:과제번호」 목록 */
 const uidRefs = (v) => [...JSON.stringify(v ?? "").matchAll(UID_RE)].map((m) => refKey(m[1], m[2]));
-/** 데이터를 쓰는 단계(upload·seedInspection·type) */
-export const WRITE_STEPS = ["upload", "seedInspection", "type"];
+/** 데이터를 쓰는 단계(upload·seedInspection·seedAiJob·type) */
+export const WRITE_STEPS = ["upload", "seedInspection", "seedAiJob", "type"];
+/** seedAiJob이 허용하는 작업 종류(경평 초안 묶음 — lib/ai/jobs.ts JOB_KINDS의 열쇠·feature와 같은 값, 시험이 대조) */
+// 계약(seedAiJob): 행은 장면의 goto 뒤 단계로 들어가므로 「심는 장면 → 같은 주소를 다시 여는 다음 장면」 순서로 씀(다음 장면이 행을 읽음)
+export const AI_JOB_KINDS = { plan: "report_section", revise: "report_section", draft: "report_section" };
+/** seedAiJob.phase 허용값(lib/ai/request-phase.ts AI_PHASES와 같은 목록) */
+export const AI_JOB_PHASES = ["first_saved"];
+/** seedAiJob.unit 모양(평가구분 지표 id — lib/evals/subject.ts UNIT_MODE) */
+export const AI_JOB_UNIT_RE = /^(CE|SG)-[0-9]+$/;
 const stepsOf = (shot) => (Array.isArray(shot?.[3]?.steps) ? shot[3].steps.filter(isObj) : []);
 
 /** 대상 모양 검사. 오류 문자열 배열 */
@@ -234,6 +241,17 @@ function checkStep(s, at, fileExists, { video = false } = {}) {
       for (const key of Object.keys(v)) if (!["card", "period"].includes(key)) errs.push(`${at}.seedInspection: 알 수 없는 키 「${key}」`);
       return errs;
     }
+    case "seedAiJob": {
+      if (!isObj(v)) return [`${at}.seedAiJob: { card 또는 unit, kind, phase? } 객체여야 합니다`];
+      const errs = [];
+      if (("card" in v) === ("unit" in v)) errs.push(`${at}.seedAiJob: card 또는 unit 중 하나만 있어야 합니다`);
+      else if ("card" in v && !parseCardRef(v.card)) errs.push(`${at}.seedAiJob.card: 「평가단위:과제번호」여야 합니다`);
+      else if ("unit" in v && !AI_JOB_UNIT_RE.test(String(v.unit))) errs.push(`${at}.seedAiJob.unit: 「SG-901」 꼴 지표 id여야 합니다`);
+      if (!Object.hasOwn(AI_JOB_KINDS, String(v.kind))) errs.push(`${at}.seedAiJob.kind: ${Object.keys(AI_JOB_KINDS).join("·")} 중 하나여야 합니다`);
+      if ("phase" in v && !AI_JOB_PHASES.includes(v.phase)) errs.push(`${at}.seedAiJob.phase: ${AI_JOB_PHASES.join("·")}만 됩니다(생략하면 단계 없음)`);
+      for (const key of Object.keys(v)) if (!["card", "unit", "kind", "phase"].includes(key)) errs.push(`${at}.seedAiJob: 알 수 없는 키 「${key}」`);
+      return errs;
+    }
     default: return [`${at}: 알 수 없는 단계 「${k}」`];
   }
 }
@@ -289,6 +307,11 @@ export function validatePlan(plan, { fileExists, voice } = {}) {
       const k = st.allow && VIDEO_ALLOW[st.allow]?.writes === "version" ? "카드에 반영" : Object.keys(st)[0];
       if (!WRITE_STEPS.includes(k) && k !== "카드에 반영") continue;
       if (k === "type" && s[0] === "anon") continue; // 로그인 안 한 화면(로그인 칸 등)은 DB에 쓸 수 없음
+      if (k === "seedAiJob") {
+        // 작성자 = 그 장면의 시험 계정이라 로그인한 장면에서만. 운영 카드에는 읽기만 하고 진행 중 행만 붙으므로 fixtures 밖 카드도 허용
+        if (s[0] === "anon") errs.push(`shots[${i}] seedAiJob: 로그인한 장면에서만 됩니다(작성자 = 그 장면의 시험 계정)`);
+        continue;
+      }
       if (k === "seedInspection") {
         const ref = parseCardRef(st.seedInspection?.card);
         if (!ref) continue;
@@ -417,7 +440,7 @@ function checkSequence(steps, at, { video, sentences = null }) {
 export function planWrites(plan, period) {
   const shots = Array.isArray(plan.shots) ? plan.shots : [];
   const who = new Set(shots.map((s) => s[0]));
-  const versions = [], materials = [], inspections = [], ai = [], allowed = [];
+  const versions = [], materials = [], inspections = [], ai = [], aiJobs = [], allowed = [];
   for (const s of shots) {
     for (const st of stepsOf(s)) {
       const [k, v] = Object.entries(st)[0];
@@ -430,6 +453,7 @@ export function planWrites(plan, period) {
       if (k === "type" && s[0] === "dept") for (const c of uidRefs(s[1])) versions.push({ card: c, shot: s[2] });
       if (k === "upload") for (const c of uidRefs(s[1])) materials.push({ card: c, file: v.file, shot: s[2] });
       if (k === "seedInspection") inspections.push({ card: v.card, period: v.period ?? period, shot: s[2] });
+      if (k === "seedAiJob") aiJobs.push({ target: v.card ?? `지표 ${v.unit}`, kind: v.kind, phase: v.phase ?? null, shot: s[2] });
     }
   }
   const accounts = [];
@@ -448,6 +472,7 @@ export function planWrites(plan, period) {
     checkPeriods: [...new Set([period, ...inspections.map((x) => x.period)])],
     video: "video" in plan,
     ai,
+    aiJobs,
     allowed,
     // 평가구분 시험 데이터(계획에 evals: true — 없으면 이 키 자체가 없음)
     ...(plan.evals === true ? { evals: { units: EVAL_E2E_UNITS.map((u) => u.id), kinds: [...new Set(EVAL_E2E_UNITS.map((u) => u.kind))], manager: { email: SHOT_USERS.evalmgr.email, kind: EVAL_SHOT_MANAGER_KIND } } } : {}),
@@ -473,9 +498,12 @@ export function formatWrites(w) {
     `- 작성본(card_versions): ${list(w.versions.map((v) => `${v.card} — 「${v.shot}」에서 ${v.via ? `「${v.via}」로 저장` : "글을 쳐 자동 저장"}(작성 중, 확정 안 함)`))}`,
     `- 점검표(inspections): ${list(w.inspections.map((x) => `${x.card} ${x.period} 보냄(sent) — 성과관리팀 시험 계정 이름, 「${x.shot}」`))}`,
     `- 카드 전용 자료(card_materials 행 + 저장소 card-materials 파일): ${list(w.materials.map((m) => `${m.card} ← ${m.file}(「${m.shot}」)`))}`,
+    ...(w.aiJobs?.length ? [`- AI 기록(ai_requests) 진행 중 행(seedAiJob — AI 호출 없음): 만듦 — ${w.aiJobs.map((a) => `「${a.shot}」 ${a.target} ${a.kind}${a.phase ? `·${a.phase}` : ""}`).join(", ")}(작성자 = 그 장면의 시험 계정, 끝 정리가 지움)`] : []),
     w.ai?.length
       ? `- AI 기록(ai_requests·ai_results): 만듦 — ${w.ai.map((a) => `「${a.shot}」 ${a.name}`).join(", ")}(영상 모드 허용 클릭 = 실제 AI 호출, 작성자 = 부서 시험 계정)`
-      : "- AI 기록(ai_requests·ai_results): 만들지 않음(요청·보내기 단추는 클릭 금지, 올리는 PDF는 글자층이 있어 그림 설명 호출 없음) — 생기면 지움",
+      : w.aiJobs?.length
+        ? "- AI 기록(ai_results): 만들지 않음(요청·보내기 단추는 클릭 금지)"
+        : "- AI 기록(ai_requests·ai_results): 만들지 않음(요청·보내기 단추는 클릭 금지, 올리는 PDF는 글자층이 있어 그림 설명 호출 없음) — 생기면 지움",
     ...(w.allowed?.length ? [`- 영상 모드 허용 클릭: ${w.allowed.map((a) => `「${a.shot}」 ${a.name}(${a.key} — ${VIDEO_ALLOW[a.key]?.note ?? "?"})`).join(", ")}`] : []),
     "- 바꾸지 않는 것: 원장(cards)·수정 이력(card_edits)·보고서·공통 지식",
     "운영 DB에서 지울 것(끝에 — 성공·실패와 무관, 계정 삭제보다 먼저. 시작 때도 이전 실행이 남긴 시험 계정 행이 있으면 먼저 지움):",

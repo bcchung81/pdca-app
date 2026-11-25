@@ -4,6 +4,7 @@
 // 접속 주소는 E2E_BASE(기본 http://localhost:3000). --plan-only면 계획 검증과 「DB에 만들 것/지울 것」만 출력하고 끝냄(DB·브라우저에 닿지 않음).
 // 계획에 video({ out, voice, speedup })가 있으면 화면마다 스크린샷 대신 장면 클립을 녹화합니다(shot-video.mjs — mp4 두 벌 + events.json).
 // 문장 기준 at({ s, plus })은 video.voice 폴더의 <장면>.json 나레이션 시각으로 풉니다 — 파일이 없으면 멈춤(--no-voice면 그 at을 건너뛰고 리허설).
+// 단계 seedAiJob은 그 장면 계정 이름으로 진행 중 AI 작업 행만 심음(AI 호출 없음) — 행은 goto 뒤에 들어가니 「심는 장면 → 같은 주소를 다시 여는 다음 장면」 순서로 씀.
 // 브라우저 콘솔 오류·경고도 함께 출력합니다. 끝나면 시험 계정이 만든 데이터(작성본·점검표·카드 전용 자료·AI 기록) → 담당 지정 → 계정 순으로 지우고 표로 보입니다.
 import { chromium } from "playwright-core";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -13,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { currentPeriod } from "../../lib/cards/view.ts";
 import { guardProduction } from "../lib/db-target.ts";
-import { CARD_PSEUDO, NO_VOICE, SHOT_USERS, UID_RE, VIDEO_SCALE, VIDEO_VIEWPORT, VIDEO_WAIT_MAX_MS, cleanupTable, formatWrites, loadPlan, parseCardRef, personMaskPairs, planWrites, resolveAt, validatePlan } from "./shot-plan.mjs";
+import { AI_JOB_KINDS, CARD_PSEUDO, NO_VOICE, SHOT_USERS, UID_RE, VIDEO_SCALE, VIDEO_VIEWPORT, VIDEO_WAIT_MAX_MS, cleanupTable, formatWrites, loadPlan, parseCardRef, personMaskPairs, planWrites, resolveAt, validatePlan } from "./shot-plan.mjs";
 import { inspectionRow } from "./shot-fixtures.mjs";
 import { buildEvalShotPlan } from "./eval-plan.mjs";
 import { createEvalFixtures, removeEvalFixtures, staleEvalFixtures } from "./eval-fixtures.mjs";
@@ -127,6 +128,11 @@ const key = (unit, no) => `${unit}\u0000${no}`;
 // 계획이 쓰는 {{uid:평가단위:과제번호}}·assign·fixtures 카드를 DB에서 찾음(없으면 오류로 멈춤)
 const refs = new Set([...JSON.stringify(shots).matchAll(UID_RE)].map((m) => key(m[1], m[2])));
 for (const [u, t] of [...(plan.assign ?? []), ...(plan.fixtures ?? [])]) refs.add(key(u, t));
+// seedAiJob의 card도 카드 id가 필요(fixtures 밖 운영 카드 허용 — 읽기만)
+for (const sh of shots) for (const st of Array.isArray(sh?.[3]?.steps) ? sh[3].steps : []) {
+  const ref = parseCardRef(st?.seedAiJob?.card);
+  if (ref) refs.add(key(...ref));
+}
 const cardOf = {};
 for (const r of refs) {
   const [unit, no] = r.split("\u0000");
@@ -153,6 +159,25 @@ async function seedInspection(spec) {
   const { error } = await admin.from("inspections").insert({ card_id: cardOf[key(unit, no)].id, period: spec.period ?? PERIOD, status: "sent", created_by: userIds.pmo, ...inspectionRow() });
   if (error) throw new Error(`점검표 넣기 실패 ${spec.card} — ${error.message}`);
   console.log(`점검표 넣음 ${spec.card} ${spec.period ?? PERIOD} 보냄`);
+}
+
+/** 그 장면 시험 계정 이름으로 진행 중 AI 작업 행 1건을 넣음(서비스 키, AI 호출 없음 — 「1차 초안 저장됨」 같은 진행 화면 캡처용. 끝 정리가 user_id로 지움) */
+async function seedAiJob(spec, who) {
+  const row = {
+    user_id: userIds[who],
+    feature: AI_JOB_KINDS[spec.kind],
+    job: spec.kind,
+    status: "running",
+    phase: spec.phase ?? null,
+    finish_key_hash: "e2".repeat(32),
+  };
+  if (spec.card) {
+    const [unit, no] = parseCardRef(spec.card);
+    row.card_id = cardOf[key(unit, no)].id;
+  } else row.mode = `unit:${spec.unit}|e2e`; // lib/evals/subject.ts unitMode — 지표 작업 판정은 이 앞머리
+  const { error } = await admin.from("ai_requests").insert(row);
+  if (error) throw new Error(`AI 작업 행 넣기 실패 ${spec.card ?? spec.unit} — ${error.message}`);
+  console.log(`AI 작업 행 넣음 ${spec.card ?? `지표 ${spec.unit}`} ${spec.kind}${spec.phase ? `·${spec.phase}` : ""} 진행 중`);
 }
 
 /** 시험 계정(pdca-shot-*) id — 이번에 만든 것과 예전에 남은 것 모두 */
@@ -308,6 +333,7 @@ try {
         const sentences = voiceOf(name);
         for (const step of opts?.steps ?? []) {
           if ("seedInspection" in step) await seedInspection(step.seedInspection);
+          else if ("seedAiJob" in step) await seedAiJob(step.seedAiJob, who);
           else if ("at" in step) {
             const sec = resolveAt(step.at, sentences);
             if (sec === null) console.log(`[at 건너뜀] ${name} ${JSON.stringify(step.at)} — 나레이션 없음`);
@@ -322,6 +348,7 @@ try {
     }
     for (const step of opts?.steps ?? []) {
       if ("seedInspection" in step) await seedInspection(step.seedInspection);
+      else if ("seedAiJob" in step) await seedAiJob(step.seedAiJob, who);
       else await runStep(page, step, { root: ROOT });
     }
     await applyMasks(page, maskPairs);
