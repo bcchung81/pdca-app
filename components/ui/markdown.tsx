@@ -61,7 +61,7 @@ function Block({ b }: { b: MdBlock }): ReactNode {
     case "list": {
       const Tag = b.ordered ? "ol" : "ul";
       return (
-        <Tag className={`${b.ordered ? "list-decimal" : "list-disc"} flex flex-col gap-0.5 pl-5`}>
+        <Tag start={b.start} className={`${b.ordered ? "list-decimal" : "list-disc"} flex flex-col gap-0.5 pl-5`}>
           {b.items.map((it, i) => (
             <li key={i} style={it.depth ? { marginLeft: `${it.depth}em` } : undefined}>
               <Inline parts={it.inline} />

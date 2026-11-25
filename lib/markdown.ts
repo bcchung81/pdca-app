@@ -7,7 +7,8 @@ export type MdBlock =
   | { kind: "heading"; level: 1 | 2 | 3 | 4; inline: MdInline[] }
   | { kind: "paragraph"; inline: MdInline[] }
   | { kind: "symbol"; mark: string; inline: MdInline[] }
-  | { kind: "list"; ordered: boolean; items: Array<{ depth: number; inline: MdInline[] }> }
+  /** start = 번호 목록의 첫 번호(1이면 없음) — 하위 글머리표나 빈 줄로 목록이 끊겨도 적힌 번호를 잇게 */
+  | { kind: "list"; ordered: boolean; start?: number; items: Array<{ depth: number; inline: MdInline[] }> }
   | { kind: "quote"; inline: MdInline[] }
   | { kind: "table"; head: MdInline[][]; rows: MdInline[][][] }
   | { kind: "rule" }
@@ -105,7 +106,8 @@ export function parseMarkdown(src: string): MdBlock[] {
         items.push({ depth: Math.min(3, Math.floor(m[1].replace(/\t/g, "  ").length / 2)), inline: parseInline(m[3]) });
       }
       i -= 1;
-      blocks.push({ kind: "list", ordered, items });
+      const start = ordered ? parseInt(li[2], 10) : 1;
+      blocks.push({ kind: "list", ordered, ...(start !== 1 ? { start } : {}), items });
       continue;
     }
     if (t.startsWith(">")) {

@@ -297,12 +297,12 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
               </div>
             )}
           </Panel>
-          <Panel title="판형·분량" aside={[kindView.source && `출처 ${kindView.source}`, kindView.asOf && `확인 ${kindView.asOf}`].filter(Boolean).join(" · ") || undefined}>
+          <Panel title="판형·분량">
             <div className="p-5 max-md:p-4">
               {kindView.pageFormatBroken ? (
                 <p className="text-sm text-error">판형 값의 모양이 틀립니다. 다시 적재해 주세요(화면에서는 고치지 않습니다).</p>
               ) : kindView.pageRows.length ? (
-                <Facts rows={kindView.pageRows.map((r) => ({ label: r.label, value: r.value }))} />
+                <Facts rows={[...kindView.pageRows, { label: "출처", value: kindView.source }, { label: "확인", value: kindView.asOf }].filter((r) => r.value)} />
               ) : (
                 <p className="text-sm text-muted">판형 값이 없습니다(지금 판면 그대로 씀).</p>
               )}

@@ -51,6 +51,13 @@ test("블록: 제목·지침 기호·목록(들여쓰기)·표(구분 줄 있음
   assert.ok(p.kind === "paragraph" && inlineText(p.inline).startsWith("<script>"), "HTML은 글자로 남음(그릴 때 React가 이스케이프)");
 });
 
+test("번호 목록: 하위 글머리표·빈 줄로 끊겨도 적힌 번호부터(1이면 start 없음)", () => {
+  const b = parseMarkdown("1. 하나\n   - 가\n2. 둘\n3) 셋\n   - 나\n\n4. 넷\n- 다");
+  const starts = b.map((x) => (x.kind === "list" ? (x.ordered ? (x.start ?? 1) : "-") : x.kind));
+  assert.deepEqual(starts, [1, "-", 2, "-", 4, "-"]);
+  assert.ok(!("start" in b[0]) && !("start" in b[1]));
+});
+
 test("절 접기: ◆ 절이 둘 이상일 때만 나누고, 머리 앞 글·맺음 글(끝 문단·※)은 늘 보이게 뗌", () => {
   const texts = (bs: ReturnType<typeof parseMarkdown>) => bs.map((b) => ("inline" in b ? inlineText(b.inline) : b.kind));
   assert.equal(foldSections(parseMarkdown("◆ 하나\n▸ 가")), null, "절이 하나면 나누지 않음");

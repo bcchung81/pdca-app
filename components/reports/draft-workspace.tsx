@@ -912,7 +912,7 @@ function MoreMenu({ items, unit = false }: { items: MenuItem[]; unit?: boolean }
               const dom = it.dom;
               return (
                 <button
-                  key={it.href}
+                  key={it.label}
                   type="button"
                   role="menuitem"
                   disabled={hwpx.busy}
@@ -927,11 +927,11 @@ function MoreMenu({ items, unit = false }: { items: MenuItem[]; unit?: boolean }
               );
             }
             return it.download ? (
-              <a key={it.href} role="menuitem" href={it.href} download onClick={() => setOpen(false)} className={itemCls}>
+              <a key={it.label} role="menuitem" href={it.href} download onClick={() => setOpen(false)} className={itemCls}>
                 {body}
               </a>
             ) : (
-              <Link key={it.href} role="menuitem" href={it.href} onClick={() => setOpen(false)} className={itemCls}>
+              <Link key={it.label} role="menuitem" href={it.href} onClick={() => setOpen(false)} className={itemCls}>
                 {body}
               </Link>
             );
