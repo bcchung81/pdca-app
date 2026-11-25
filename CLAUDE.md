@@ -143,7 +143,7 @@ Node 24가 TypeScript를 빌드 없이 바로 실행합니다(`"type": "module"`
 - **보완 점검**: 최종 점검표 미흡 행을 코드가 id(`axes.4`)로 뽑고 AI는 판단어(반영됨·일부 반영·미반영·확인 불가)·인용·남은 할 일만 냄. 행 채우기·인용 대조·건수는 `lib/ai/followup.ts`, 공식 판정 아님. 점검표 없거나 미흡 0건이면 AI 안 부름
 - 카드 전용 자료는 그 카드의 `card_materials` 안에서만 사용자 권한으로 읽음. 첨부는 올릴 때 kordoc으로 읽어 전체 글 저장(`parsed_text`, `PARSER_VERSION`), 요청 때는 **자르지 않음**(`loadMaterialTexts`) — 대신 요청 전체가 `INPUT_BUDGET` 50만을 넘으면 멈춤(`BudgetError`). `ASSIST_TEXT_MAX`는 화면 maxLength와 서버 자르기가 같은 값
 - 이미지·스캔 PDF 첨부는 light 모델(`material_describe`)이 적은 그림 설명이 전체 글(표지 붙음, 원문 인용 금지). **API 경로에서만**(CLI·일시 오류는 `pending`)
-- Vercel에서는 늘 `api`. 모델·effort·출력 상한은 `lib/ai/models.ts`의 `FEATURE_TIER`·`FEATURE_EFFORT`(월간 점검 `xhigh`)·`FEATURE_MAX_TOKENS`(환경변수 `CLAUDE_MODEL_HEAVY` 등이 앞섬)
+- Vercel에서는 늘 `api`. 모델·effort·출력 상한은 `lib/ai/models.ts`의 `FEATURE_TIER`·`FEATURE_EFFORT`(월간 점검도 `high`)·`FEATURE_MAX_TOKENS`(환경변수 `CLAUDE_MODEL_HEAVY` 등이 앞섬)
 - 호출 기록 `ai_requests`(토큰·오류·시간). **부르기 전에 running 행**(`startAiRequest`), 쓰기는 rpc로만(`start_ai_request`·`finish_ai_request`), 1분 5회 + 동시 2건(`AI_LIMITS`·기능 이름, DB와 같은 값). AI 요청은 백그라운드: 액션은 검증·제한·running 행까지, AI·저장은 `after()`, 진행은 GET `/api/ai/requests`(서버 액션 폴링 금지)
 - 진행 줄(`AiProgress`)은 서버가 실제로 넣는 자료와 같게만 적고 지어내지 않음. **카드 배율은 0.6~1.1배까지**
 
@@ -252,7 +252,7 @@ Node 24가 TypeScript를 빌드 없이 바로 실행합니다(`"type": "module"`
 「사용자」 메뉴에서 부서 담당자 계정을 만듭니다(개별·일괄 등록 `/users/import`). 코어 `lib/users/`, 서버 액션 `app/(app)/users/actions.ts`, DB `20260930120000_users_assignees.sql`.
 - 성과관리팀은 **부서 담당자만**(기관 메일만) 만들고 관리자는 「권한」 열로 성과관리팀도 등록(`role-denied`)
 - 팀 표기는 **틀리게 자동 확정하지 않음**(접근 범위가 곧 팀): 자동 확정은 전체 일치·조각 일치·본부명+팀명 셋뿐, 나머지는 추천만. 글자 유사도로 팀을 고르지 않음. 서버는 반영 때 처음부터 다시 판정(`planRows`), 한 번에 300줄
-- **접근 범위는 담당자 지정 기준**(`20261001100000_assignee_access.sql`): 부서 담당자는 `card_assignees`에 지정된 과제만(같은 팀이어도 예외 없음), 성과관리팀·관리자는 전체. **보고서·추가자료·검토 코멘트는 팀 단위**(`private.can_read_report`, 일부러 둠). 지정은 같은 팀 안에서만(`guard_card_assignee`). 예외: 평가담당은 과제 매칭을 위해 두 트랙 활성 과제의 원장 JSON을 rpc `eval_card_ledgers`로만 읽음(카드 전용 자료·경평 초안은 안 줌)
+- **접근 범위는 담당자 지정 기준**(`20261001100000_assignee_access.sql`): 부서 담당자는 `card_assignees`에 지정된 과제만(같은 팀이어도 예외 없음), 성과관리팀·관리자는 전체. **보고서·추가자료·검토 코멘트는 팀 단위**(`private.can_read_report`, 일부러 둠). 지정은 같은 팀 안에서만(`guard_card_assignee`). 예외: 평가담당은 과제 매칭을 위해 두 트랙 활성 과제의 원장 JSON(`eval_card_ledgers`)·원본 배치와 원장 그림(`eval_card_view`, 보기만·AI 재료 아님)을 rpc로 읽음(카드 전용 자료·경평 초안은 안 줌)
 - **삭제 = 사용 중지**. 성과관리팀은 부서 담당자만, 본인·마지막 활성 관리자는 못 함(마지막 활성 관리자는 DB 트리거도), DB 갱신이 성공한 뒤에만 auth ban. 권한 변경 기록은 DB 트리거(`access_events`)
 
 상세: `docs/design/users.md`

@@ -7,6 +7,7 @@ import { KindGuideForm, UnitSettingsForm } from "../../../../components/evals/se
 import { SizeMeter } from "../../../../components/evals/size-meter";
 import { SlotList } from "../../../../components/evals/slot-list";
 import type { EvalMaterialItem } from "../../../../components/evals/file-row";
+import { CardSplit } from "../../../../components/workspace/card-split";
 import { Empty, LinkTabs, PageHeader, Panel, Peek, Screen, T, Tag, Toolbar } from "../../../../components/ui/kit";
 import { requireUser } from "../../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../../lib/evals/access.ts";
@@ -14,15 +15,18 @@ import { EVAL_KINDS, EVAL_YEAR, isEvalKind } from "../../../../lib/evals/kinds.t
 import { GUIDE_MAX, PAGES_MAX, TITLE_MAX, type UnitSettingsView, loadKindSettings, loadUnitSettings } from "../../../../lib/evals/settings.ts";
 import { getView, visibleEvalKinds } from "../../../../lib/tracks/current.ts";
 import { materialSizes } from "../../../../lib/evals/files.ts";
-import { fmtDateTime } from "../../../../lib/format.ts";
-import { ledgerInfo, loadEvalMaterialItems, loadLedgers, loadStoredMatches, searchCardsOf } from "./data.ts";
-import { buildSlots, confirmedCardIds, materialMeter } from "./match-model.ts";
+import { currentPeriod } from "../../../../lib/cards/view.ts";
+import { fmtDateTime, monthLabel } from "../../../../lib/format.ts";
+import { ledgerInfo, loadCardView, loadEvalMaterialItems, loadLedgers, loadStoredMatches, searchCardsOf } from "./data.ts";
+import { buildSlots, confirmedCardIds, matchCardHref, materialMeter } from "./match-model.ts";
 import { recommendFor } from "./match-recs.ts";
 
 export const metadata: Metadata = { title: "평가구분 설정 · 경평AI비서" };
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 const LIMITS = { pagesMax: PAGES_MAX, guideMax: GUIDE_MAX, titleMax: TITLE_MAX };
+/** 과제원장을 펼친 매칭 옆 창의 오른쪽(매칭 목록) 기본 폭 — 1512px에서 카드 쪽이 0.6~1.1배 안에 들게. 휴대폰 폭은 매칭 목록만(과제원장 숨김) */
+const MATCH_PANE = "w-[clamp(520px,46vw,760px)] shrink-0 max-md:w-full";
 
 /** 라벨 · 값 줄(읽기 전용) */
 function Facts({ rows }: { rows: Array<{ label: string; value: ReactNode }> }) {
@@ -158,20 +162,53 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
       meter: meterOf(u.id),
     }));
     if (open) {
+      // 과제명을 누르면(card=<uid>) 옆 창을 나눠 왼쪽에 그 과제원장(원본 배치 그대로, 읽기 전용 — rpc eval_card_view, 보기 전용·AI 재료 아님)
+      const view = one(sp.card) ? await loadCardView(one(sp.card)) : null;
       const slots = buildSlots(
         { itemMode: open.itemMode, evals: open.evals.map((e) => ({ no: e.no, title: e.title })), itemTitles: Object.fromEntries(Object.entries(open.itemNotes).map(([k, v]) => [k, v.title])) },
         stored[open.id] ?? [],
         recommendFor(open, ledgers),
         cards,
       );
+      const body = (
+        <div className="flex flex-col gap-5 p-6 max-md:p-4">
+          <SizeMeter meter={meterOf(open.id)} />
+          {!canManage && <p className="text-xs text-muted">이 평가구분의 매칭은 평가담당·관리자만 고칩니다(성과관리팀은 보기만).</p>}
+          {ledgers.length === 0 && <p className="text-xs text-warn">과제 원장을 읽지 못했습니다(평가담당·성과관리팀만 읽을 수 있습니다).</p>}
+          {one(sp.card) && !view && <p className="text-xs text-warn">과제원장을 열지 못했습니다(보관됐거나 없는 과제).</p>}
+          <SlotList unitId={open.id} slots={slots} searchable={canManage ? searchCardsOf(ledgers) : []} project={open.itemMode === "project"} canEdit={canManage} settingsHref={`${base}?tab=unit&open=${encodeURIComponent(open.id)}`} openUid={view?.uid ?? null} />
+        </div>
+      );
       matchPeek = (
-        <Peek label="과제 매칭" title={open.name} eyebrow={`${kind} · ${open.officialNo ?? open.id}`} closeHref={`${base}?tab=match`} width={760}>
-          <div className="flex flex-col gap-5 p-6 max-md:p-4">
-            <SizeMeter meter={meterOf(open.id)} />
-            {!canManage && <p className="text-xs text-muted">이 평가구분의 매칭은 평가담당·관리자만 고칩니다(성과관리팀은 보기만).</p>}
-            {ledgers.length === 0 && <p className="text-xs text-warn">과제 원장을 읽지 못했습니다(평가담당·성과관리팀만 읽을 수 있습니다).</p>}
-            <SlotList unitId={open.id} slots={slots} searchable={canManage ? searchCardsOf(ledgers) : []} project={open.itemMode === "project"} canEdit={canManage} settingsHref={`${base}?tab=unit&open=${encodeURIComponent(open.id)}`} />
-          </div>
+        <Peek label="과제 매칭" title={open.name} eyebrow={`${kind} · ${open.officialNo ?? open.id}`} closeHref={`${base}?tab=match`} width={view ? 1720 : 760} fill={Boolean(view)}>
+          {view ? (
+            <CardSplit
+              card={{ uid: view.uid, data: view.data, imageUrls: view.imageUrls, layout: view.layout }}
+              defaultPeriod={monthLabel(currentPeriod())}
+              storageKey="eval-match-pane-w"
+              paneClass={MATCH_PANE}
+              cardLabel="과제원장"
+              paneLabel="과제 매칭 목록"
+              resizerLabel="매칭 목록 폭 조절"
+              cardClass="max-md:hidden"
+              strip={
+                <div className="flex shrink-0 items-center gap-2 border-b border-line px-6 py-2.5 text-xs text-muted-2 max-md:px-4">
+                  <span className="shrink-0">과제원장</span>
+                  <span className="min-w-0 truncate font-medium text-ink" title={[view.taskNo, view.title, view.team].filter(Boolean).join(" · ")}>
+                    {view.taskNo} {view.title}
+                  </span>
+                  <Tag title="원본 배치 그대로 보기만 합니다 — 지표 초안의 재료는 확정한 과제의 원장 글(JSON)뿐입니다">보기 전용</Tag>
+                  <Link href={matchCardHref(open.id, null)} scroll={false} className="ml-auto shrink-0 text-xs font-medium text-link no-underline hover:underline">
+                    과제원장 닫기
+                  </Link>
+                </div>
+              }
+            >
+              {body}
+            </CardSplit>
+          ) : (
+            body
+          )}
         </Peek>
       );
     }

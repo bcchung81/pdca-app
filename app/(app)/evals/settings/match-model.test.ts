@@ -4,9 +4,9 @@ import { INPUT_BUDGET } from "../../../../lib/ai/budget.ts";
 import type { UnitSettingsView } from "../../../../lib/evals/settings.ts";
 import { recommendFor } from "./match-recs.ts";
 import { SIDE_WIDE_PX, readSideFold, sideFoldOpen } from "../../../../components/evals/side-fold-state.ts";
-import { type LedgerCardInfo, type Recommendation, type StoredMatch, buildSlots, candidatesOf, confirmedCardIds, ledgerChars, materialMeter, searchCards, type SearchCard, shownTerms } from "./match-model.ts";
+import { type LedgerCardInfo, type Recommendation, type StoredMatch, buildSlots, candidatesOf, confirmedCardIds, isCardUid, ledgerChars, matchCardHref, materialMeter, searchCards, type SearchCard, shownTerms } from "./match-model.ts";
 
-const card = (id: string, taskNo: string, chars = 1000): [string, LedgerCardInfo] => [id, { id, taskNo, title: `더미 과제 ${taskNo}`, team: "가나기획팀", chars }];
+const card = (id: string, taskNo: string, chars = 1000): [string, LedgerCardInfo] => [id, { id, uid: `u-${id}`, taskNo, title: `더미 과제 ${taskNo}`, team: "가나기획팀", chars }];
 const cards = new Map([card("c1", "1-가"), card("c2", "2-나"), card("c3", "10-다"), card("c4", "3-라")]);
 const st = (cardId: string, evalNo: number, status: StoredMatch["status"], method: StoredMatch["method"] = "rule"): StoredMatch => ({ cardId, evalNo, status, method, basis: null, rank: null });
 const rec = (cardId: string, evalNo: number, rank: number): Recommendation => ({ cardId, evalNo, rank, terms: ["더미"], basis: "겹친 낱말 더미" });
@@ -91,7 +91,7 @@ test("추천 연결: recommendCards 결과가 슬롯·순위·겹친 낱말로 �
   assert.ok(recommendFor(unit("project", { "1": { title: "더미 협력 지원" } }), ledgers).every((r) => r.evalNo === 1));
 });
 
-const sc = (id: string, taskNo: string, title: string, team = "가나기획팀", track = "주요사업"): SearchCard => ({ id, taskNo, title, team, track });
+const sc = (id: string, taskNo: string, title: string, team = "가나기획팀", track = "주요사업"): SearchCard => ({ id, uid: `u-${id}`, taskNo, title, team, track });
 const pool = [sc("a", "10-다", "더미 사업"), sc("b", "2-나", "다른 과제", "라마지원팀"), sc("c", "경영관리7/7-1", "경영 더미", "가나기획팀", "경영관리"), sc("d", "7-가", "Alpha Plan")];
 
 test("검색: 과제번호·이름·팀·번호 일부로 찾고 번호 숫자 순", () => {
@@ -142,4 +142,19 @@ test("재료 열 접힘: 저장 값은 open·closed만 받고 나머지는 auto"
   assert.equal(readSideFold("open"), "open");
   assert.equal(readSideFold("closed"), "closed");
   for (const v of [null, undefined, "", "1", "OPEN"]) assert.equal(readSideFold(v), "auto", String(v));
+});
+
+test("후보·검색 줄에 cards.uid가 실린다(과제원장 보기 주소용)", () => {
+  const list = candidatesOf(1, [st("c1", 1, "confirmed", "human")], [rec("c3", 1, 2)], cards);
+  assert.deepEqual(list.map((c) => [c.cardId, c.uid]).sort(), [["c1", "u-c1"], ["c3", "u-c3"]]);
+  assert.deepEqual(searchCards(pool, "7-가", 20).rows.map((c) => c.uid), ["u-d"]);
+});
+
+test("과제원장 보기 주소: 과제 매칭 탭 · 지표 열기 · card=<uid>, uid가 없으면 매칭 목록만", () => {
+  const uid = "0b6f1c2e-1111-4a2b-9c3d-123456789abc";
+  assert.equal(matchCardHref("SG-3", uid), `/evals/settings?tab=match&open=SG-3&card=${uid}`);
+  assert.equal(matchCardHref("SG-3", null), "/evals/settings?tab=match&open=SG-3");
+  assert.equal(isCardUid(uid), true);
+  assert.equal(isCardUid(uid.toUpperCase()), true);
+  for (const bad of ["", "u-c1", `${uid}/x`, `${uid} `, "1-가"]) assert.equal(isCardUid(bad), false, bad);
 });

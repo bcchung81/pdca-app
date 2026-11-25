@@ -214,6 +214,8 @@ const FUNCTIONS = [
   "authenticated EXECUTE public.eval_unit_confirm(p_unit text, p_year integer, p_on boolean)",
   "authenticated EXECUTE public.eval_unit_draft_edit_add(p_unit text, p_year integer, p_rows jsonb)",
   "authenticated EXECUTE public.eval_card_ledgers(p_ids text[])",
+  // 과제원장 보기(20261125100000 — 표지 확인 맨 앞): 두 트랙 활성 과제 한 장의 원장 JSON·원본 배치(평가담당·성과관리팀, 보기 전용)
+  "authenticated EXECUTE public.eval_card_view(p_uid text)",
   "authenticated EXECUTE public.finish_ai_request(p_id bigint, p_key text, p_status text, p_model text, p_input_tokens integer, p_output_tokens integer, p_cache_read_tokens integer, p_cache_write_tokens integer, p_cache_write_1h_tokens integer, p_error text, p_duration_ms integer, p_timings jsonb)",
   "authenticated EXECUTE public.mg_biz_ref_texts(p_card_id text, p_year integer, p_biz_ids text[])",
   "authenticated EXECUTE public.mg_biz_refs(p_card_id text, p_year integer)",
@@ -510,8 +512,9 @@ test("공개 표의 쓰기 정책(삽입·갱신 WITH CHECK, 삭제 USING)은 �
 
 // 저장소(20261118100000): storage.objects의 쓰기 정책도 맨 위 AND 항에 표지 — Storage 서버가 요청 머리글을 request.headers로 넘김(마이그레이션 머리 주석).
 // FOR ALL 두 개(knowledge_objects_write·card_originals_objects_write)는 이름을 지키려고 남기되 USING·WITH CHECK 둘 다에 표지(같은 사람의 읽기는 따로 있는 …_read 정책이 맡음).
-// 읽기 정책은 표지를 요구하지 않음(서명 URL·목록·내려받기는 그대로).
-test("저장소 객체의 쓰기 정책(넣기·지우기·FOR ALL)은 모두 맨 위 AND 항에 private.app_write()가 있고, 읽기 정책에는 없다", async () => {
+// 읽기 정책은 표지를 요구하지 않음(서명 URL·목록·내려받기는 그대로). 예외는 평가담당의 원장 그림 읽기(20261125100000) 하나 — 기존 읽기 정책에 덧붙인
+// 보기 전용 통로라 앱 서버(서명 주소 만들기)만 통과하고 Storage API 직접 호출은 막음(맨 위 AND 항).
+test("저장소 객체의 쓰기 정책(넣기·지우기·FOR ALL)은 모두 맨 위 AND 항에 private.app_write()가 있고, 읽기 정책에는 없다(평가담당 원장 그림 읽기만 맨 위 AND 항에 있음)", async () => {
   const policies = (await clientPolicies("storage")).filter((p) => p.tbl === "objects");
   const missing: string[] = [];
   for (const p of policies) {
@@ -520,14 +523,15 @@ test("저장소 객체의 쓰기 정책(넣기·지우기·FOR ALL)은 모두 �
   }
   assert.deepEqual(missing, [], `표지 빠진 저장소 정책 ${missing.length}개`);
   const reads = policies.filter((p) => p.cmd === "r");
-  assert.deepEqual(reads.filter((p) => (p.qual ?? "").includes("app_write")).map((p) => p.name), [], "읽기 정책은 표지와 무관");
+  assert.deepEqual(reads.filter((p) => (p.qual ?? "").includes("app_write")).map((p) => p.name), ["card_originals_objects_eval_read"], "읽기 정책은 표지와 무관(평가담당 원장 그림 읽기만)");
+  assert.ok(hasAppWriteConjunct(reads.find((p) => p.name === "card_originals_objects_eval_read")?.qual ?? null), "평가담당 원장 그림 읽기: 표지가 맨 위 AND 항");
   // 정책 수가 바뀌면(새 버킷·정책) 이 시험과 migrations.test.ts 저장소 사례를 함께 봄
   assert.deepEqual(
     policies.map((p) => `${p.name}:${p.cmd}`),
     [
       "card_imports_objects_delete:d", "card_imports_objects_insert:a", "card_imports_objects_read:r",
       "card_materials_objects_delete:d", "card_materials_objects_insert:a", "card_materials_objects_read:r",
-      "card_originals_objects_import:a", "card_originals_objects_read:r", "card_originals_objects_write:*",
+      "card_originals_objects_eval_read:r", "card_originals_objects_import:a", "card_originals_objects_read:r", "card_originals_objects_write:*",
       "eval_materials_objects_delete:d", "eval_materials_objects_insert:a", "eval_materials_objects_read:r",
       "knowledge_objects_read:r", "knowledge_objects_write:*",
       "report_materials_objects_delete:d", "report_materials_objects_insert:a", "report_materials_objects_read:r",

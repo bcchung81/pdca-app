@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import type { MaterialMeter } from "../../app/(app)/evals/settings/match-model.ts";
+import { type MaterialMeter, matchCardHref } from "../../app/(app)/evals/settings/match-model.ts";
 import { fmtDateTime } from "../../lib/format.ts";
 import { Tag } from "../ui/kit";
 import { type FileAreaUnit, FileArea } from "./file-area";
@@ -11,6 +11,8 @@ import { SizeMeter } from "./size-meter";
 /** 확정 매칭 과제 한 줄(원장 전문은 안 넘김 — 번호·제목·부서·확정한 평가내용 번호) */
 export interface UnitSideMatch {
   id: string;
+  /** cards.uid — 과제명을 누르면 과제 매칭 옆 창에 그 과제원장(원본 배치 그대로, 읽기 전용) */
+  uid: string;
   taskNo: string;
   title: string;
   team: string | null;
@@ -114,7 +116,9 @@ export function UnitSide({
               return (
                 <li key={m.id} className="flex min-w-0 items-center gap-1.5 border-b border-row-line px-2.5 py-1.5 text-xs last:border-b-0" title={[m.title, sub].filter(Boolean).join(" — ")}>
                   <span className="shrink-0 font-mono text-muted-2">{m.taskNo}</span>
-                  <span className="min-w-0 truncate text-ink">{m.title}</span>
+                  <Link href={matchCardHref(unit.id, m.uid)} className="min-w-0 truncate text-ink no-underline hover:underline" aria-label={`${m.title} — 과제원장 보기(읽기 전용)`}>
+                    {m.title}
+                  </Link>
                   {nos.length > 0 && <span className="ml-auto shrink-0 font-mono text-muted-2">평가내용 {nos.join("·")}</span>}
                 </li>
               );

@@ -24,6 +24,8 @@ export interface StoredMatch {
 /** 원장 rpc가 준 과제 한 장(원장 전문은 들고 있지 않음 — 글자 수만) */
 export interface LedgerCardInfo {
   id: string;
+  /** cards.uid — 과제원장 보기 주소(matchCardHref) */
+  uid: string;
   taskNo: string;
   title: string;
   team: string;
@@ -43,6 +45,8 @@ export interface Recommendation {
 /** 화면의 후보 한 줄. stored = 저장된 행(auto 포함), recommended = 저장 전 추천 */
 export interface Candidate {
   cardId: string;
+  /** cards.uid — 과제원장 보기 주소 */
+  uid: string;
   taskNo: string;
   title: string;
   team: string;
@@ -108,6 +112,7 @@ export function candidatesOf(evalNo: number, stored: readonly StoredMatch[], rec
     const rec = recBy.get(s.cardId);
     out.set(s.cardId, {
       cardId: s.cardId,
+      uid: card.uid,
       taskNo: card.taskNo,
       title: card.title,
       team: card.team,
@@ -125,7 +130,7 @@ export function candidatesOf(evalNo: number, stored: readonly StoredMatch[], rec
     if (out.has(r.cardId)) continue;
     const card = cards.get(r.cardId);
     if (!card) continue;
-    out.set(r.cardId, { cardId: r.cardId, taskNo: card.taskNo, title: card.title, team: card.team, evalNo, status: "recommended", origin: "recommended", fromAuto: false, rank: r.rank, terms: r.terms, basis: r.basis, chars: card.chars });
+    out.set(r.cardId, { cardId: r.cardId, uid: card.uid, taskNo: card.taskNo, title: card.title, team: card.team, evalNo, status: "recommended", origin: "recommended", fromAuto: false, rank: r.rank, terms: r.terms, basis: r.basis, chars: card.chars });
   }
   return [...out.values()].sort(compareCandidates);
 }
@@ -204,6 +209,8 @@ export function ledgerChars(data: unknown): number {
 /** 「과제 찾아 추가」 검색 대상 한 장 — 원장 JSON은 없이 표시용 칸만(클라이언트로 넘김) */
 export interface SearchCard {
   id: string;
+  /** cards.uid — 과제원장 보기 주소 */
+  uid: string;
   taskNo: string;
   title: string;
   team: string;
@@ -221,4 +228,17 @@ export function searchCards(cards: readonly SearchCard[], q: string, limit: numb
   const hit = cards.filter((c) => fold(`${c.taskNo} ${c.title} ${c.team}`).includes(needle) || fold(c.taskNo).includes(needle));
   hit.sort((a, b) => compareUnitId(a.taskNo, b.taskNo) || a.id.localeCompare(b.id));
   return { rows: hit.slice(0, limit), more: Math.max(0, hit.length - limit) };
+}
+
+/** cards.uid 꼴(uuid) — 주소의 card 값이 이 꼴일 때만 과제원장을 읽음 */
+export const isCardUid = (s: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+
+/**
+ * 과제 매칭 옆 창에서 그 과제원장을 왼쪽에 펼친 주소(과제 매칭 탭 · 지표 열기 · card=<uid>). 과제원장은 원본 배치 그대로 읽기 전용이고
+ * 보기에만 씀 — AI 재료는 예전처럼 확정 매칭의 원장 JSON뿐(docs/design/evals.md §2 금기 4). uid를 빼면(null) 매칭 목록만
+ */
+export function matchCardHref(unitId: string, uid: string | null): string {
+  const p = new URLSearchParams({ tab: "match", open: unitId });
+  if (uid) p.set("card", uid);
+  return `/evals/settings?${p}`;
 }

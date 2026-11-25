@@ -3865,6 +3865,73 @@ test("평가구분 과제 원장 읽기(eval_card_ledgers — 20261123130000): �
   });
 });
 
+test("평가구분 과제원장 보기(eval_card_view·card_originals_objects_eval_read — 20261125100000): 평가담당(아무 평가구분)·관리자·성과관리팀만 두 트랙 활성 카드 한 장의 8개 열(원장 JSON·원본 배치 — 카드 전용 자료·초안 없음), 보관·카드 트랙 아닌 지표·없는 uid는 0행, 평가담당 아닌 부서 담당자 0행, 표지 없으면 거절, anon은 못 부름 — 그림은 원장이 가리키는 것만(배치 그림·원장 JSON 그림 칸), 작성본에만 쓰이는 imp… 그림·배치에 없는 그림·하위 폴더·보관 카드 그림은 평가담당에게 안 열림", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalDrafts(async () => {
+    const call = (who: keyof typeof users, uid: string, mark: string | null = TEST_WRITE_KEY) =>
+      as(who, () => db.query<Record<string, unknown>>("select * from public.eval_card_view($1)", [uid]), mark).then((r) => r.rows);
+    const biz = await bizUnit();
+    const data = { title: "보기 시험", body: [{ image: { src: "images/biz1/image_001.jpg", kordoc: "a" } }, { lines: [{ image: { src: "images\\imp77\\image_002.png", kordoc: "b" } }] }] };
+    const layout = { v: 1, bins: [{ id: 1, ext: "png", src: 1, key: "hwp-aaaa1111.png" }, { id: 2, ext: "png", src: 2, key: null }] };
+    const mk = async (id: string, unit: string, status: string) =>
+      (await db.query<{ uid: string }>(
+        "insert into public.cards (id, eval_unit_id, task_no, title, edition, data, layout, team_id, status) values ($1, $2, $1, '보기 시험', 'e', $3::jsonb, $4::jsonb, null, $5) returning uid::text",
+        [id, unit, JSON.stringify(data), JSON.stringify(layout), status],
+      )).rows[0].uid;
+    const a = await mk("보기시험/활성", biz, "active");
+    const r = await mk("보기시험/보관", biz, "retired");
+    const s = await mk("보기시험/평가", "SG-91", "active");
+    const ok = [`${a}/hwp-aaaa1111.png`, `${a}/biz1-image_001.jpg`, `${a}/imp77-image_002.png`];
+    const no = [`${a}/imp88-image_003.png`, `${a}/hwp-bbbb2222.png`, `${a}/biz1-image_009.jpg`, `${a}/sub/biz1-image_001.jpg`, `${r}/hwp-aaaa1111.png`, `${r}/biz1-image_001.jpg`, `${s}/biz1-image_001.jpg`];
+    await db.query("insert into storage.objects (bucket_id, name) select 'card-originals', unnest($1::text[])", [[...ok, ...no]]);
+    const seen = (who: keyof typeof users, mark: string | null = TEST_WRITE_KEY) =>
+      as(who, () => db.query<{ name: string }>("select name from storage.objects where bucket_id = 'card-originals' and name = any($1) order by name", [[...ok, ...no]]), mark).then((x) => x.rows.map((o) => o.name));
+    try {
+      assert.deepEqual(await call("inspector", a), [], "평가담당 지정 전 부서 담당자는 0행(과제 미지정)");
+      assert.deepEqual(await seen("inspector"), [], "평가담당 지정 전 그림 0개");
+      await grantEval("동반성장", "inspector");
+      const rows = await call("inspector", a);
+      assert.equal(rows.length, 1);
+      assert.deepEqual(Object.keys(rows[0]), ["id", "uid", "task_no", "title", "team_name", "eval_unit_id", "data", "layout"], "반환 열 고정");
+      assert.deepEqual([rows[0].id, rows[0].uid, rows[0].data, rows[0].layout], ["보기시험/활성", a, data, layout], "카드 표와 같은 값");
+      assert.equal(await as("inspector", () => count("select 1 from public.cards where id = '보기시험/활성'")), 0, "카드 표 직접 읽기는 그대로 안 됨(RLS)");
+      assert.deepEqual(await call("inspector", r), [], "보관 카드");
+      assert.deepEqual(await call("inspector", s), [], "카드 트랙이 아닌 지표의 카드");
+      assert.deepEqual(await call("inspector", "없는-uid"), [], "uid 꼴이 아니어도 오류 없이 0행");
+      assert.deepEqual(await call("inspector", "00000000-0000-0000-0000-00000000abcd"), [], "없는 uid");
+      assert.deepEqual(await call("license", a), [], "평가담당이 아닌 부서 담당자");
+      assert.equal((await call("pmo", a)).length, 1, "성과관리팀");
+      assert.equal((await call("admin", a)).length, 1, "관리자");
+      await rejects(() => call("inspector", a, null), /앱 서버를 거친 요청만 받습니다/);
+      await rejects(() => call("inspector", a, "틀린 표지"), /앱 서버를 거친 요청만 받습니다/);
+      // 그림: 평가담당은 원장이 가리키는 것만, 표지 없으면 0개
+      assert.deepEqual(await seen("inspector"), [...ok].sort(), "원장 그림만(배치 그림·원장 JSON 그림 칸 — 역슬래시 src 포함)");
+      assert.deepEqual(await seen("inspector", null), [], "표지 없으면 0개(Storage API 직접 호출)");
+      assert.deepEqual(await seen("license"), [], "평가담당 아님");
+      const okOf = (name: string) => as("inspector", () => db.query<{ x: boolean }>("select private.eval_card_original_ok($1) as x", [name])).then((x) => x.rows[0].x);
+      assert.equal(await okOf(`${a}/imp88-image_003.png`), false, "작성본에만 쓰일 수 있는 imp… 그림(원장이 안 가리킴)");
+      assert.equal(await okOf(`${a}/imp77-image_002.png`), true, "원장에 반영된 imp… 그림");
+      // 성과관리팀은 기존 정책(can_read_card) 그대로 — 그 카드 폴더 전부
+      const pmoSeen = await seen("pmo");
+      for (const n of [...ok, ...no.filter((x) => x.startsWith(`${a}/`))]) assert.ok(pmoSeen.includes(n), `성과관리팀: ${n}`);
+      // 다른 평가구분 평가담당도(아무 평가구분), 평가담당에서 빠지면 다시 0
+      await grantEval("기관장평가", "license");
+      assert.deepEqual(await seen("license"), [...ok].sort());
+      await db.query("delete from public.eval_managers where user_id = $1", [users.inspector]);
+      assert.deepEqual(await seen("inspector"), [], "평가담당 해제");
+      assert.deepEqual(await call("inspector", a), [], "평가담당 해제 — 0행");
+      await db.exec("set role anon");
+      try {
+        await rejects(() => db.query("select * from public.eval_card_view('x')"), /permission denied/);
+      } finally {
+        await db.exec("reset role");
+      }
+    } finally {
+      await db.query("delete from storage.objects where bucket_id = 'card-originals' and name = any($1)", [[...ok, ...no]]);
+      await db.query("delete from public.cards where id like '보기시험/%'");
+    }
+  });
+});
+
 test("평가구분 자료 파일(eval_materials — 20261123140000): 그 평가구분 평가담당·관리자가 올리고 지우고, 성과관리팀은 읽기만, 다른 평가구분 평가담당·평가담당 아닌 부서 담당자는 읽지도 못함 — 넣기는 등록 칸만, 고치기는 읽은 글 칸과 표지 칸(근거·종류·판·기준일·평가내용·스캔·민감)만, 경로는 영문 꼴·행의 평가구분·지표와 같아야 하고, ②③⑤⑦·스캔본은 숫자 근거로 못 켬, 지표는 자료가 있으면 못 지움", { skip: NO_SEED_CARDS }, async () => {
   await withEvalDrafts(async () => {
     const ins = "insert into public.eval_materials (kind, year, eval_unit_id, eval_no, storage_path, file_name, bytes, is_evidence, doc_type, created_by) values ($1, 2026, $2, $3, $4, '자료.pdf', 10, $5, $6, auth.uid()) returning id";

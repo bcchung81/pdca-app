@@ -26,9 +26,9 @@
 | 프롬프트 | `report-outline-ev`·`report-draft-ev`·`report-block-ev`(평가구분 공용, 일반 문구만 — 경영관리 절 전부 + 평가구분 절 19개, 명세 `lib/evals/prompt-spec.ts`). 기관 지침은 DB → `{{kindGuide}}`·`{{indicatorGuide}}`로 **요청 글**에(`lib/evals/guide.ts` `guideBlocks`, 판 `guideHash` = 정리 글 sha256 8자) |
 | 판형·상한 | 값이 없으면 예전 출력과 바이트까지 같음. 엔진 함수의 새 인자는 맨 뒤·기본값 = 예전 동작. `spec`의 새 칸은 값이 없으면 열쇠를 안 넣음 |
 | 권한 | 평가담당은 그 평가구분 모든 지표를 씀, **성과관리팀은 보기만**, 관리자는 전부. 화면 `requireEvalReader(kind)`, 쓰기 액션 `requireEvalManager(kind)` + 맨 앞 `previewWriteBlocked` |
-| 금기 4 | 매칭 과제는 원장 JSON만(rpc `eval_card_ledgers`). 카드 전용 자료·경평 초안은 쓰지 않음 |
+| 금기 4 | 매칭 과제의 AI 재료는 원장 JSON만(rpc `eval_card_ledgers`). 화면 보기는 그 위에 원본 배치·원장 그림까지(rpc `eval_card_view` + 저장소 정책 `card_originals_objects_eval_read` — 보기 전용, AI 재료 아님, 2026-11-25). 카드 전용 자료·경평 초안·작성본은 쓰지도 보이지도 않음 |
 | 근거 목록 | `spec.sources`의 eval(`evSources`) · `outline.sources.eval`(`evSourceIds`) + `spec.ev`(`EvDraftMeta` — 원장 id·`data_rev`·쪽·지침 해시). 숫자 근거는 `evBuild`(`lib/evals/known.ts` — 만들 때 = 다시 셀 때) |
-| 매칭 화면 | `/evals/settings?tab=match`, 액션 `app/(app)/evals/match-actions.ts`(사람이 만든 행은 되돌리기에 지우고 회신·규칙 행은 auto로), 추천 `lib/evals/match.ts` `recommendCards`(결정론 글자 겹침), 재료 크기 어림 `match-model.ts` `materialMeter`, 과제 찾아 추가(두 트랙 활성 과제 전체, 직접 선택 — `searchCards`, 평가담당만) |
+| 매칭 화면 | `/evals/settings?tab=match`, 액션 `app/(app)/evals/match-actions.ts`(사람이 만든 행은 되돌리기에 지우고 회신·규칙 행은 auto로), 추천 `lib/evals/match.ts` `recommendCards`(결정론 글자 겹침), 재료 크기 어림 `match-model.ts` `materialMeter`, 과제 찾아 추가(두 트랙 활성 과제 전체, 직접 선택 — `searchCards`, 평가담당만), **과제원장 보기**(과제명을 누르면 `?tab=match&open=<지표>&card=<uid>` — 옆 창을 나눠 왼쪽에 원본 배치 그대로 읽기 전용 과제원장, 오른쪽에 매칭 목록. 틀은 월간 점검과 같은 `components/workspace/card-split.tsx` `CardSplit`, 주소는 `matchCardHref`, 읽기는 `data.ts` `loadCardView`. 지표 초안 재료 열의 확정 과제 줄도 같은 주소로 감. 휴대폰 폭은 매칭 목록만) |
 | 주체 이음매 | 경평 초안 서버 액션(`app/(app)/reports/cards/*`)은 맨 앞에서 `unitOf(uid)`로 가르고, 지표 갈래는 `app/(app)/evals/prepare-unit.ts` + 각 파일 끝 지표 함수(카드 갈래 본문 무변경 — `subject-seam.test.ts`). 확정·풀기 `app/(app)/evals/confirm-actions.ts` `confirmEvalUnit(key, on)`. 지표에 없는 기능: BP·바로 만들기·판면 맞추기·추진성과 상자·2025 예시 절·구성안 전체 여러 안·주요사업 초안 참고 |
 | 화면 | `/evals`(지표 목록·진행), `/evals/<지표 id>`(재료 열 + 초안 작업대 — 재료 열은 접힘 띠로 접힘(1680px 미만 기본 접힘·localStorage 기억, `components/evals/side-fold*`), 올리기 양식은 「파일 올리기」 단추 뒤, 지표 갈래 문구는 `components/reports/unit-words.ts`·서버 글은 `unit`·`subject: "unit"` 인자로 — 카드 갈래 글은 그대로, 지표 작업대엔 요청 칸 📎·전년 절·예시 절 탭 없음, 2026-11-24), 한글 내려받기 `/evals/<지표 id>/hwpx`(GET 개조식·POST 화면 그대로)·`html?for=hwpx`. 자료 파일은 작업대 부품의 card(지표 파일)·report(공통 파일) 자리로 와서 서버가 `eval_materials` id로 읽음 |
 
@@ -39,9 +39,11 @@
 | 보기·지표 초안·자료 읽기 | ○ | ○ | ○ | × |
 | 초안 쓰기(구성안·집필·고치기·되돌리기) | 확정 전 ○ | × | 확정 전 ○ | × |
 | 확정·풀기, 쪽수·지침 수정, 과제 매칭, 자료 올리기·지우기 | ○ | × | ○ | × |
-| 과제원장 읽기 | 두 트랙 활성 과제 원장(rpc) | 지금처럼 | 전부 | 지정 과제만 |
+| 과제원장 읽기 | 두 트랙 활성 과제 원장 JSON(rpc `eval_card_ledgers`) + 한 장씩 원본 배치·원장 그림 보기(rpc `eval_card_view`, 보기 전용) | 지금처럼(같은 보기 화면) | 전부 | 지정 과제만 |
 | 지표 추가·이름·순서 | 적재 스크립트만(화면 없음) | | | |
 | 평가담당 부여 | × | × | ○ | × |
+
+**원장 그림(2026-11-25 결정 2)**: 평가담당에게 여는 `card-originals` 그림은 그 카드(활성·두 트랙)의 원본 배치 그림(`layout.bins[].key`, `hwp-…`)과 원장 JSON 그림 칸(`…image.src = images/<biz|imp N>/image_NNN.확장자` → 저장 이름 `<biz|imp N>-image_NNN.확장자`)이 가리키는 그림뿐입니다(`private.eval_card_original_ok`). 같은 폴더에 있어도 부서가 「한글 파일로 작성본 채우기」로 올린 `imp…` 그림(작성본 `card_versions`에만 쓰임)·현행화 반영 전 그림·하위 폴더는 열리지 않고, 정책에 앱 서버 표지(`private.app_write()`)가 걸려 Storage API 직접 호출도 막힙니다. 성과관리팀·관리자·지정 담당자는 기존 정책(`can_read_card`) 그대로.
 
 화면 게이트 `requireEvalReader`·`requireEvalManager`는 `lib/evals/access.ts`, 서버 액션 가드는 정적 시험이 `app/(app)/evals` 전체를 훑습니다. 평가담당 지정은 「사용자」 옆 창 `setEvalManager`(관리자만). 「그 밖」에는 다른 평가구분의 평가담당도 들어갑니다. 한 사람이 과제 담당과 평가담당을 겸할 수 있고 권한은 합집합입니다.
 

@@ -442,7 +442,7 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `scripts/db/app-write-key.test.ts` | 운영자 해시 스크립트가 DB `sha256`과 같은 해시를 냄, 비밀은 어디에도 출력하지 않음, `--new`는 권한 600·덮어쓰기 거절·저장소 안 경로 거절 |
 | `lib/storage/orphans.test.ts`(저장소 정리, `20261118100000`) | 고아 = 참조 없음 + 하루 넘음, 카드 그림 참조는 폴더별 |
 | `lib/storage/remove.test.ts` | 덜 지움·오류는 한 줄 로그(`storage_remove_failed`), 던지지 않음 |
-| `lib/db/grants.test.ts`(저장소 구조 시험) | 저장소 객체의 쓰기 정책(정책 14개 목록 고정) |
+| `lib/db/grants.test.ts`(저장소 구조 시험) | 저장소 객체의 쓰기 정책(정책 목록 고정 — 2026-11-25 평가담당 원장 그림 읽기 `card_originals_objects_eval_read`를 더함, 읽기 정책 중 표지는 그것만) |
 | `lib/db/migrations.test.ts`(앱 서버 경유 표지 — 저장소 객체) | 저장소 쓰기 정책의 표지 7사례 |
 | `lib/cards/revert.test.ts` | 원장 되돌리기 판정(현행화 뒤 시점·before 빈 객체·보관·식별 값·구역 빠짐·지금과 같음은 막음, 파생 칸 재계산), 요약 서울 시각, 30분 합치기는 같은 사람의 자동 저장 행만(되돌림·현행화 행 제외) |
 | `lib/db/migrations.test.ts` 「경평 초안 판 기록」 2건 | 저장 직전 판 +1·같은 값 없음·직접 고침 같은 사람 마지막 저장부터 10분 묶음·30판 정리·초안 행 삭제 cascade·읽기 범위·직접 쓰기 거절·크기 제약 |
@@ -558,6 +558,9 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `app/(app)/evals/[unit]/workbench-words.test.ts`(지표 작업대 문구 갈래, 2026-11-24) | 지표 화면(`unit:` 열쇠)에 카드·경영관리 말(앞·다음 과제, 카드에 실적 넣기, 반영: 카드만, 「이 카드가 맡을…」)이 새던 것·요청 칸 📎가 카드 자료 올리기를 부르던 결함 — 지표 문구는 `components/reports/unit-words.ts` 한곳, 카드 갈래 글은 원문 대조로 그대로 |
 | `app/(app)/evals/settings/match-model.test.ts`(재료 열 접힘·매칭 근거 낱말, 2026-11-24) | 재료 열 접힘 기본값(1680px 미만 접힘·localStorage 기억 판정)·추천 근거 낱말 앞 4개 + 외 n개 |
 | `lib/evals/match.test.ts`(일반 낱말 빼기, 2026-11-24) | 원장 25% 넘게 나오는 낱말·기능어(등에·경우·포함…)·배점 조각이 추천 점수를 채워 엉뚱한 과제가 위에 오던 것, 긴 원장 길이 보정(BM25식) |
+| `lib/db/migrations.test.ts` 「평가구분 과제원장 보기」(`20261125100000`) | `eval_card_view`: 평가담당(아무 평가구분)·성과관리팀·관리자만 활성 카드 1행·반환 열 8개 고정(원장 JSON·원본 배치), 보관·카드 트랙 아닌 지표·없는 uid·평가담당 아닌 부서 담당자 0행, 표지 없거나 틀리면 거절, anon 실행 불가, 카드 표 직접 읽기는 그대로 0 · 저장소 `card_originals_objects_eval_read`: 평가담당은 원장 그림만(배치 그림·원장 JSON 그림 칸, 역슬래시 src 포함) — 작성본에만 쓰이는 `imp…`·배치에 없는 그림·하위 폴더·보관 카드 그림은 거절, 표지 없으면 0개, 평가담당 해제면 0개, 성과관리팀은 기존 정책 그대로 |
+| `lib/db/grants.test.ts`·`app-write-rpc.test.ts`(과제원장 보기) | `eval_card_view` 실행 권한(로그인 사용자만)·첫 문장 표지 확인, 저장소 정책 목록에 `card_originals_objects_eval_read`, 읽기 정책 중 표지를 쓰는 것은 이것 하나(맨 위 AND 항) |
+| `app/(app)/evals/settings/match-model.test.ts`(과제원장 보기 주소, 2026-11-25) | 후보·검색 줄에 `cards.uid`가 실림, `matchCardHref`(과제 매칭 탭·지표·`card=<uid>`, uid 없으면 목록만)·`isCardUid`(uuid 꼴만 — 주소 값이 아니면 원장을 안 읽음) |
 | `lib/ai/progress.test.ts`·`lib/reports/draft-thread.test.ts`·`mg-draft.test.ts`·`lib/evals/unit-card.test.ts`(지표 진행 줄·경고 문구, 2026-11-24) | 지표 진행 줄이 넣지 않는 「공통 지식 전체」·「카드」를 적던 것(진행 줄 = 실제 넣는 근거), 지표 경고의 「2025 경영관리 보고서」·「카드 전용 자료」·「카드에 실적 넣기」 — 카드 갈래 글은 그대로 |
 | `lib/evals/page-format.test.ts`(판형 용지, K1 2026-11-24) | 216×303 판형의 개조식 원고 한글 파일이 A4로 나오던 것(kordoc 옵션에 용지 칸 없음) — 쪽 정의 폭·높이를 판형 용지로, 본문 = `gongmunBodyMm` · 용지 없음·A4면 바이트 그대로 |
 | `lib/evals/engine.test.ts`·`known.test.ts`(제목 수치 시점, K1 2026-11-24) | 전년 보고서·실사 답변 값이 시점 없이 절·대주제·블록 제목에 들어 올해 성과처럼 보이던 것(표본 CE-2 「영업이익 △30.3억원 → 5.3억원」) — 참고 경고 · 시점·목표 표시가 있거나 다른 재료에도 있는 숫자는 경고 없음 |

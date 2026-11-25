@@ -120,14 +120,16 @@ test("AI 호출 시작(20261117170000): 표지가 맞아도 사용 중지 계정
   assert.equal(r.ok, true, "되살린 계정은 다시 시작");
 });
 
-// 평가구분 rpc(20261123120000·20261123130000): 셋 다 첫 문장 표지 확인 — 위 9개와 같은 규칙(그 목록·시험 이름은 그대로 두고 따로 봄)
+// 평가구분 rpc(20261123120000·20261123130000·20261125100000): 넷 다 첫 문장 표지 확인 — 위 9개와 같은 규칙(그 목록·시험 이름은 그대로 두고 따로 봄)
 const EVAL_RPCS = {
   eval_unit_confirm: { sql: "select public.eval_unit_confirm('SG-0', 2026, true) as r", params: [] },
   eval_unit_draft_edit_add: { sql: "select public.eval_unit_draft_edit_add('SG-0', 2026, '[{\"block_index\": 0, \"kind\": \"edit\", \"before\": {}, \"after\": {}}]'::jsonb) as r", params: [] },
   eval_card_ledgers: { sql: "select * from public.eval_card_ledgers()", params: [] },
+  // 과제원장 보기(20261125100000)
+  eval_card_view: { sql: "select * from public.eval_card_view('00000000-0000-0000-0000-000000000000')", params: [] },
 } as const;
 
-test("평가구분 rpc 표지 확인(20261123120000·20261123130000): 표지가 없거나 틀리면 3개 모두 42501로 거절, 맞는 표지면 첫 줄을 지나 본문 판정으로(로그인 없음 → 로그인 확인, 평가담당 아님 → 권한 거절·원장 0행)", async () => {
+test("평가구분 rpc 표지 확인(20261123120000·20261123130000·20261125100000): 표지가 없거나 틀리면 4개 모두 42501로 거절, 맞는 표지면 첫 줄을 지나 본문 판정으로(로그인 없음 → 로그인 확인, 평가담당 아님 → 권한 거절·원장 0행)", async () => {
   for (const [name, r] of Object.entries(EVAL_RPCS)) {
     for (const mark of [null, "", "wrong", `${KEY} `]) {
       await assert.rejects(() => run(r.sql, r.params, mark), refused, `${name} 표지 ${JSON.stringify(mark)}`);
@@ -137,6 +139,7 @@ test("평가구분 rpc 표지 확인(20261123120000·20261123130000): 표지가 
   await assert.rejects(() => run(EVAL_RPCS.eval_unit_confirm.sql, [], KEY), notManager, "부서 담당자(평가담당 아님)는 확정 거절");
   await assert.rejects(() => run(EVAL_RPCS.eval_unit_draft_edit_add.sql, [], KEY), notManager, "부서 담당자(평가담당 아님)는 이력 거절");
   assert.deepEqual((await run(EVAL_RPCS.eval_card_ledgers.sql, [], KEY)).rows, [], "평가담당이 아니면 원장 0행");
+  assert.deepEqual((await run(EVAL_RPCS.eval_card_view.sql, [], KEY)).rows, [], "평가담당이 아니면 과제원장 보기 0행");
   await assert.rejects(() => run(EVAL_RPCS.eval_unit_confirm.sql, [], KEY, null), /로그인이 필요/);
   await assert.rejects(() => run(EVAL_RPCS.eval_unit_draft_edit_add.sql, [], KEY, null), /로그인이 필요/);
   await assert.rejects(() => run(EVAL_RPCS.eval_unit_confirm.sql, [], null, null), refused, "로그인 없음이어도 표지 거절이 먼저");

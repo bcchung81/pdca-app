@@ -118,7 +118,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
         confirmedAt={draft?.confirmed_at ?? null}
         volume={volume}
         changed={changed}
-        matches={ledgers.map((l) => ({ id: l.id, taskNo: l.taskNo, title: l.title, team: l.team, evalNos: l.evalNos }))}
+        matches={ledgers.map((l) => ({ id: l.id, uid: l.uid, taskNo: l.taskNo, title: l.title, team: l.team, evalNos: l.evalNos }))}
         missing={missingLedgers(matchRows, ledgerRows).length}
         matchHref={matchHref}
         meter={meter}
