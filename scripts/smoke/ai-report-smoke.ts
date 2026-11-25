@@ -42,7 +42,8 @@ import { loadLens } from "../../lib/reports/lens-queries.ts";
 import { loadCardBundle, setSelectionSource } from "../../lib/ai/context.ts";
 import { selectionFromDir } from "../lib/select-dir.ts";
 import { relevantRefs } from "../../lib/knowledge/bundle.ts";
-import { type SiblingCard, type SiblingLayout, draftEvidence, evidenceOf, readSection, sectionContext, sectionHints, sectionPrompt, siblingLayout, storyHintsOf, verifySection } from "../../lib/reports/section.ts";
+import { fileRelation } from "../../lib/reports/material-match.ts";
+import { type ReportFile, type SiblingCard, type SiblingLayout, draftEvidence, evidenceOf, readSection, sectionContext, sectionHints, sectionPrompt, siblingLayout, storyHintsOf, verifySection } from "../../lib/reports/section.ts";
 
 // 위치 인자 = 옵션(--…)과 값을 받는 옵션의 값을 뺀 것: 카드 id · HTML 경로 · 첨부 파일…
 const VALUED = new Set(["--sib", "--story", "--pattern", "--example", "--request", "--alts", "--select-dir"]);
@@ -67,7 +68,7 @@ const ctx = sectionContext(card.data, siblings, outline?.included === false ? nu
 // 뒤 인자: 첨부 파일, 또는 --sib <spec.json>(형제 초안 짜임으로 씀 — 저장하지 않은 초안끼리 겹침을 시험)
 const sibFiles = argv.flatMap((a, i) => (argv[i - 1] === "--sib" ? [a] : []));
 const fileArgs = positional.slice(2);
-let files: MaterialDoc[] = await Promise.all(fileArgs.map((f) => readAttachment(new Uint8Array(readFileSync(f)), basename(f))));
+let files: Array<MaterialDoc & Pick<ReportFile, "relation" | "numberEvidence">> = await Promise.all(fileArgs.map((f) => readAttachment(new Uint8Array(readFileSync(f)), basename(f))));
 // 읽기 실패한 저장본 — 서버 prepareDraft의 skipped와 같은 표기(초안 경고 「첨부: AI가 읽지 못해 빼고 썼습니다」)
 let skipped: string[] = [];
 if (fileArgs.length) console.log(`첨부: 명령줄 파일 ${files.length}건(${files.map((f) => f.name).join(", ")})`);
@@ -82,6 +83,8 @@ else {
   skipped = rowsAll.filter((r) => materialState(r) === "failed").map((r) => `「${r.file_name}」(${r.parse_error ?? "읽기 실패"})`);
   console.log(`첨부: DB 카드 전용 자료 ${files.length}건(${files.map((f) => f.name).join(", ") || "없음"})${rowsAll.length > files.length ? ` · 건너뜀 ${rowsAll.length - files.length}건(${rowsAll.filter((r) => materialState(r) !== "ready").map((r) => r.file_name).join(", ")} — 안 읽었거나 판이 다르거나 읽기 실패)` : ""}`);
 }
+// 관계·숫자 근거 여부(서버 prepareDraft와 같은 판정 — 그림 설명 글은 숫자 근거 아님)
+files = files.map((f) => ({ ...f, ...fileRelation({ id: f.id, kind: "card", text: f.text }, new Set()) }));
 const { data: sibDrafts } = await db.from("card_report_drafts").select("card_id, spec, outline, cards!inner(eval_unit_id, task_no, title)").eq("year", 2026).eq("cards.eval_unit_id", card.eval_unit_id).neq("card_id", id);
 // 형제: 초안이 있으면 초안 짜임, 없으면 저장된 구성안의 틀·블록 순서(서버 prepareDraft와 같음 — 2026-10-10) + --sib 파일
 const layouts: SiblingLayout[] = [

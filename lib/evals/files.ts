@@ -27,16 +27,25 @@ export const isEvalDocType = (v: unknown): v is EvalDocType => typeof v === "num
 /** 숫자 근거로 켤 수 없는 종류(②③⑤⑦ — 기준·약속·평가 관점·남의 자료). DB check와 같은 규칙 */
 export const NON_EVIDENCE_DOC_TYPES: readonly EvalDocType[] = [2, 3, 5, 7];
 
-/** 이 종류·스캔 여부로 숫자 근거를 켤 수 있나. 스캔본은 그림 설명 글(원본 아님 — lib/ai/describe.ts)이라 종류와 관계없이 끔 */
-export function evidenceAllowed(docType: EvalDocType, scanned: boolean): boolean {
-  return !scanned && !NON_EVIDENCE_DOC_TYPES.includes(docType);
+/**
+ * 이 종류·스캔 여부로 숫자 근거를 켤 수 있나. 스캔본은 그림 설명 글(원본 아님 — lib/ai/describe.ts)이라 종류와 관계없이 끔.
+ * 「AI에 보내지 않음」(aiExcluded) 파일도 종류와 관계없이 끔(AI가 못 읽은 글의 숫자 — DB check eval_materials_ai_excluded와 같은 규칙)
+ */
+export function evidenceAllowed(docType: EvalDocType, scanned: boolean, aiExcluded = false): boolean {
+  return !aiExcluded && !scanned && !NON_EVIDENCE_DOC_TYPES.includes(docType);
 }
 
 /** 올릴 때 근거 칸의 기본값 — ①④⑥ 원본이면 켬, 나머지는 끔 */
 export const defaultEvidence = evidenceAllowed;
 
+/** 「AI에 보내지 않음」의 뜻(목록 표지·근거 고르기의 이유 — 화면 여러 곳이 같은 글) */
+export const AI_EXCLUDED_REASON = "AI에 보내지 않는 파일입니다 — 구성안·집필 요청과 숫자 근거에 넣지 않고 목록·내려받기에만 남습니다";
+/** 「민감」 표시의 뜻 — 표시만 하고 동작은 바꾸지 않음(2026-11-25 사용자 결정 13) */
+export const SENSITIVE_MEANING = "민감 자료 표시입니다 — 표시만 하고 AI에는 그대로 씁니다(빼려면 「AI에 보내지 않음」)";
+
 /** 근거 칸을 켤 수 없는 까닭(화면이 칸을 잠그고 title로 보임), 켤 수 있으면 null */
-export function evidenceLockReason(docType: EvalDocType, scanned: boolean): string | null {
+export function evidenceLockReason(docType: EvalDocType, scanned: boolean, aiExcluded = false): string | null {
+  if (aiExcluded) return "AI에 보내지 않는 파일(AI가 읽지 않은 글)은 숫자 근거로 쓰지 않습니다";
   if (scanned) return "스캔본(AI가 그림을 보고 적은 글)은 숫자 근거로 쓰지 않습니다";
   if (NON_EVIDENCE_DOC_TYPES.includes(docType)) return `「${EVAL_DOC_TYPE_LABEL[docType]}」 자료는 숫자 근거로 쓰지 않습니다`;
   return null;
@@ -49,11 +58,23 @@ export const isScannedFile = (fileName: string, markedScanned: boolean) => marke
  * 요청 때 숫자 근거로 쓰는가(만들 때·다시 셀 때 같은 판정). 칸이 켜져 있어도 종류·스캔이 막거나,
  * 읽은 글이 그림 설명이면(스캔 PDF를 원본으로 표시해 올린 경우 — 읽어 보고서야 앎) 근거가 아님
  */
-export function materialIsEvidence(row: { doc_type: number; is_evidence: boolean; scanned: boolean; parsed_text?: string | null }): boolean {
+export function materialIsEvidence(row: { doc_type: number; is_evidence: boolean; scanned: boolean; ai_excluded?: boolean; parsed_text?: string | null }): boolean {
   if (!row.is_evidence || !isEvalDocType(row.doc_type)) return false;
-  if (!evidenceAllowed(row.doc_type, row.scanned)) return false;
+  if (!evidenceAllowed(row.doc_type, row.scanned, row.ai_excluded === true)) return false;
   return !(row.parsed_text && isDescribedText(row.parsed_text));
 }
+
+/**
+ * 「AI에 보내지 않음」 파일 가르기 — use만 요청·숫자 근거(evKnown)·인용 대조·다시 세기에 넣음(순서 그대로). excluded는 읽지도 않음(그림 설명 호출도 없음).
+ * 켠 파일이 없으면 use = 받은 목록
+ */
+export function splitAiExcluded<T extends { ai_excluded?: boolean | null }>(rows: readonly T[]): { use: T[]; excluded: T[] } {
+  return { use: rows.filter((r) => r.ai_excluded !== true), excluded: rows.filter((r) => r.ai_excluded === true) };
+}
+
+/** 고른 근거에 「AI에 보내지 않음」 파일이 있어 뺐다는 초안 경고(참고 — 막지 않음. 저장된 근거 목록에 예전에 든 파일일 수 있음) */
+export const aiExcludedWarning = (names: readonly string[]) =>
+  `재료: AI에 보내지 않는 파일 ${names.length}건을 빼고 썼습니다 — ${names.map((n) => `「${n}」`).join(" · ")}(요청·숫자 근거·인용 대조에 넣지 않음. 그 파일을 읽고 만든 구성안이면 다시 만들어 주세요).`;
 
 // ---------------------------------------------------------------------------
 // 표지 — 요청 글에서 파일 이름 뒤에 붙는 글의 종류(문구는 resources/prompts/report-draft-ev/request.md의 `files.note.<표지>` 절)
@@ -149,15 +170,15 @@ export interface EvalMaterialTarget {
 const isIsoDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
 
 /**
- * 칸 검사 → DB에 넣을 값 또는 사람이 읽을 문구. 스캔본(scanned)이면 근거를 켤 수 없음.
+ * 칸 검사 → DB에 넣을 값 또는 사람이 읽을 문구. 스캔본(scanned)·「AI에 보내지 않음」(aiExcluded)이면 근거를 켤 수 없음.
  * 평가내용 번호는 지표 파일이고 사업 방식(itemMode project)일 때만 1~평가내용 수, 그 밖은 0
  */
 export function checkEvalMaterialFields(
   f: EvalMaterialFields,
-  ctx: { scanned: boolean; target: EvalMaterialTarget | null },
+  ctx: { scanned: boolean; aiExcluded?: boolean; target: EvalMaterialTarget | null },
 ): { ok: true; value: { doc_type: EvalDocType; is_evidence: boolean; eval_no: number; edition: string | null; as_of: string | null } } | { ok: false; message: string } {
   if (!isEvalDocType(f.docType)) return { ok: false, message: "자료 종류를 골라 주세요." };
-  if (f.isEvidence && !evidenceAllowed(f.docType, ctx.scanned)) return { ok: false, message: `${evidenceLockReason(f.docType, ctx.scanned)}.` };
+  if (f.isEvidence && !evidenceAllowed(f.docType, ctx.scanned, ctx.aiExcluded)) return { ok: false, message: `${evidenceLockReason(f.docType, ctx.scanned, ctx.aiExcluded)}.` };
   if (!Number.isInteger(f.evalNo) || f.evalNo < 0) return { ok: false, message: "평가내용 번호가 올바르지 않습니다." };
   if (f.evalNo > 0) {
     if (!ctx.target) return { ok: false, message: "평가구분 공통 파일은 평가내용을 고르지 않습니다." };
@@ -171,7 +192,7 @@ export function checkEvalMaterialFields(
   return { ok: true, value: { doc_type: f.docType, is_evidence: f.isEvidence, eval_no: f.evalNo, edition: edition || null, as_of: asOf } };
 }
 
-/** 외부 AI 경고(P15) — 등록 액션은 이 확인을 받아야 등록 */
+/** 외부 AI 경고(P15) — 등록 액션은 이 확인을 받아야 등록(「AI에 보내지 않음」으로 올리면 받지 않고, 나중에 끌 때 받음) */
 export const EVAL_AI_ACK_MSG = "이 파일의 글 전체가 외부 AI로 보내집니다. 개인 연락처·대외비가 없는지 확인했다고 표시해 주세요.";
 
 // ---------------------------------------------------------------------------
@@ -187,12 +208,12 @@ export interface MaterialSize {
   unread: number;
 }
 
-/** 한 평가구분의 파일 행(그 평가구분 것만 넘김) → 지표 id별 크기. unitIds에 없는 지표 파일은 셈하지 않음 */
-export function materialSizes(rows: ReadonlyArray<{ eval_unit_id: string | null; parsed_chars: number | null }>, unitIds: readonly string[]): Record<string, MaterialSize> {
+/** 한 평가구분의 파일 행(그 평가구분 것만 넘김) → 지표 id별 크기. unitIds에 없는 지표 파일·「AI에 보내지 않음」 파일은 셈하지 않음(안 읽은 수에도) */
+export function materialSizes(rows: ReadonlyArray<{ eval_unit_id: string | null; parsed_chars: number | null; ai_excluded?: boolean }>, unitIds: readonly string[]): Record<string, MaterialSize> {
   let common = 0;
   let commonUnread = 0;
   const per = new Map(unitIds.map((id) => [id, { unit: 0, unread: 0 }]));
-  for (const r of rows) {
+  for (const r of splitAiExcluded(rows).use) {
     const n = r.parsed_chars;
     if (r.eval_unit_id === null) {
       if (n == null) commonUnread += 1;

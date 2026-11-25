@@ -19,6 +19,8 @@ import { COMMENT_KINDS, type ReportStatus, UNAPPROVE_TO, canMove } from "../../l
 import { REVIEW_NOTE_MAX } from "../../lib/reports/submission.ts";
 import { ConfirmDialog, plain, primary, useAsk } from "../ui/confirm-dialog";
 import { FileDrop, type FileItem } from "../ui/file-drop";
+import { ATTACH_ACCEPT, ATTACH_LABEL } from "../../lib/ai/writer.ts";
+import { materialNameProblem } from "../../lib/cards/limits.ts";
 
 function useAction() {
   const router = useRouter();
@@ -244,6 +246,7 @@ function MaterialRow({ reportId, item, cards, canEdit }: { reportId: number; ite
   const suggested = suggestCards(item.fileName, cards);
   const [sel, setSel] = useState<Set<string>>(() => new Set(initialSelection(item.matches, suggested)));
   const [delPending, startDelete] = useTransition();
+  const [delError, setDelError] = useState<string | null>(null);
   const { ask, dialog } = useAsk();
   const { pending, run, note } = useAction();
   const sum = materialSummary(item.matches, suggested);
@@ -289,7 +292,8 @@ function MaterialRow({ reportId, item, cards, canEdit }: { reportId: number; ite
                 e.preventDefault();
                 ask([{ title: `「${item.fileName}」을(를) 지울까요?`, body: ["지운 파일은 되돌릴 수 없고, 과제 연결도 함께 사라집니다."], confirmLabel: "삭제" }], () =>
                   startDelete(async () => {
-                    await deleteMaterial(item.id);
+                    const res = await deleteMaterial(item.id);
+                    setDelError(res.ok ? null : (res.message ?? "지우지 못했습니다."));
                     router.refresh();
                   }),
                 );
@@ -343,6 +347,11 @@ function MaterialRow({ reportId, item, cards, canEdit }: { reportId: number; ite
           )}
         </div>
       </details>
+      {delError && (
+        <p role="alert" className="px-3 pb-2 text-xs break-keep text-error">
+          {delError}
+        </p>
+      )}
     </li>
   );
 }
@@ -356,11 +365,14 @@ export function MaterialUploader({ reportId, items, cards, canEdit }: { reportId
         items={items}
         list={false}
         canEdit={canEdit}
-        hint="여러 과제 공통 자료(사진·수상·언론 등) · 파일당 50MB · 과제에 연결해야 그 과제 수치 근거로 씀 · 이미지·스캔 PDF는 AI가 그림 설명으로 읽음(API 연결일 때)"
+        hint={`여러 과제 공통 자료(사진·수상·언론 등) · 파일당 50MB · 받는 형식: ${ATTACH_LABEL} · 과제에 연결해야 그 과제 수치 근거로 씀 · 이미지·스캔 PDF는 AI가 그림 설명으로 읽음(API 연결일 때, 수치는 근거로 안 씀)`}
+        accept={ATTACH_ACCEPT}
+        checkName={materialNameProblem}
         start={(name, size) => startMaterialUpload(reportId, name, size)}
         finish={(path, name, mime, size) => finishMaterialUpload(reportId, path, name, mime, size)}
         remove={(id) => deleteMaterial(id)}
       />
+      {canEdit && <p className="text-xs break-keep text-muted">올린 파일의 글 전체가 외부 AI로 보내집니다 — 개인 연락처·대외비가 없는지 확인해 주세요.</p>}
       {items.length === 0 ? (
         <p className="text-ui text-muted">아직 올린 자료가 없습니다.</p>
       ) : (

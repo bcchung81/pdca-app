@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DESCRIBE_IMAGE_MAX_BYTES, DESCRIBE_MARK, type DescribeInput } from "./describe.ts";
-import { type DescribeCallResult, type ReadDeps, readAttachmentWith } from "./read-attachment.ts";
+import { type DescribeCallResult, NO_DESCRIBE_MSG, type ReadDeps, noDescribe, readAttachmentWith } from "./read-attachment.ts";
 import { PARSER_VERSION, type MaterialRow, materialState, parseColumns } from "./material-text.ts";
 import { ATTACH_LABEL, isAttachableName } from "./writer.ts";
 
@@ -46,6 +46,18 @@ test("이미지 첨부: kordoc은 안 부르고 그림 설명으로 글을 만�
   assert.equal(r.sha256.length, 64);
   assert.equal(calls.kordoc, 0);
   assert.deepEqual(calls.describe.map((c) => [c.kind, c.mime, c.name]), [["image", "image/jpeg", "현장 사진.JPG"]]);
+});
+
+test("AI에 보내지 않는 파일(noDescribe): 글 있는 문서는 kordoc으로 읽고, 이미지·스캔 PDF는 AI를 부르지 않고 보류 — 저장본은 다음 요청 때 다시 읽는 상태(끄면 읽음)", async () => {
+  const off = (o: Parameters<typeof deps>[0] = {}) => ({ ...deps(o).d, describe: noDescribe });
+  assert.equal((await readAttachmentWith(bytes(2000), "실적.hwpx", off())).status, "parsed");
+  for (const r of [await readAttachmentWith(bytes(2000), "현장 사진.JPG", off()), await readAttachmentWith(bytes(2000), "스캔.pdf", off({ kordoc: async () => ({ ok: true, markdown: "" }) }))]) {
+    assert.deepEqual([r.status, r.text, r.error, r.describe], ["pending", "", NO_DESCRIBE_MSG, undefined]);
+    assert.equal(r.sha256.length, 64);
+    const row = { id: "m", file_name: "a", storage_path: "p", bytes: 1, ...parseColumns(r) } as unknown as MaterialRow;
+    assert.deepEqual([row.parse_status, row.parsed_text, row.parse_error], ["pending", null, NO_DESCRIBE_MSG]);
+    assert.equal(materialState(row), "stale");
+  }
 });
 
 test("이미지가 API 한도(5MB)를 넘으면 모델을 안 부르고 실패", async () => {

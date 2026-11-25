@@ -78,6 +78,17 @@ export function evBuild(x: {
   return { known: evEngineKnown(evKnown({ files: x.files, ledgers, planSubject: x.unit.planSubject })), card: evCardJson(x.unit, ledgers) };
 }
 
+/**
+ * 다시 세기의 조립 — evBuild와 같되 「AI에 보내지 않음」으로 바꾼 근거 파일을 만들 때(prepareUnitDraft)처럼 뺌. excluded = 그 파일 id.
+ * null이면(그 칸을 읽지 못함) 던짐 — 다시 세기가 「없는 숫자 확인 불가」(막힘)로 받음
+ */
+export const evBuildWithout =
+  (excluded: ReadonlySet<string> | null) =>
+  (x: Parameters<typeof evBuild>[0]): ReturnType<typeof evBuild> => {
+    if (!excluded) throw new Error("「AI에 보내지 않음」 파일을 읽지 못함");
+    return evBuild(excluded.size ? { unit: x.unit, files: x.files.filter((f) => !excluded.has(f.id)), ledgers: x.ledgers } : x);
+  };
+
 /** 전년 자료 종류(④ 전년 보고서 ⑤ 전년 평가 결과 ⑥ 실사 질의응답 — 실사는 지난 평가 때 답변이라 그 값은 전년 이전 시점). 근거 칸과 관계없이 시점만 가름 */
 export const EV_PRIOR_DOC_TYPES: readonly number[] = [4, 5, 6];
 

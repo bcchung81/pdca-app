@@ -73,7 +73,7 @@ export interface ComposerState {
 }
 
 /** 여백 메모 열에 뜨는 코멘트 작성 카드 */
-export function Composer(props: { state: ComposerState; mode: "edit" | "ask"; card: LooseJson; onChange: (s: ComposerState) => void; onSend: () => void; onClose: () => void }) {
+export function Composer(props: { state: ComposerState; mode: "edit" | "ask"; card: LooseJson; /** 작성지원 창에서 뺀 카드 자료 수 */ excluded?: number; onChange: (s: ComposerState) => void; onSend: () => void; onClose: () => void }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const { state } = props;
@@ -166,6 +166,11 @@ export function Composer(props: { state: ComposerState; mode: "edit" | "ask"; ca
         aria-label="코멘트 내용"
         className="min-h-[68px] w-full resize-none rounded-[10px] bg-field px-3 py-2 text-ui leading-[1.55] text-ink outline-none focus:shadow-focus"
       />
+      {Boolean(props.excluded) && (
+        <p className="text-xs break-words text-warn" title="AI 작성지원 창의 「카드 자료」에서 뺀 파일은 이 요청에도 쓰이지 않습니다">
+          카드 자료 {props.excluded}건 뺌 — 작성지원 창에서 고른 대로
+        </p>
+      )}
       <div className="flex items-center gap-2">
         <span className="text-xs text-muted">5초 안에는 되돌릴 수 있습니다</span>
         <button type="button" disabled={!canSend} onClick={props.onSend} className={`ml-auto flex h-8 items-center gap-1.5 rounded-[10px] bg-navy px-3.5 text-xs font-bold text-white ${T.off}`}>
@@ -328,6 +333,7 @@ function Note(props: {
           {n.reply}
         </p>
       )}
+      {n.skipped && n.skipped.length > 0 && <p className="text-xs break-words text-warn">AI가 못 읽어 뺀 자료: {n.skipped.join(", ")}</p>}
       {n.error && <p role="alert" className="text-xs text-warn">{n.error}</p>}
       {n.status === "conflict" || n.status === "partial" ? (
         <p className="text-xs text-warn" title={`기다리는 동안 같은 곳을 고쳐 ${n.status === "partial" ? "일부만" : "카드에"} 반영하지 않았습니다. 아래 제안을 보고 직접 옮기거나 다시 보내 주세요.`}>

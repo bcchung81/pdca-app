@@ -74,6 +74,21 @@ export function safeExt(name: string): string {
   return m ? `.${m[1].toLowerCase()}` : "";
 }
 
+/**
+ * 보고서 추가자료 저장 경로가 올리기 시작 때 서버가 만든 모양인지: `{reports.id}/{randomUUID()}{safeExt}`(확장자는 영문 소문자·숫자 1~8자 또는 없음).
+ * 앞부분만 보면 `1/../2/…` 같은 경로로 다른 보고서의 파일을 이 보고서 자료로 등록할 수 있음(카드 자료 `isMaterialPath`와 같은 검사)
+ */
+export function isReportMaterialPath(reportId: number, path: string): boolean {
+  const head = `${reportId}/`;
+  return Number.isInteger(reportId) && reportId > 0 && path.startsWith(head) && /^[0-9a-f-]{36}(\.[a-z0-9]{1,8})?$/.test(path.slice(head.length));
+}
+
+/** 추가자료 지우기 잠금: 제출·승인한 보고서의 추가자료는 역할과 상관없이 지우지 못함(DB 정책과 같은 규칙) */
+export const REPORT_MATERIAL_LOCKED_MSG = "제출·승인한 보고서의 추가자료라 지울 수 없습니다 — 제출·승인을 풀면 지울 수 있습니다.";
+export function reportMaterialDeleteLocked(status: string): boolean {
+  return status === "submitted" || status === "approved";
+}
+
 /** 카드 계량지표 행 중 실제 지표만(원본 양식의 빈 자리표시 "-" 행 제외). i는 원래 행 위치(열쇠 아님 — 열쇠는 kpiKeyedRows) */
 export function kpiRowsOf(rows: unknown): Array<{ i: number; name: string; unit: string; target: string; prev: string }> {
   if (!Array.isArray(rows)) return [];

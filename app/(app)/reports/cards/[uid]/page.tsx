@@ -10,6 +10,7 @@ import { isMgmtCard } from "../../../../../lib/cards/mgmt-card.ts";
 import { returnTarget, safeReturn, withReturn } from "../../../../../lib/nav/return-to.ts";
 import { blockShapeCode, shapeMenu, shapeRules } from "../../../../../lib/reports/block-shape.ts";
 import { planMatch, readComposition } from "../../../../../lib/reports/composition.ts";
+import { draftFileChangeLabel, draftFileChanges } from "../../../../../lib/reports/draft-changed.ts";
 import { LENS_LABEL } from "../../../../../lib/reports/lens.ts";
 import { loadBizRefs } from "../../../../../lib/reports/mg-biz-queries.ts";
 import { readDraftSpec, recountFailed } from "../../../../../lib/reports/draft-recount.ts";
@@ -57,9 +58,9 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   // 경영관리 카드(2026-10-09 R3): 평가내용 → 대주제 → 절 — 구성안부터(바로 만들기 없음), 판면 어림·사업 조판 없음, 전년 절은 구성안이 평가내용으로 고름
   const mg = isMgmtCard(card.data);
   const year = Number(currentPeriod().slice(0, 4));
-  const { draft, report, matRows, sibs, outlineSort, locked, priorSections, lens, inspectionLabel, signed, reportMats, comments, edits } = await loadReportCardData(supabase, card, { year, staff, staffView });
+  const { draft, report, matRows, sibs, outlineSort, locked, priorSections, lens, inspectionLabel, signed, reportMats, comments, edits, described } = await loadReportCardData(supabase, card, { year, staff, staffView });
   const prior = priorChoices(card.data, priorSections);
-  const { cardFiles, reportFiles } = sourceFilesOf({ matRows, signed, report, reportMats }, card.id);
+  const { cardFiles, reportFiles } = sourceFilesOf({ matRows, signed, report, reportMats, described }, card.id);
 
   // 초안 모양 검사(2026-11-17 3차): 앱 밖에서 깨뜨린 초안(빈 행 객체·null·글이 아닌 칸·한도를 크게 넘는 글)은 그리지 않고 「없는 숫자 확인 불가」 — 화면은 초안 없이 뜸
   const { spec, issue: brokenSpec } = readDraftSpec(draft?.spec);
@@ -73,6 +74,9 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   ]);
   const biz = bizChoicesOf(bizRows, { spec, cardText: mg ? cardOutline(card.data as Record<string, unknown>) : "", unitId: card.eval_unit_id, linkIndex: mg ? mgLinkIndex() : [] });
   const bizStale = bizStaleLabel(bizStaleOf(spec, bizRows));
+  // 집필 뒤 첨부가 바뀜(지워진 근거 파일·초안 뒤 올린 파일 — 참고 등급 칩, 두 트랙 같은 부품)
+  const asNow = (f: (typeof cardFiles)[number]) => ({ id: f.id, name: f.fileName, createdAt: f.createdAt, attachable: f.attachable });
+  const changed = draftFileChangeLabel(draftFileChanges({ sources: spec?.sources, at: draft?.updated_at ? String(draft.updated_at) : null, card: cardFiles.map(asNow), report: reportFiles?.map(asNow) ?? null }));
   // 구성안(재료표·짜임 — 담당자가 보고 고친 뒤 승인하면 그 짜임대로 집필)
   const composition = readComposition(draft?.outline);
   const outlineModule = composition?.module ?? spec?.module ?? 1;
@@ -123,7 +127,7 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
       toolbar={
         <>
           <ReportFontNotice />
-          <ReportToolbar spec={spec} draft={draft} composition={composition} stale={stale} unknown={unknown} bizStale={bizStale} recountFail={recountFail} broken={Boolean(brokenSpec)} />
+          <ReportToolbar spec={spec} draft={draft} composition={composition} stale={stale} unknown={unknown} bizStale={bizStale} changed={changed} recountFail={recountFail} broken={Boolean(brokenSpec)} />
         </>
       }
       toolbarEnd={<ReportToolbarEnd uid={uid} spec={spec} canWrite={canWrite} />}

@@ -27,6 +27,8 @@ import { createClient } from "../../../lib/supabase/server.ts";
 // 카드 전용 자료(cards/materials-actions.ts)와 같은 흐름 — 서명 업로드(components/ui/file-drop.tsx) → 등록 때 kordoc으로 한 번 읽어 전체 글 저장(parseAndStore).
 // 모든 액션은 맨 앞에서 부서 화면 보기 쓰기를 막고(previewWriteBlocked) 평가담당·관리자만 받음(requireEvalManager — 성과관리팀은 보기만). 최종 판정은 RLS(is_eval_manager).
 // 자료 규칙(종류·근거·평가내용·경로)은 lib/evals/files.ts(순수, 화면과 같은 함수).
+// 「AI에 보내지 않음」(ai_excluded): 그림 설명(외부 AI 호출)도 하지 않고 숫자 근거를 켤 수 없음. 올릴 때 외부 AI 확인은 켠 파일에는 받지 않음(보내지 않으니 확인할 것이 없음) —
+// 대신 나중에 끄는 순간 받음(updateEvalMaterial aiAck — 확인 없이 올린 파일이 확인 없이 AI로 가지 않게).
 
 type Result = { ok: true } | { ok: false; message: string };
 const NO_RIGHT = "평가담당·관리자만 자료를 올리고 고칩니다.";
@@ -69,9 +71,11 @@ export interface EvalMaterialUpload extends EvalMaterialFields {
   bytes: number;
   /** 원본 / 스캔 — 스캔이면 근거를 켤 수 없음(이미지 파일은 늘 스캔) */
   scanned: boolean;
-  /** 민감도(일반 false / 민감 true) */
+  /** 민감도(일반 false / 민감 true) — 표시만, AI에는 그대로 씀 */
   sensitive: boolean;
-  /** 「이 파일의 글 전체가 외부 AI로 보내짐」을 확인함(P15) — 아니면 등록하지 않음 */
+  /** 「AI에 보내지 않음」 — 켜면 근거를 켤 수 없고 그림 설명도 만들지 않음 */
+  aiExcluded: boolean;
+  /** 「이 파일의 글 전체가 외부 AI로 보내짐」을 확인함(P15) — 아니면 등록하지 않음(aiExcluded면 보지 않음) */
   aiAck: boolean;
 }
 
@@ -85,14 +89,15 @@ export async function finishEvalMaterialUpload(input: EvalMaterialUpload): Promi
   if (!isEvalKind(kind) || !unitInKind(kind, unitId)) return { ok: false, message: "평가구분·지표가 올바르지 않습니다." };
   const me = await requireEvalManager(kind);
   if (!me) return { ok: false, message: NO_RIGHT };
-  if (input.aiAck !== true) return { ok: false, message: EVAL_AI_ACK_MSG };
+  const aiExcluded = input.aiExcluded === true;
+  if (!aiExcluded && input.aiAck !== true) return { ok: false, message: EVAL_AI_ACK_MSG };
   if (!isEvalMaterialPath(kind, unitId, input.path)) return { ok: false, message: "경로가 올바르지 않습니다." };
   const supabase = await createClient();
   const { found, target } = await targetOf(supabase, unitId);
   if (!found) return { ok: false, message: "지표를 찾을 수 없습니다." };
   const name = input.fileName.slice(0, 300);
   const scanned = isScannedFile(name, input.scanned === true);
-  const fields = checkEvalMaterialFields(input, { scanned, target });
+  const fields = checkEvalMaterialFields(input, { scanned, aiExcluded, target });
   if (!fields.ok) return { ok: false, message: fields.message };
   const { data, error } = await supabase
     .from("eval_materials")
@@ -105,6 +110,7 @@ export async function finishEvalMaterialUpload(input: EvalMaterialUpload): Promi
       bytes: input.bytes,
       scanned,
       sensitive: input.sensitive === true,
+      ai_excluded: aiExcluded,
       ...fields.value,
       created_by: me.id,
     })
@@ -115,37 +121,41 @@ export async function finishEvalMaterialUpload(input: EvalMaterialUpload): Promi
     return { ok: false, message: "목록에 등록하지 못했습니다." };
   }
   const id = String(data.id);
-  // 그림 설명은 이 사용자의 호출 기록·그림 설명 한도 안에서(넘으면 보류 — 요청 때 다시 읽음). 과제가 없어 기록의 card_id는 비움
-  const parsed = await parseAndStore(supabase, "eval_materials", { id, storage_path: input.path, file_name: name }, null);
+  // 그림 설명은 이 사용자의 호출 기록·그림 설명 한도 안에서(넘으면 보류 — 요청 때 다시 읽음). 과제가 없어 기록의 card_id는 비움.
+  // 「AI에 보내지 않음」은 kordoc으로만 읽고 이미지·스캔 문서는 보류(끄면 다음 요청 때 읽음)
+  const parsed = await parseAndStore(supabase, "eval_materials", { id, storage_path: input.path, file_name: name }, null, { describe: !aiExcluded });
   let evidenceOff: string | undefined;
   if (fields.value.is_evidence && parsed.status === "parsed" && isDescribedText(parsed.text)) {
     const off = await supabase.from("eval_materials").update({ is_evidence: false }).eq("id", id).select("id");
     if (off.error || !off.data?.length) console.error("finishEvalMaterialUpload 근거 끄기", off.error?.message ?? "0행"); // 요청 때 materialIsEvidence가 다시 막음
     evidenceOff = "스캔 문서로 읽혀(AI가 그림을 보고 적은 글) 숫자 근거를 껐습니다.";
   }
-  return { ok: true, id, ...(parsed.status !== "parsed" && parsed.sha256 ? { parseError: parsed.error ?? "읽지 못했습니다" } : {}), ...(evidenceOff ? { evidenceOff } : {}) };
+  return { ok: true, id, ...(parsed.status !== "parsed" && parsed.sha256 && !(aiExcluded && parsed.status === "pending") ? { parseError: parsed.error ?? "읽지 못했습니다" } : {}), ...(evidenceOff ? { evidenceOff } : {}) };
 }
 
 /**
- * 칸 고치기(종류·근거·평가내용·판·기준일) — 준 칸만 바꾸고 나머지는 지금 값. 종류를 근거가 안 되는 것으로 바꾸면 근거를 함께 끔(켜 달라고 했으면 거절).
+ * 칸 고치기(종류·근거·평가내용·판·기준일·AI에 보내지 않음) — 준 칸만 바꾸고 나머지는 지금 값. 종류를 근거가 안 되는 것으로 바꾸거나 「AI에 보내지 않음」을 켜면 근거를 함께 끔(켜 달라고 했으면 거절).
+ * 「AI에 보내지 않음」을 끌 때는 외부 AI 확인(aiAck)을 받음. 확정된 지표 초안의 근거 파일은 DB가 막음(0행)
  * kind = 그 자료의 평가구분(사용자 확인을 DB보다 먼저 하려고 받음 — 행의 평가구분과 다르면 「찾을 수 없음」)
  */
-export async function updateEvalMaterial(kind: string, id: string, patch: Partial<EvalMaterialFields>): Promise<Result> {
+export async function updateEvalMaterial(kind: string, id: string, patch: Partial<EvalMaterialFields> & { aiExcluded?: boolean; aiAck?: boolean }): Promise<Result> {
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   if (!isEvalKind(kind)) return { ok: false, message: "평가구분이 올바르지 않습니다." };
   if (!(await requireEvalManager(kind))) return { ok: false, message: NO_RIGHT };
   const supabase = await createClient();
-  const { data: row } = await supabase.from("eval_materials").select("id, kind, eval_unit_id, file_name, doc_type, is_evidence, eval_no, edition, as_of, scanned").eq("id", id).eq("kind", kind).maybeSingle();
+  const { data: row } = await supabase.from("eval_materials").select("id, kind, eval_unit_id, file_name, doc_type, is_evidence, eval_no, edition, as_of, scanned, ai_excluded").eq("id", id).eq("kind", kind).maybeSingle();
   if (!row) return { ok: false, message: "자료를 찾을 수 없습니다." };
   const { target } = await targetOf(supabase, row.eval_unit_id);
   const scanned = isScannedFile(row.file_name, row.scanned === true);
+  const aiExcluded = patch.aiExcluded === undefined ? row.ai_excluded === true : patch.aiExcluded === true;
+  if (row.ai_excluded === true && !aiExcluded && patch.aiAck !== true) return { ok: false, message: EVAL_AI_ACK_MSG };
   const docType = patch.docType ?? row.doc_type;
   let isEvidence = patch.isEvidence ?? row.is_evidence;
-  // 종류만 바꿨는데 그 종류가 근거가 될 수 없으면 근거를 끔(사람이 켜 달라고 한 게 아님)
-  if (patch.isEvidence === undefined && isEvidence) isEvidence = checkEvalMaterialFields({ docType, isEvidence: true, evalNo: 0, edition: "", asOf: null }, { scanned, target: null }).ok;
+  // 종류만 바꿨거나 「AI에 보내지 않음」을 켰는데 근거가 될 수 없으면 근거를 끔(사람이 켜 달라고 한 게 아님)
+  if (patch.isEvidence === undefined && isEvidence) isEvidence = checkEvalMaterialFields({ docType, isEvidence: true, evalNo: 0, edition: "", asOf: null }, { scanned, aiExcluded, target: null }).ok;
   const fields = checkEvalMaterialFields(
     { docType, isEvidence, evalNo: patch.evalNo ?? row.eval_no, edition: patch.edition ?? row.edition ?? "", asOf: patch.asOf !== undefined ? patch.asOf : row.as_of },
-    { scanned, target },
+    { scanned, aiExcluded, target },
   );
   if (!fields.ok) return { ok: false, message: fields.message };
   // 근거를 새로 켤 때는 읽은 글이 그림 설명(스캔 문서)인지도 봄
@@ -153,7 +163,7 @@ export async function updateEvalMaterial(kind: string, id: string, patch: Partia
     const { data: t } = await supabase.from("eval_materials").select("parsed_text").eq("id", id).maybeSingle();
     if (t?.parsed_text && isDescribedText(t.parsed_text)) return { ok: false, message: "스캔 문서로 읽힌 자료(AI가 그림을 보고 적은 글)는 숫자 근거로 쓰지 않습니다." };
   }
-  const { data, error } = await supabase.from("eval_materials").update(fields.value).eq("id", id).select("id");
+  const { data, error } = await supabase.from("eval_materials").update({ ...fields.value, ai_excluded: aiExcluded }).eq("id", id).select("id");
   if (error || !data?.length) {
     if (error) console.error("updateEvalMaterial", error.message);
     return { ok: false, message: "고치지 못했습니다." };

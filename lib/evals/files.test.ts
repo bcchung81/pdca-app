@@ -3,6 +3,7 @@ import test from "node:test";
 import { DESCRIBE_MARK } from "../ai/describe.ts";
 import { MATERIAL_MAX_BYTES, materialNameProblem } from "../cards/limits.ts";
 import {
+  AI_EXCLUDED_REASON,
   EVAL_DOC_TYPES,
   EVAL_DOC_TYPE_LABEL,
   EVAL_EDITION_MAX,
@@ -11,6 +12,8 @@ import {
   EVAL_MATERIAL_PATH,
   type EvalDocType,
   type EvalFileNote,
+  SENSITIVE_MEANING,
+  aiExcludedWarning,
   checkEvalMaterialFields,
   defaultEvidence,
   evalMaterialNameProblem,
@@ -23,7 +26,9 @@ import {
   isScannedFile,
   materialIsEvidence,
   materialSizes,
+  splitAiExcluded,
 } from "./files.ts";
+import { warningLevel } from "../reports/warning-levels.ts";
 import { EV_REQUEST_SECTIONS } from "./prompt-spec.ts";
 
 const U1 = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -168,4 +173,43 @@ test("재료 크기 어림: 지표마다 공통 + 그 지표 파일, 안 읽은 
     "SG-2": { common: 1000, unit: 0, total: 1000, unread: 2 },
     "SG-3": { common: 1000, unit: 0, total: 1000, unread: 1 },
   });
+});
+
+test("AI에 보내지 않음: 종류·스캔과 관계없이 근거를 켤 수 없고(이유 글), 끈 채로는 등록됨 — 안 켜면 예전 판정 그대로", () => {
+  for (const t of EVAL_DOC_TYPES) {
+    for (const scanned of [false, true]) {
+      assert.equal(evidenceAllowed(t, scanned, true), false, `${t} ${scanned}`);
+      assert.equal(evidenceAllowed(t, scanned, false), evidenceAllowed(t, scanned));
+      assert.equal(evidenceLockReason(t, scanned, false), evidenceLockReason(t, scanned));
+      const f = { docType: t, isEvidence: true, evalNo: 0, edition: "", asOf: null };
+      const on = checkEvalMaterialFields(f, { scanned, aiExcluded: true, target: null });
+      assert.ok(!on.ok && /AI에 보내지 않는 파일/.test(on.message));
+      assert.ok(checkEvalMaterialFields({ ...f, isEvidence: false }, { scanned, aiExcluded: true, target: null }).ok);
+    }
+  }
+  assert.equal(materialIsEvidence({ doc_type: 1, is_evidence: true, scanned: false, ai_excluded: true, parsed_text: "실적 120건" }), false, "DB 값이 어긋나도 근거 아님");
+  assert.equal(materialIsEvidence({ doc_type: 1, is_evidence: true, scanned: false, ai_excluded: false, parsed_text: "실적 120건" }), true);
+});
+
+test("AI에 보내지 않음: 가르기(순서 그대로 · 켠 파일이 없으면 받은 목록), 재료 크기에서 뺌(안 읽은 수에도), 초안 경고는 참고 등급", () => {
+  const rows = [{ id: "a", ai_excluded: false }, { id: "b", ai_excluded: true }, { id: "c" }, { id: "d", ai_excluded: null }];
+  assert.deepEqual(splitAiExcluded<{ id: string; ai_excluded?: boolean | null }>(rows), { use: [rows[0], rows[2], rows[3]], excluded: [rows[1]] });
+  const plain = [{ id: "a", ai_excluded: false }];
+  assert.deepEqual(splitAiExcluded(plain), { use: plain, excluded: [] });
+  const base = [
+    { eval_unit_id: null, parsed_chars: 1000 },
+    { eval_unit_id: "SG-1", parsed_chars: 200 },
+  ];
+  const off = [
+    { eval_unit_id: null, parsed_chars: 50, ai_excluded: true },
+    { eval_unit_id: "SG-1", parsed_chars: 70, ai_excluded: true },
+    { eval_unit_id: "SG-1", parsed_chars: null, ai_excluded: true },
+  ];
+  assert.deepEqual(materialSizes([...base, ...off], ["SG-1"]), materialSizes(base, ["SG-1"]));
+  assert.deepEqual(materialSizes(base.map((r) => ({ ...r, ai_excluded: false })), ["SG-1"]), materialSizes(base, ["SG-1"]));
+  const w = aiExcludedWarning(["가.pdf", "나.hwpx"]);
+  assert.match(w, /^재료: AI에 보내지 않는 파일 2건을 빼고 썼습니다 — 「가\.pdf」 · 「나\.hwpx」/);
+  assert.equal(warningLevel(w), "info");
+  assert.match(AI_EXCLUDED_REASON, /숫자 근거에 넣지 않고/);
+  assert.match(SENSITIVE_MEANING, /표시만/);
 });

@@ -110,7 +110,7 @@ if (withFiles) {
       const state = materialState(r);
       if (state === "failed") skipped.push(`「${r.file_name}」(${r.parse_error ?? "읽기 실패"})`);
       if (state !== "ready") console.log(`첨부 건너뜀(${kind === "card" ? "카드 전용" : "보고서 추가자료"}) 「${r.file_name}」 — ${state === "failed" ? `읽기 실패(${r.parse_error ?? "사유 없음"})` : "읽은 글이 아직 준비되지 않음"}`);
-      else files.push({ id: String(r.id), kind, name: r.file_name, text: r.parsed_text ?? "", ...fileRelation({ id: String(r.id), kind }, confirmed) });
+      else files.push({ id: String(r.id), kind, name: r.file_name, text: r.parsed_text ?? "", ...fileRelation({ id: String(r.id), kind, text: r.parsed_text ?? "" }, confirmed) });
     }
   }
   console.log(`첨부 ${files.length}건: ${files.map((f) => `[${f.kind === "card" ? "카드" : "보고서"}·${f.relation}] 「${f.name}」 ${f.text.length}자`).join(" · ") || "없음"} · 합계 ${files.reduce((n, f) => n + f.text.length, 0)}자`);
@@ -118,7 +118,7 @@ if (withFiles) {
 // --add-file: 이 컴퓨터의 파일을 앱이 올릴 때와 같은 읽기(kordoc — 이미지·스캔 PDF는 그림 설명)로 카드 전용 자료처럼 넣음(DB·버킷에 안 씀)
 for (const path of addPaths) {
   const doc = await readAttachment(new Uint8Array(readFileSync(path)), basename(path), "card");
-  files.push({ id: `local:${doc.name}`, kind: "card", name: doc.name, text: doc.text, relation: "card", numberEvidence: true });
+  files.push({ id: `local:${doc.name}`, kind: "card", name: doc.name, text: doc.text, ...fileRelation({ id: `local:${doc.name}`, kind: "card", text: doc.text }, new Set()) });
   console.log(`추가 자료 「${doc.name}」 ${doc.text.length}자(이 컴퓨터 파일 — 카드 전용 자료처럼)`);
 }
 const [prior, lens, kb, pages] = await Promise.all([loadMgPrior(db, card.eval_unit_id), loadLens(db, { id: card.id, evalUnitId: card.eval_unit_id, data: card.data }), loadCardBundle(db, { id: card.id, evalUnitId: card.eval_unit_id, data: card.data }, "report"), loadMgCardPages(db, card, year)]);
@@ -177,7 +177,7 @@ const bizRefs = bizIds.length ? await loadBizSmoke(bizIds) : [];
 const biz = bizIds.length ? bizMaterials(bizRefs) : null;
 if (biz) skipped.push(...bizMissing(bizIds, bizRefs));
 // AI에 넣는 첨부 = 이 카드 첨부 + 주요사업 자료(서버 mgAiFiles와 같은 순서). 도식 후보는 이 카드 첨부만
-const aiFiles: SmokeFile[] = [...files, ...(biz?.docs ?? []).map((d) => ({ id: d.id, kind: "card" as const, name: d.name, text: d.text, relation: d.relation, numberEvidence: true }))];
+const aiFiles: SmokeFile[] = [...files, ...(biz?.docs ?? []).map((d) => ({ id: d.id, kind: "card" as const, name: d.name, text: d.text, relation: d.relation, numberEvidence: d.numberEvidence }))];
 // 요청 글 첨부(예전 연기 시험처럼 이 카드 첨부는 이름·글만 — 주요사업 자료만 관계 문구가 달라 relation을 넘김)
 const reqFiles = aiFiles.map((f) => (f.relation === "biz" || f.relation === "biz-draft" ? { name: f.name, text: f.text, relation: f.relation } : { name: f.name, text: f.text }));
 // 숫자 근거·인용 대조(서버 prepareMgDraft와 같음 — 주요사업 초안 글은 그 초안의 없는 숫자를 가린 사본, 인용은 원문)·블록 요청 근거 글(원문)

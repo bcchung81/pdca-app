@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as nodeModule from "node:module";
 import { mock, test } from "node:test";
+import { describedText } from "../../../../lib/ai/describe.ts";
 
 type Resolve = (specifier: string, context: unknown) => { url: string };
 const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { resolve: (specifier: string, context: unknown, next: Resolve) => unknown }) => void };
@@ -53,7 +54,7 @@ const cardLoad = await import("./[uid]/load.ts");
 const outlineActions = await import("./outline-actions.ts");
 const editActions = await import("./edit-actions.ts");
 const { BIZ_ROW, MG_ROW, UNIT_C } = await import("../../../../lib/evals/fixtures/ev-dummy.ts");
-const { loadUnitRecountInputs } = await import("../../../../lib/reports/draft-recount-queries.ts");
+const { loadDraftKnown, loadUnitRecountInputs } = await import("../../../../lib/reports/draft-recount-queries.ts");
 const { evBuild } = await import("../../../../lib/evals/known.ts");
 
 type Row = Record<string, unknown>;
@@ -184,6 +185,31 @@ test("카드 열쇠(uuid): prepareDraft 결과가 이음매 전과 같음(주요
   if (process.env.SEAM_WRITE === "1") writeFileSync(SNAP, `${JSON.stringify(got, null, 1)}\n`);
   const want = JSON.parse(readFileSync(SNAP, "utf8"));
   assert.deepEqual(JSON.parse(JSON.stringify(got)), want);
+});
+
+test("카드 열쇠: 그림 설명 첨부(카드 전용·연결한 추가자료)의 숫자는 만들 때도 다시 셀 때도 근거가 아니고 관계는 그대로 — 글은 인용 대조에(2026-11-25)", async () => {
+  const tables = CARD_TABLES();
+  tables.card_materials.push({ ...mat("m-b2", "더미 현황판.png", describedText("더미 현황판 방문 4,321명", "image")), card_id: "card-b1" }, { ...mat("m-m2", "더미 스캔.pdf", describedText("더미 스캔 5,432건", "pdf")), card_id: "card-m1" });
+  tables.report_materials.push({ ...mat("r-b2", "더미 사진.png", describedText("더미 사진 6,543건", "image")), report_id: 11 });
+  tables.report_material_cards.push({ material_id: "r-b2", card_id: "card-b1", status: "confirmed" });
+  for (const c of [
+    { uid: BIZ_UID, card: BIZ_CARD, sources: { card: ["m-b1", "m-b2"], report: ["r-b1", "r-b2"] }, want: { "m-b1": ["card", true], "m-b2": ["card", false], "r-b1": ["matched", true], "r-b2": ["matched", false] }, nums: ["4,321", "6,543"] },
+    { uid: MG_UID, card: MG_CARD, sources: { card: ["m-m1", "m-m2"], report: [] }, want: { "m-m1": ["card", true], "m-m2": ["card", false] }, nums: ["5,432"] },
+  ]) {
+    const { db } = fakeDb(tables);
+    g.__seam = { me: ME, db, clients: 0 };
+    const p = await prep.prepareDraft(c.uid, c.sources);
+    assert.ok(p.ok, p.ok ? "" : p.message);
+    const rel = (files: ReadonlyArray<{ id?: string; relation?: string; numberEvidence?: boolean }>) => Object.fromEntries(files.map((f) => [f.id, [f.relation, f.numberEvidence]]));
+    assert.deepEqual(rel(p.files), c.want);
+    const spec = { version: 3, sources: p.files.map((f) => ({ kind: f.kind, id: f.id, name: f.name })), priorKeys: [] };
+    const again = await loadDraftKnown(db as never, c.card as never, spec as never, 2026);
+    assert.deepEqual(rel(again.files as never), c.want, "다시 셀 때 같은 판정");
+    for (const n of c.nums) {
+      assert.ok(!p.known.includes(n) && !again.known.includes(n), n);
+      assert.ok(p.quoteOnly.includes(n), n);
+    }
+  }
 });
 
 // ── 지표 열쇠(unit:<지표 id>) ─────────────────────────────────────────────────────────────

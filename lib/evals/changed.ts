@@ -10,8 +10,8 @@ export const CHANGED_HEAD = "재료 바뀜";
 
 /** 지금 값(읽기는 부르는 쪽) */
 export interface UnitNow {
-  /** 근거 목록에 있는 자료 파일 중 지금 있는 것(없으면 지워짐) — stamp = 읽은 판(prepare-unit.ts fileStamp) */
-  files: ReadonlyArray<{ id: string; name: string; stamp: string }>;
+  /** 근거 목록에 있는 자료 파일 중 지금 있는 것(없으면 지워짐) — stamp = 읽은 판(prepare-unit.ts fileStamp), aiExcluded = 지금 「AI에 보내지 않음」 */
+  files: ReadonlyArray<{ id: string; name: string; stamp: string; aiExcluded?: boolean }>;
   /** 지금 확정 매칭 원장(rpc eval_card_ledgers — 보관 과제는 안 옴) */
   ledgers: ReadonlyArray<{ id: string; taskNo: string; title: string; dataRev: number }>;
   /** 지금 설정 쪽수 */
@@ -25,7 +25,7 @@ const names = (xs: readonly string[]) => `${xs.slice(0, 5).join(" · ")}${xs.len
 const taskName = (l: { taskNo: string; title: string }) => `${l.taskNo} ${l.title.length > 24 ? `${l.title.slice(0, 24)}…` : l.title}`.trim();
 
 /**
- * 바뀐 재료 줄(갈래 순서: 지운 파일 → 다시 읽은 파일 → 원장 고침 → 매칭 빠짐 → 새 매칭 → 쪽수 → 평가구분 공통 지침 → 지표 지침). 바뀐 것이 없으면 빈 목록.
+ * 바뀐 재료 줄(갈래 순서: 지운 파일 → AI 제외로 바뀐 파일 → 다시 읽은 파일 → 원장 고침 → 매칭 빠짐 → 새 매칭 → 쪽수 → 평가구분 공통 지침 → 지표 지침). 바뀐 것이 없으면 빈 목록.
  * spec.ev가 없는 초안(근거 기록 전)은 대조하지 않음. 쓸 때 기록이 없는 칸(stamp·pages·guides)은 그 갈래를 건너뜀
  */
 export function changedLines(spec: ReportSectionSpec, now: UnitNow): string[] {
@@ -37,8 +37,10 @@ export function changedLines(spec: ReportSectionSpec, now: UnitNow): string[] {
   const saved = (spec.sources ?? []).filter((s) => s.kind === "eval");
   const fileNow = new Map(now.files.map((f) => [f.id, f]));
   const gone = saved.filter((s) => !fileNow.has(s.id));
-  const reread = saved.filter((s) => s.stamp !== undefined && fileNow.has(s.id) && fileNow.get(s.id)!.stamp !== s.stamp);
+  const excluded = saved.filter((s) => fileNow.get(s.id)?.aiExcluded === true);
+  const reread = saved.filter((s) => s.stamp !== undefined && fileNow.has(s.id) && !fileNow.get(s.id)!.aiExcluded && fileNow.get(s.id)!.stamp !== s.stamp);
   if (gone.length) line(`근거 파일 ${gone.length}건이 지워졌습니다 — ${names(gone.map((s) => `「${s.name}」`))}(다시 셀 때 그 파일의 숫자는 근거에서 빠짐).`);
+  if (excluded.length) line(`근거 파일 ${excluded.length}건이 AI 제외로 바뀌었습니다 — ${names(excluded.map((s) => `「${fileNow.get(s.id)!.name}」`))}(다음 요청에 넣지 않고, 다시 셀 때 그 파일의 숫자는 근거에서 빠짐).`);
   if (reread.length) line(`근거 파일 ${reread.length}건을 집필 뒤 다시 읽었습니다 — ${names(reread.map((s) => `「${fileNow.get(s.id)!.name}」`))}(읽은 글이 달라졌을 수 있음).`);
   // 매칭 원장
   const ledgerNow = new Map(now.ledgers.map((l) => [l.id, l]));

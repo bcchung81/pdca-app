@@ -8,7 +8,7 @@ import { dataText } from "../ai/envelope.ts";
 import { type Descriptions, type PromptSet, type PromptSpec, described, fillFrom } from "../prompts/template.ts";
 import { FIGURE_KINDS, FIGURE_POS, FIGURE_SIZES, type BlockKind, MG_BLOCK_KINDS, VARIANTS } from "./blocks.ts";
 import { type DiagramHint, type HintOptions, mgVarietyIssues } from "./diagram-hints.ts";
-import { COMPOSITION_LIMITS, type Composition, type CompositionEdit, FRAME_INPUT_SECTIONS, INSPECTION_INPUT_SECTIONS, MATERIAL_KINDS, type OutlineFile, PLAN_LAYOUTS, PLAN_SPANS, type PlanBlock, SPLIT_INPUT_SECTIONS, applyCompositionEdit, cleanMaterials, cleanPlanBlock, notNumberEvidence } from "./composition.ts";
+import { COMPOSITION_LIMITS, type Composition, type CompositionEdit, FRAME_INPUT_SECTIONS, INSPECTION_INPUT_SECTIONS, MATERIAL_KINDS, type OutlineFile, PLAN_LAYOUTS, PLAN_SPANS, type PlanBlock, SPLIT_INPUT_SECTIONS, applyCompositionEdit, cleanMaterials, cleanPlanBlock, notEvidenceKind, notNumberEvidence } from "./composition.ts";
 import { dropLoneSpans } from "./layout.ts";
 import { MG_MAIN_STORIES, MG_STORIES, type MgMainStory, type MgStory } from "./frameworks-mg.ts";
 import { matchName, shapeName, storyLabel } from "./frameworks.ts";
@@ -421,13 +421,17 @@ export function cleanMgComposition(out: MgOutlineOutput, hayKey: string, known: 
   }
   const cut = unlinkedConflicts(cleanConflicts(out.conflicts, hayKey, known), files);
   const conflicts = cut.conflicts;
-  // 평가구분 지표(첨부에 evRole)는 근거 아닌 지표 파일이라 「연결하면 근거」 안내가 틀림 — 문구만 다름(카드 경로 첨부에는 evRole이 없어 예전 문구)
-  if (cut.dropped)
+  // 평가구분 지표(첨부에 evRole)는 근거 아닌 지표 파일이라 「연결하면 근거」 안내가 틀림 — 문구만 다름(카드 경로 첨부에는 evRole이 없어 예전 문구).
+  // 그림 설명 글에서만 온 값도 연결해서 근거가 되지 않아 따로 셈(2026-11-25)
+  const unit = files.some((f) => f.evRole);
+  const drawn = unit ? 0 : cut.described;
+  if (cut.dropped > drawn)
     warnings.push(
-      files.some((f) => f.evRole)
+      unit
         ? `재료: 숫자 근거가 아닌 자료의 값을 쓸 값으로 고른 값 충돌 ${cut.dropped}건을 뺐습니다 — 그 값은 실적 근거로 쓰지 않습니다.`
-        : `재료: 이 과제에 연결하지 않은 같은 보고서 자료의 값을 쓸 값으로 고른 값 충돌 ${cut.dropped}건을 뺐습니다 — 그 자료를 이 과제에 연결하면 근거로 씁니다.`,
+        : `재료: 이 과제에 연결하지 않은 같은 보고서 자료의 값을 쓸 값으로 고른 값 충돌 ${cut.dropped - drawn}건을 뺐습니다 — 그 자료를 이 과제에 연결하면 근거로 씁니다.`,
     );
+  if (drawn) warnings.push(`재료: AI가 그림을 보고 적은 글의 값을 쓸 값으로 고른 값 충돌 ${drawn}건을 뺐습니다 — 숫자 근거가 아니니 원본 글이 있는 파일로 올리거나 원자료로 확인해 주세요.`);
   // 편람 항목 대응(B1): 항목표가 있을 때만 — AI 답 coverage 정리, 「자료 필요」 항목에 need 재료가 없으면 앱이 더함
   const coverage = ctx.items?.length ? cleanCoverage(out.coverage, ctx.items, keyAt, kept) : null;
   const added = coverage ? coverageNeeds(coverage, ctx.items!, materials) : [];
@@ -609,16 +613,19 @@ export function mgItemsPrompt(p: PromptSet, items: readonly MgItem[], ctx: { eva
 
 /**
  * 값 충돌 중 쓸 값(keep — 근거 원문 구절)이 숫자 근거가 아닌 첨부에서 온 것을 뺌: 그 구절이 숫자 근거가 아닌 첨부 글에만 있고 숫자 근거 첨부(card·matched)에는 없을 때.
- * 충돌에는 출처 칸이 없어 구절이 놓인 자료로 가림(값 대조 아님). 어느 첨부에도 없는 구절(카드·공통 지식)은 그대로
+ * 충돌에는 출처 칸이 없어 구절이 놓인 자료로 가림(값 대조 아님). 어느 첨부에도 없는 구절(카드·공통 지식)은 그대로. described = 뺀 것 중 그림 설명 글에만 있는 것
  */
-export function unlinkedConflicts<T extends { keep: string }>(conflicts: T[], files: readonly OutlineFile[]): { conflicts: T[]; dropped: number } {
-  if (!files.some(notNumberEvidence)) return { conflicts, dropped: 0 };
+export function unlinkedConflicts<T extends { keep: string }>(conflicts: T[], files: readonly OutlineFile[]): { conflicts: T[]; dropped: number; described: number } {
+  if (!files.some(notNumberEvidence)) return { conflicts, dropped: 0, described: 0 };
   const keys = files.map((f) => sourceKey(f.text ?? ""));
+  let described = 0;
   const kept = conflicts.filter((c) => {
     const at = files.map((_, i) => i).filter((i) => quoteFoundIn(keys[i], c.keep));
-    return !at.length || at.some((i) => !notNumberEvidence(files[i]));
+    if (!at.length || at.some((i) => !notNumberEvidence(files[i]))) return true;
+    if (at.every((i) => notEvidenceKind(files[i]) === "described")) described++;
+    return false;
   });
-  return { conflicts: kept, dropped: conflicts.length - kept.length };
+  return { conflicts: kept, dropped: conflicts.length - kept.length, described };
 }
 
 /** 지적 재료인지(재료 글·원문 구절에 지적 어휘 — mgFindingOpenIssue의 재료 기준과 같음) */

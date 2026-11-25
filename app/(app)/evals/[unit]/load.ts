@@ -2,11 +2,13 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EvalLedgerRow } from "../../../../lib/evals/match.ts";
-import { evBuild } from "../../../../lib/evals/known.ts";
+import { evBuildWithout } from "../../../../lib/evals/known.ts";
 import { evalLens } from "../../../../lib/evals/lens.ts";
 import type { UnitSettingsView } from "../../../../lib/evals/settings.ts";
 import type { LensRef } from "../../../../lib/reports/lens.ts";
+import { evSourceIds } from "../../../../lib/reports/draft-recount.ts";
 import type { UnitKnownBuild } from "../../../../lib/reports/draft-recount-queries.ts";
+import type { ReportSectionSpec } from "../../../../lib/reports/section.ts";
 import type { DraftRow, EditRow } from "../../reports/cards/[uid]/load.ts";
 import type { StoredMatch } from "../settings/match-model.ts";
 
@@ -59,5 +61,23 @@ export async function loadUnitLens(supabase: SupabaseClient, unit: UnitSettingsV
   }
 }
 
-/** 다시 세기의 숫자 근거 조립(만들 때와 같은 evBuild 하나 — 준비 함수도 같은 함수를 부름) */
-export const unitBuild: UnitKnownBuild = (x) => evBuild({ unit: x.unit, files: x.files, ledgers: x.ledgers });
+/**
+ * 다시 세기의 숫자 근거 조립(만들 때와 같은 evBuild 하나 — 준비 함수도 같은 함수를 부름). 초안이 쓴 파일 중 지금 「AI에 보내지 않음」인 것은 만들 때(prepareUnitDraft)처럼 뺌.
+ * 그 칸을 읽지 못하면 조립이 던져 「없는 숫자 확인 불가」(막힘). 던지지 않음
+ */
+export async function loadUnitBuild(supabase: SupabaseClient, spec: ReportSectionSpec): Promise<UnitKnownBuild> {
+  let excluded: Set<string> | null = new Set();
+  try {
+    const { files } = evSourceIds(spec);
+    if (files.length) {
+      const { data, error } = await supabase.from("eval_materials").select("id").eq("ai_excluded", true).in("id", files);
+      if (error) throw new Error(error.message);
+      excluded = new Set((data ?? []).map((r) => String(r.id)));
+    }
+  } catch (e) {
+    console.error("loadUnitBuild", e);
+    excluded = null;
+  }
+  const build = evBuildWithout(excluded);
+  return (x) => build({ unit: x.unit, files: x.files, ledgers: x.ledgers });
+}

@@ -133,9 +133,9 @@ const TABLE_WRITES = [
   "authenticated INSERT public.eval_unit_drafts",
   "authenticated UPDATE public.eval_unit_drafts",
   "authenticated DELETE public.eval_unit_drafts",
-  // 평가구분 자료 파일(20261123140000): 등록 칸만 넣고, 읽은 글 칸 + 평가담당이 고치는 표지 칸만 고치고(잠긴 근거 아님 + 표지), 지우기(잠긴 근거는 트리거가 거절)
-  "authenticated INSERT(as_of,bytes,created_by,doc_type,edition,eval_no,eval_unit_id,file_name,id,is_evidence,kind,mime_type,scanned,sensitive,storage_path,year) public.eval_materials",
-  "authenticated UPDATE(as_of,doc_type,edition,eval_no,is_evidence,parse_error,parse_status,parsed_at,parsed_chars,parsed_text,parser_version,scanned,sensitive,sha256) public.eval_materials",
+  // 평가구분 자료 파일(20261123140000 · ai_excluded 20261125200000): 등록 칸만 넣고, 읽은 글 칸 + 평가담당이 고치는 표지 칸만 고치고(잠긴 근거 아님 + 표지), 지우기(잠긴 근거는 트리거가 거절)
+  "authenticated INSERT(ai_excluded,as_of,bytes,created_by,doc_type,edition,eval_no,eval_unit_id,file_name,id,is_evidence,kind,mime_type,scanned,sensitive,storage_path,year) public.eval_materials",
+  "authenticated UPDATE(ai_excluded,as_of,doc_type,edition,eval_no,is_evidence,parse_error,parse_status,parsed_at,parsed_chars,parsed_text,parser_version,scanned,sensitive,sha256) public.eval_materials",
   "authenticated DELETE public.eval_materials",
   // 지표 단위 카드 밖 부분
   "authenticated INSERT public.eval_unit_report_parts",
@@ -356,6 +356,20 @@ test("비로그인은 공개 표를 읽지도 못하고 private 스키마도 못
   const readable = await rows<{ t: string }>("select c.relname as t from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind in ('r', 'v', 'm', 'p') and has_table_privilege('anon', c.oid, 'SELECT')");
   assert.deepEqual(readable, []);
   assert.equal((await rows<{ u: boolean }>("select has_schema_privilege('anon', 'private', 'USAGE') as u"))[0].u, false);
+});
+
+test("보고서 추가자료 잠금 판정(20261125201000): private.report_materials_locked는 로그인 사용자가 실행(행·객체 정책이 부름)·비로그인은 못 함, 지우기 정책 둘 다 맨 위 AND 항에 「잠기지 않음」", async () => {
+  const fn = await rows<{ definer: boolean; auth: boolean; anon: boolean }>(
+    "select p.prosecdef as definer, has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth, has_function_privilege('anon', p.oid, 'EXECUTE') as anon from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'report_materials_locked'",
+  );
+  assert.deepEqual(fn, [{ definer: true, auth: true, anon: false }]);
+  const policies = [...(await clientPolicies()), ...(await clientPolicies("storage"))].filter((p) => p.name === "report_materials_delete" || p.name === "report_materials_objects_delete");
+  assert.deepEqual(policies.map((p) => p.name).sort(), ["report_materials_delete", "report_materials_objects_delete"]);
+  for (const p of policies) {
+    const ands = topLevel(p.qual ?? "", "AND").map((x) => x.replace(/\s+/g, " "));
+    assert.ok(ands.some((x) => /^\(*not private\.report_materials_locked\(/i.test(x)), `${p.name}: ${p.qual}`);
+    assert.ok(ands.some((x) => /private\.can_edit_report_content\(/.test(x)), p.name);
+  }
 });
 
 // 금기 2(모든 테이블에 RLS)와 security definer 함수의 search_path 고정(QA Q4-01, 2026-11-22). 위 쓰기 목록은 읽기 권한을 안 보므로

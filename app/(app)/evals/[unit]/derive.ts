@@ -4,6 +4,7 @@
 import type { EvalMaterialItem } from "../../../../components/evals/file-row";
 import type { SourceFile } from "../../../../components/reports/draft-workbench";
 import type { MenuItem } from "../../../../components/reports/draft-workspace";
+import { AI_EXCLUDED_REASON } from "../../../../lib/evals/files.ts";
 import { type PageFormat, volumeScale } from "../../../../lib/evals/page-format.ts";
 import { UNIT_GUIDE } from "../../../../lib/evals/guide-view.ts";
 import { unitKey } from "../../../../lib/evals/subject.ts";
@@ -98,10 +99,11 @@ export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: strin
 
 /**
  * 근거 고르기 재료: 이 지표 자료 파일 → 「카드 전용 자료」 자리(cardFiles), 평가구분 공통 파일 → 「보고서 추가자료」 자리(reportFiles).
- * 요청에 보내는 근거 id는 두 갈래 모두 eval_materials.id(서버 prepare가 이 지표 + 공통만 받음 — 다른 지표 파일은 거절)
+ * 요청에 보내는 근거 id는 두 갈래 모두 eval_materials.id(서버 prepare가 이 지표 + 공통만 받음 — 다른 지표 파일은 거절).
+ * 「AI에 보내지 않음」 파일은 고를 수 없고 이유를 읽기 실패 자리(parseError)로 보임(서버도 뺌)
  */
 export function sourceFilesOfUnit(items: readonly EvalMaterialItem[], unitId: string): { cardFiles: SourceFile[]; reportFiles: SourceFile[] } {
-  const of = (m: EvalMaterialItem): SourceFile => ({ id: m.id, fileName: m.fileName, bytes: m.bytes, url: m.url, createdAt: m.createdAt, attachable: m.parseStatus !== "failed", parseError: m.parseError, chars: m.chars });
+  const of = (m: EvalMaterialItem): SourceFile => ({ id: m.id, fileName: m.fileName, bytes: m.bytes, url: m.url, createdAt: m.createdAt, attachable: !m.aiExcluded && m.parseStatus !== "failed", parseError: m.aiExcluded ? AI_EXCLUDED_REASON : m.parseError, chars: m.chars, ...(m.aiExcluded ? { aiExcluded: true } : {}) });
   return { cardFiles: items.filter((m) => m.unitId === unitId).map(of), reportFiles: items.filter((m) => m.unitId === null).map(of) };
 }
 

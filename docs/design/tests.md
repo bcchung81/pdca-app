@@ -552,6 +552,12 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `lib/db/migrations.test.ts` 「PostgREST 다대다 방지」(원본 없이 늘 돎) | 한 표가 `cards`·`eval_units`를 둘 다 외래키로 잇고 그 열들이 PK·unique에 함께 들면 PostgREST 묶어 읽기가 모호해져 /my·/cards·/dashboard 등이 깨짐(2026-11-23 운영 장애) — 모든 공개 표 대상, 매칭 표의 과제 참조는 트리거(`20261123150000`) |
 | `lib/evals/engine.test.ts` 「보강 목표(evFillVolume)」 | 지표 초안 보강 목표가 「자료 필요」 평가내용 몫까지 잡혀 규정을 넘은 절을 더 늘리던 회귀(2026-11-24 표본 SG-3) — 목표 = 절 있는 평가내용 쪽 합, 규정 넘은 평가내용은 hold |
 | `lib/evals/engine.test.ts` 「보강 평가내용별 부족」·`lib/reports/mg-fill.test.ts` 「고르기 lack」·「라운드 lack」·「받기(평가구분)」(2026-11-25) | 다른 평가내용이 넘쳐 전체가 차면 모자란 평가내용(−25% 밖)이 보강되지 않던 것 — `lack`을 내는 조건·절 열쇠별 mm, 그 절 블록이 몫을 받고 다른 절은 안 뽑힘, 전체도 부족하면 먼저 받고 남은 분량이 안 겹침, 절이 많아도 shareMin 이상으로 모음, 전체는 차고 lack만 남은 라운드 2회까지, 125% 넘는 판 거절 · 분량 함수가 없으면(경영관리) 고르기·몫·받기 그대로 · 앱이 뺀 데이터 블록을 되살린 뒤 「21블록 중 21블록만」 경고가 남던 것 |
+| `lib/reports/draft-changed.test.ts` | 집필 뒤 첨부가 바뀜 칩(순수): 지워진 근거 파일·초안 뒤 올라온 파일(시각·읽기 가능·근거 목록), 보고서를 못 읽으면 안 견줌, 문구 앞 5개·참고 등급 |
+| `lib/reports/material-match.test.ts`·`draft-recount.test.ts`·`subject-seam.test.ts`(2026-11-25) | 그림 설명 글의 숫자 불인정(카드·연결·주요사업 붙임), 만들 때 = 다시 셀 때, 없는 숫자에 연결 안내·해당 없으면 경고 바이트 동일 |
+| `lib/reports/model.test.ts`(2026-11-25) | 추가자료 저장 경로 전체 모양 검사(`..`·다른 보고서·한글 확장자 거절), 제출·승인 지우기 잠금 |
+| `lib/ai/comments.test.ts`(2026-11-25) | 드래그 AI 수정이 받는 뺀 자료 id 정리(글자열·중복·상한), 옛 결과(못 읽은 자료 칸 없음) 읽기 |
+| `app/(app)/evals/ai-excluded.test.ts` | 평가구분 「AI에 보내지 않음」 서버 경로: 올리기·고치기(그림 설명 0건·확인·근거 거절), 요청·근거에서 빠짐과 경고, 켠 파일이 없으면 같음, 다시 세기·재료 바뀜(칸을 못 읽으면 막힘) |
+| `lib/db/migrations.test.ts`(`20261125200000`·`20261125201000`) | `ai_excluded` 역할·표지·check·확정 잠금 / 추가자료 지우기 역할 × 보고서 상태(행·객체·연쇄·서비스 키) |
 | `lib/evals/page-format.test.ts` 「판형(위 15·머리말 15) → 개조식 원고 → 다시 읽기」 | kordoc 머리말 12.7mm 이중 계산(본문 42.7mm 시작) 회귀 · 본문 = `gongmunBodyMm` = `volumeScale` 가정 |
 | `lib/reports/mg-outline.test.ts` 「대주제 더함·빠짐(mgThemeIssues)」 | 평가구분 지표 구성안·초안이 설정 대주제를 더하거나 빠뜨려도 경고 없던 회귀 · 카드 경로 불변 |
 | `lib/evals/materials.test.ts`(evRole) | 근거 아닌 지표 파일 출처 수치에 「연결하면 근거」 안내가 붙던 회귀, planSubject 계획 파일은 「자료 필요」로 가리지 않음, 카드 경로 문구 불변 |

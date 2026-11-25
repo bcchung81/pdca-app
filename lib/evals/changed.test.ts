@@ -69,6 +69,15 @@ test("재료 바뀜: 같은 과제 id가 근거에 두 번 있어도 한 번만 
   assert.deepEqual(changedLines(dup, { ...same, ledgers }), ["재료 바뀜: 집필 뒤 새로 확정한 매칭 과제 6건이 초안에 없습니다 — 1-가 더미 · 2-가 더미 · 3-가 더미 · 4-가 더미 · 5-가 더미 외 1건."]);
 });
 
+test("재료 바뀜: 근거 파일을 AI 제외로 바꾸면 지움과 구분한 한 줄(다시 읽음 줄에는 넣지 않음), 지운 파일 줄 다음 · 안 바꾸면 알림 없음", () => {
+  const files = [{ id: "f1", name: "더미 결과(이름 바꿈).hwpx", stamp: "v2#120", aiExcluded: true }];
+  assert.deepEqual(changedLines(spec(), { ...same, files }), [
+    "재료 바뀜: 근거 파일 1건이 지워졌습니다 — 「더미 공통.pdf」(다시 셀 때 그 파일의 숫자는 근거에서 빠짐).",
+    "재료 바뀜: 근거 파일 1건이 AI 제외로 바뀌었습니다 — 「더미 결과(이름 바꿈).hwpx」(다음 요청에 넣지 않고, 다시 셀 때 그 파일의 숫자는 근거에서 빠짐).",
+  ]);
+  assert.deepEqual(changedLines(spec(), { ...same, files: same.files.map((f) => ({ ...f, aiExcluded: false })) }), []);
+});
+
 test("재료 바뀜: 참고 등급(초안을 막지 않음)", () => {
   assert.equal(warningLevel(`${CHANGED_HEAD}: 지표 작성 지침이 집필 뒤 바뀌었습니다.`), "info");
 });

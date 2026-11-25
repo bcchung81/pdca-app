@@ -1,5 +1,7 @@
 // 보고서 추가자료 ↔ 과제 연결의 순수 규칙(참고자료 3단계, docs/plan/참고자료-3단계-구현계획.md P3 · 3-5 재정의 — 삭제, git 이력 c7dfa69): 화면의 첫 선택, 저장 계획, 자료의 관계.
-// 어느 과제 자료인지는 사람이 고른다(AI가 미리 분석하지 않음). 숫자 근거는 사람이 확정한 연결만 인정한다. 파일 이름에 과제번호가 있으면 화면이 미리 체크해 줄 뿐 저장 전에는 숫자 근거가 아님. 입출력 없음.
+// 어느 과제 자료인지는 사람이 고른다(AI가 미리 분석하지 않음). 숫자 근거는 사람이 확정한 연결만 인정하고, AI가 그림·스캔을 보고 적은 글(그림 설명)은 인정하지 않는다. 파일 이름에 과제번호가 있으면 화면이 미리 체크해 줄 뿐 저장 전에는 숫자 근거가 아님. 입출력 없음.
+
+import { isDescribedText } from "../ai/describe.ts";
 
 /** report_material_cards 한 행(화면·서버 공용). 지금 만드는 것은 사람이 확정한 행(status = confirmed)뿐 */
 export interface MaterialMatch {
@@ -66,9 +68,12 @@ export type FileRelation = "card" | "matched" | "same-report";
 
 /**
  * 경평 초안에 넣는 자료가 이 과제와 맺는 관계와 숫자 근거 인정 여부.
- * 카드 전용 자료는 그 과제 자료라 늘 인정, 보고서 추가자료는 이 과제에 확정한 연결이 있을 때만 인정(없으면 같은 보고서 자료 — 넣되 숫자 근거 아님)
+ * 카드 전용 자료는 그 과제 자료라 인정, 보고서 추가자료는 이 과제에 확정한 연결이 있을 때만 인정(없으면 같은 보고서 자료 — 넣되 숫자 근거 아님).
+ * 읽은 글이 그림 설명(AI가 이미지·스캔을 보고 적은 글 — lib/ai/describe.ts)이면 관계는 그대로 두고 숫자 근거로만 인정하지 않음(평가구분 lib/evals/files.ts materialIsEvidence와 같게, 2026-11-25).
+ * 만들 때(draft-prepare.ts)와 다시 셀 때(draft-recount-queries.ts)가 이 함수 하나를 씀
  */
-export function fileRelation(doc: { id: string; kind: "card" | "report" }, confirmed: ReadonlySet<string>): { relation: FileRelation; numberEvidence: boolean } {
-  if (doc.kind === "card") return { relation: "card", numberEvidence: true };
-  return confirmed.has(doc.id) ? { relation: "matched", numberEvidence: true } : { relation: "same-report", numberEvidence: false };
+export function fileRelation(doc: { id: string; kind: "card" | "report"; text: string }, confirmed: ReadonlySet<string>): { relation: FileRelation; numberEvidence: boolean } {
+  const read = !isDescribedText(doc.text);
+  if (doc.kind === "card") return { relation: "card", numberEvidence: read };
+  return confirmed.has(doc.id) ? { relation: "matched", numberEvidence: read } : { relation: "same-report", numberEvidence: false };
 }

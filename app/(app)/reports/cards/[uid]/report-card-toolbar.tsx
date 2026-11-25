@@ -20,6 +20,7 @@ export function ReportToolbar({
   stale,
   unknown,
   bizStale,
+  changed,
   recountFail,
   broken,
   unit = false,
@@ -30,6 +31,8 @@ export function ReportToolbar({
   stale: boolean;
   unknown: string[];
   bizStale?: { text: string; title: string } | null;
+  /** 집필 뒤 첨부가 바뀜(lib/reports/draft-changed.ts — 참고 등급, 카드 초안만) */
+  changed?: { text: string; title: string } | null;
   /** 없는 숫자를 다시 세지 못한 까닭(lib/reports/draft-recount.ts) — 있으면 막힘 표지를 맨 앞에 */
   recountFail?: string | null;
   /** 저장된 초안이 모양 검사에 걸려 그리지 않음 */
@@ -81,6 +84,7 @@ export function ReportToolbar({
           {bizStale.text}
         </Tag>
       )}
+      {changed && <Tag title={changed.title}>{changed.text}</Tag>}
       {unknown.length > 0 && (
         <Tag tone="warn" title={`미리보기의 붉은 점선: ${unknown.join(", ")}`}>
           근거에 없는 숫자 {unknown.length}

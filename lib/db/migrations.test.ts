@@ -4084,6 +4084,119 @@ test("평가구분 자료 파일(eval_materials — 20261123140000): 그 평가�
   });
 });
 
+test("평가구분 자료 「AI에 보내지 않음」(ai_excluded — 20261125200000): 기본 false, 그 평가구분 평가담당·관리자만 넣고 고침(성과관리팀·다른 평가구분·부서 담당자는 못 함), 표지 없으면 거절, 숫자 근거와 함께 켜지 못함(check), 확정된 지표 초안의 근거 파일은 누구도 못 켜고 풀면 켬", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalDrafts(async () => {
+    await grantEval("동반성장", "inspector");
+    await grantEval("기관장평가", "license");
+    const ins = (who: keyof typeof users, n: number, o: { excluded?: boolean; evidence?: boolean; mark?: string | null } = {}) =>
+      as(
+        who,
+        () =>
+          db.query<{ id: string }>(
+            "insert into public.eval_materials (kind, year, eval_unit_id, storage_path, file_name, doc_type, is_evidence, ai_excluded) values ('동반성장', 2026, 'SG-91', $1, 'a.pdf', 1, $2, $3) returning id",
+            [evPath("sg/SG-91", n), o.evidence ?? false, o.excluded ?? true],
+          ),
+        o.mark === undefined ? TEST_WRITE_KEY : o.mark,
+      ).then((r) => r.rows[0].id);
+    const set = (who: keyof typeof users, id: string, v: boolean, mark: string | null = TEST_WRITE_KEY) => as(who, () => db.query("update public.eval_materials set ai_excluded = $2 where id = $1", [id, v]), mark).then((r) => r.affectedRows ?? 0);
+    const get = async (id: string) => (await db.query<{ v: boolean }>("select ai_excluded as v from public.eval_materials where id = $1", [id])).rows[0].v;
+    // 넣기
+    const own = await ins("inspector", 71);
+    assert.equal(await get(own), true);
+    await ins("admin", 72);
+    for (const who of ["pmo", "license"] as const) await rejects(() => ins(who, 73), /row-level security/);
+    for (const mark of [null, "", "wrong"]) await rejects(() => ins("inspector", 74, { mark }), /row-level security/);
+    await rejects(() => ins("inspector", 75, { evidence: true }), /eval_materials_ai_excluded/);
+    const f = (await db.query<{ id: string; v: boolean }>("insert into public.eval_materials (kind, year, eval_unit_id, storage_path, file_name, doc_type, is_evidence) values ('동반성장', 2026, 'SG-91', $1, 'b.pdf', 1, true) returning id, ai_excluded as v", [evPath("sg/SG-91", 76)])).rows[0];
+    assert.equal(f.v, false, "기본은 AI에 보냄(옛 코드의 넣기도 그대로)");
+    // 고치기
+    for (const who of ["inspector", "admin"] as const) await rejects(() => set(who, f.id, true), /eval_materials_ai_excluded/);
+    await rejects(() => db.query("update public.eval_materials set ai_excluded = true where id = $1", [f.id]), /eval_materials_ai_excluded/);
+    assert.equal(await set("pmo", own, false), 0, "성과관리팀은 보기만");
+    assert.equal(await set("license", own, false), 0, "다른 평가구분 평가담당");
+    for (const mark of [null, "", "wrong"]) await rejects(() => set("inspector", own, false, mark), /row-level security/);
+    assert.equal(await get(own), true);
+    assert.equal((await as("inspector", () => db.query("update public.eval_materials set ai_excluded = true, is_evidence = false where id = $1", [f.id]))).affectedRows, 1, "근거를 함께 끄면 켬");
+    assert.equal(await set("inspector", f.id, false), 1);
+    assert.equal(await set("admin", f.id, false), 1, "관리자");
+    await db.query("delete from public.eval_managers where user_id = $1 and kind = '기관장평가'", [users.license]);
+    assert.equal(await set("license", own, false), 0, "평가담당이 아닌 부서 담당자");
+    await rejects(() => ins("license", 77), /row-level security/);
+    // 확정한 지표의 근거 파일: 켜고 끄기도 잠김(근거가 아닌 파일은 됨), 풀면 다시 됨
+    await db.query("insert into public.eval_unit_drafts (eval_unit_id, year, spec) values ('SG-91', 2026, $1::jsonb)", [JSON.stringify({ version: 3, blocks: [], sources: [{ kind: "eval", id: f.id, name: "b.pdf" }] })]);
+    await as("inspector", () => db.query("select public.eval_unit_confirm('SG-91', 2026, true)"));
+    for (const who of ["inspector", "admin"] as const) assert.equal(await set(who, f.id, true), 0, `${who}: 확정본 근거`);
+    assert.equal(await get(f.id), false);
+    assert.equal(await set("inspector", own, false), 1, "확정본 근거가 아닌 파일");
+    await as("admin", () => db.query("select public.eval_unit_confirm('SG-91', 2026, false)"));
+    assert.equal(await set("inspector", f.id, true), 1);
+  });
+});
+
+test("보고서 추가자료 잠금(20261125201000): 작성 전·작성 중은 팀·성과관리팀·관리자가 지우고, 제출·승인은 부서·성과관리팀·관리자 누구도 행·저장소 객체를 못 지움, 되돌리면 다시 지움 — 남의 부서·표지 없음은 늘 거절, 보고서 삭제(연쇄)·서비스 키는 막지 않음", { skip: NO_SEED_CARDS }, async () => {
+  await withReportFixture(async ({ mine }) => {
+    const objs: string[] = [];
+    let n = 0;
+    const add = async (report: number) => {
+      const path = `${report}/lock-${++n}.pdf`;
+      const id = (await db.query<{ id: string }>("insert into public.report_materials (report_id, storage_path, file_name, uploaded_by) values ($1, $2, 'a.pdf', $3) returning id", [report, path, users.inspector])).rows[0].id;
+      await db.query("insert into storage.objects (bucket_id, name) values ('report-materials', $1)", [path]);
+      objs.push(path);
+      return { id, path };
+    };
+    const delRow = (who: keyof typeof users, id: string, mark: string | null = TEST_WRITE_KEY) => as(who, () => db.query("delete from public.report_materials where id = $1", [id]), mark).then((r) => r.affectedRows ?? 0);
+    const delObj = (who: keyof typeof users, path: string, mark: string | null = TEST_WRITE_KEY) => as(who, () => db.query("delete from storage.objects where bucket_id = 'report-materials' and name = $1", [path]), mark).then((r) => r.affectedRows ?? 0);
+    const locked = async () => (await db.query<{ l: boolean }>("select private.report_materials_locked($1) as l", [mine])).rows[0].l;
+    const status = (s: string) => db.query("update public.reports set status = $2 where id = $1", [mine, s]);
+    try {
+      // 다른 부서 담당자(license)는 어느 상태에서도 0행
+      const cases: Array<[string, boolean, Array<keyof typeof users>]> = [
+        ["preparing", false, ["inspector", "pmo", "admin"]],
+        ["drafting", false, ["inspector", "pmo", "admin"]],
+        ["submitted", true, []],
+        ["approved", true, []],
+      ];
+      for (const [s, lock, can] of cases) {
+        await status(s);
+        assert.equal(await locked(), lock, s);
+        for (const who of ["inspector", "license", "pmo", "admin"] as const) {
+          const m = await add(mine);
+          const want = can.includes(who) ? 1 : 0;
+          for (const mark of [null, "wrong"]) assert.deepEqual([await delRow(who, m.id, mark), await delObj(who, m.path, mark)], [0, 0], `${s} ${who} 표지 없음`);
+          assert.equal(await delObj(who, m.path), want, `${s} ${who} 파일`);
+          assert.equal(await delRow(who, m.id), want, `${s} ${who} 행`);
+        }
+      }
+      // 작성 중으로 되돌리면(승인 취소) 다시 지움
+      await status("drafting");
+      const back = await add(mine);
+      assert.deepEqual([await delObj("inspector", back.path), await delRow("inspector", back.id)], [1, 1]);
+      // 제출·승인이어도 읽은 글 고치기(서버가 채움)·읽기는 그대로, 서비스 키·보고서 연쇄 삭제는 막지 않음
+      await status("approved");
+      const keep = await add(mine);
+      assert.equal(await as("pmo", () => count("select 1 from public.report_materials where id = $1", [keep.id])), 1);
+      await db.exec("set role service_role");
+      try {
+        assert.equal((await db.query("delete from public.report_materials where id = $1", [keep.id])).affectedRows, 1, "서비스 키");
+      } finally {
+        await db.exec("reset role");
+      }
+      const team = await teamId("검사기획팀");
+      const r2 = (await db.query<{ id: number }>("insert into public.reports (eval_unit_id, year, team_id, status) values ('BZ-1', 2037, $1, 'preparing') returning id", [team])).rows[0].id;
+      const c = await add(r2);
+      await db.query("update public.reports set status = 'approved' where id = $1", [r2]);
+      await db.query("delete from public.reports where id = $1", [r2]);
+      assert.equal(await count("select 1 from public.report_materials where id = $1", [c.id]), 0, "보고서를 지우면 추가자료 행도 연쇄로 지워짐");
+      // 경로에 보고서 번호가 없는 객체(꼴이 틀림)는 판정이 null — 지우지 못함
+      await db.query("insert into storage.objects (bucket_id, name) values ('report-materials', 'x/lock.pdf')");
+      objs.push("x/lock.pdf");
+      assert.equal(await delObj("license", "x/lock.pdf"), 0);
+    } finally {
+      await db.query("delete from storage.objects where bucket_id = 'report-materials' and name = any($1)", [objs]);
+    }
+  });
+});
+
 test("평가구분 확정본 근거 파일 잠금(20261123140000 — D6): 확정된 지표 초안의 spec.sources·outline.sources에 든 자료는 평가담당·관리자·직접 연결·서비스 키 누구도 지우지 못하고(행 — 트리거, 저장소 객체 — 정책) 읽은 글·표지 칸도 못 고침, 공통 자료도 같음, 근거가 아닌 자료·확정 전 초안의 근거는 지움, 확정을 풀면 다시 지움", { skip: NO_SEED_CARDS }, async () => {
   await withEvalDrafts(async () => {
     await grantEval("동반성장", "inspector");

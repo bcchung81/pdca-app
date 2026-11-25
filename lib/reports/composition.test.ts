@@ -47,6 +47,7 @@ import { canonicalBlock } from "./fit.ts";
 import { BIZ_ONLY_SHAPES, cellRange, storyLabel } from "./frameworks.ts";
 import { evidenceOf } from "./section.ts";
 import { warningLevel } from "./warning-levels.ts";
+import { describedText } from "../ai/describe.ts";
 import { BIZ_TRACK } from "../tracks/index.ts";
 import { reportDraftPrompts } from "../prompts/sets.ts";
 import { NO_SEED_CARDS, seedCards } from "../testing/originals.ts";
@@ -954,6 +955,37 @@ test("citedFiles: 「첨부 N」(나열 포함)과 자료 이름(띄어쓰기·�
   assert.deepEqual(citedFiles("첨부 9", UNLINKED_FILES), [], "없는 번호는 버림");
   assert.deepEqual(citedFiles("첨부 가상참고 자료 / 카드 kpi.rows.2", UNLINKED_FILES), [1], "이름은 띄어쓰기를 걷고 견줌");
   assert.deepEqual(citedFiles("카드 kpi.rows.0", UNLINKED_FILES), []);
+});
+
+test("cleanComposition: 그림 설명 글을 출처로 든 수치 재료는 「연결하면 근거」가 아니라 「AI가 그림을 보고 적은 글」 안내로 자료 필요(카드 전용·연결 확정·추가자료 모두) — 연결 안 한 자료를 함께 들면 까닭을 나란히(2026-11-25)", () => {
+  const files: OutlineFile[] = [
+    ...UNLINKED_FILES,
+    { name: "가상 현황판.png", text: describedText("가상 지표 V 참여 512명", "image"), relation: "card", numberEvidence: false },
+    { name: "가상 스캔 공문.pdf", text: describedText("가상 지표 U 613건", "pdf"), relation: "same-report", numberEvidence: false },
+  ];
+  const out = outBase({
+    materials: [
+      mat("m1", "figure", "첨부 4 가상 현황판", "가상 지표 V 참여 512명"),
+      mat("m2", "figure", "첨부 5", "가상 지표 U 613건"),
+      mat("m3", "figure", "첨부 2·4", "가상 지표 Y 81.3%·V 512명"),
+      mat("m4", "figure", "첨부 1", "가상 지표 X 실적 7건(’26.10 기준)"),
+      mat("m5", "figure", "첨부 2", "가상 지표 Y 단축률 81.3%"),
+    ],
+  });
+  const { hayKey, known } = evidenceOf({}, files.map((f) => f.text).join("\n"));
+  const { composition: c, warnings } = cleanComposition(out, hayKey, known, files);
+  const text = (id: string) => c.materials.find((m) => m.id === id)!.text;
+  const WHY = "AI가 그림을 보고 적은 글이라 숫자 근거가 아님(원본 글이 있는 파일로 올리거나 원자료로 확인)";
+  assert.equal(text("m1"), `「가상 현황판」 — ${WHY}: 가상 지표 V 참여 □명`);
+  assert.equal(text("m2"), `「가상 스캔 공문」 — ${WHY}: 가상 지표 U □건`, "연결하지 않은 자료라도 그림 설명이면 연결 안내를 안 함");
+  assert.ok(text("m3").startsWith("「가상 참고자료」 — 이 과제에 연결하면 근거로 씀") && text("m3").includes(` / 「가상 현황판」 — ${WHY}`) && !/81\.3|512/.test(text("m3")), text("m3"));
+  assert.deepEqual(c.materials.map((m) => m.kind), ["need", "need", "need", "figure", "need"]);
+  const w = warnings.find((x) => x.includes("AI가 그림을 보고 적은 글"))!;
+  assert.equal(
+    w,
+    "재료: 이 과제에 연결하지 않은 같은 보고서 자료(「가상 참고자료」)를 출처로 든 수치 재료 2개(m3·m5)를 「자료 필요」로 바꿨습니다 — 그 자료를 이 과제에 연결하면 근거로 씁니다. 재료: AI가 그림을 보고 적은 글(「가상 현황판」·「가상 스캔 공문」)을 출처로 든 수치 재료 3개(m1·m2·m3)를 「자료 필요」로 바꿨습니다 — 숫자 근거가 아니니 원본 글이 있는 파일로 올리거나 원자료로 확인해 주세요.",
+  );
+  assert.equal(warningLevel(w), "info", "참고 등급");
 });
 
 test("cleanComposition: 연결하지 않은 같은 보고서 자료를 출처로 든 수치 재료는 「자료 필요」(값은 □)로 바꾸고 「재료:」 참고 경고 — 카드·연결 확정 첨부·카드 칸·공통 지식 출처는 그대로", () => {

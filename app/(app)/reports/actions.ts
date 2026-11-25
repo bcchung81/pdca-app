@@ -5,8 +5,9 @@ import { revalidatePath } from "next/cache";
 import { parseAndStore } from "../../../lib/ai/attachments.ts";
 import { requireAtLeast, requireUser } from "../../../lib/auth/dal.ts";
 import { PREVIEW_WRITE_MSG, previewWriteBlocked } from "../../../lib/auth/preview.ts";
+import { materialNameProblem } from "../../../lib/cards/limits.ts";
 import { type MaterialMatch, planMaterialSelection } from "../../../lib/reports/material-match.ts";
-import { COMMENT_KINDS, type ReportStatus, canMove, cleanBlocks, needsReturnMemo, reportsToStart, safeExt } from "../../../lib/reports/model.ts";
+import { COMMENT_KINDS, type ReportStatus, canMove, cleanBlocks, isReportMaterialPath, needsReturnMemo, REPORT_MATERIAL_LOCKED_MSG, reportMaterialDeleteLocked, reportsToStart, safeExt } from "../../../lib/reports/model.ts";
 import { buildOutline, isPageStep } from "../../../lib/reports/outline.ts";
 import { buildMgOutline } from "../../../lib/reports/mg-page-plan.ts";
 import { loadMgPageRefs } from "../../../lib/reports/mg-queries.ts";
@@ -142,6 +143,8 @@ export async function startMaterialUpload(reportId: number, fileName: string, by
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   if (!fileName || bytes <= 0) return { ok: false, message: "파일을 골라 주세요." };
   if (bytes > MAX_BYTES) return { ok: false, message: "파일은 50MB 이하만 올릴 수 있습니다." };
+  const nameProblem = materialNameProblem(fileName);
+  if (nameProblem) return { ok: false, message: nameProblem };
   const supabase = await createClient();
   const report = await getReport(supabase, reportId);
   if (!report) return { ok: false, message: "보고서를 찾을 수 없습니다." };
@@ -159,7 +162,9 @@ export async function startMaterialUpload(reportId: number, fileName: string, by
 export async function finishMaterialUpload(reportId: number, path: string, fileName: string, mime: string, bytes: number): Promise<Result> {
   const me = await requireUser("/my/report");
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
-  if (!path.startsWith(`${reportId}/`)) return { ok: false, message: "경로가 올바르지 않습니다." };
+  if (!isReportMaterialPath(reportId, path)) return { ok: false, message: "경로가 올바르지 않습니다." };
+  const nameProblem = materialNameProblem(fileName);
+  if (nameProblem) return { ok: false, message: nameProblem };
   const supabase = await createClient();
   const report = await getReport(supabase, reportId); // 잠금·권한 거절이 날 파일을 헛 읽지(kordoc·AI 그림 설명) 않도록 읽기 전에 확인
   if (!report) return { ok: false, message: "보고서를 찾을 수 없습니다." };
@@ -191,6 +196,7 @@ export async function deleteMaterial(id: string): Promise<Result> {
   const report = await getReport(supabase, row.report_id);
   if (!report) return { ok: false, message: "보고서를 찾을 수 없습니다." };
   if (contentLocked(me.role, report.status)) return { ok: false, message: LOCKED_MSG };
+  if (reportMaterialDeleteLocked(report.status)) return { ok: false, message: REPORT_MATERIAL_LOCKED_MSG }; // 성과관리팀·관리자도 — 제출·승인 근거 보존(DB 정책도 같음)
   const { data, error } = await supabase.from("report_materials").delete().eq("id", id).select("id"); // 연결(report_material_cards)은 함께 사라짐
   if (error || !data?.length) return { ok: false, message: "지우지 못했습니다(자기 부서 보고서만)." };
   // 행은 이미 지워짐 — 파일을 못 지우면 서버 로그만 남기고 결과는 그대로(남은 파일은 pnpm storage:prune-orphans)

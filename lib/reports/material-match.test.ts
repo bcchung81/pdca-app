@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { describedText } from "../ai/describe.ts";
 import { type MaterialMatch, fileRelation, initialSelection, materialSummary, planMaterialSelection, suggestCards } from "./material-match.ts";
 
 const m = (cardId: string, method: MaterialMatch["method"] = "human", basis: string | null = null): MaterialMatch => ({ cardId, method, basis });
@@ -50,8 +51,19 @@ test("하나도 안 고르면 연결이 모두 지워져 「같은 보고서 자
 
 test("자료 관계: 카드 전용은 늘 숫자 근거, 보고서 추가자료는 이 과제에 확정한 연결이 있을 때만(파일 이름 제안만으로는 아님)", () => {
   const confirmed = new Set(["R1"]);
-  assert.deepEqual(fileRelation({ id: "K1", kind: "card" }, confirmed), { relation: "card", numberEvidence: true });
-  assert.deepEqual(fileRelation({ id: "R1", kind: "report" }, confirmed), { relation: "matched", numberEvidence: true });
-  assert.deepEqual(fileRelation({ id: "R2", kind: "report" }, confirmed), { relation: "same-report", numberEvidence: false });
-  assert.deepEqual(fileRelation({ id: "R1", kind: "report" }, new Set()), { relation: "same-report", numberEvidence: false }, "확정이 없으면 같은 보고서 자료");
+  assert.deepEqual(fileRelation({ id: "K1", kind: "card", text: "글" }, confirmed), { relation: "card", numberEvidence: true });
+  assert.deepEqual(fileRelation({ id: "R1", kind: "report", text: "글" }, confirmed), { relation: "matched", numberEvidence: true });
+  assert.deepEqual(fileRelation({ id: "R2", kind: "report", text: "글" }, confirmed), { relation: "same-report", numberEvidence: false });
+  assert.deepEqual(fileRelation({ id: "R1", kind: "report", text: "글" }, new Set()), { relation: "same-report", numberEvidence: false }, "확정이 없으면 같은 보고서 자료");
+});
+
+test("자료 관계: 읽은 글이 그림 설명(이미지·스캔)이면 관계는 그대로 두고 숫자 근거로만 인정하지 않음(2026-11-25 — 평가구분과 같게)", () => {
+  const confirmed = new Set(["R1"]);
+  for (const kind of ["image", "pdf"] as const) {
+    const text = describedText("가상 현황판 참여 120명", kind);
+    assert.deepEqual(fileRelation({ id: "K1", kind: "card", text }, confirmed), { relation: "card", numberEvidence: false });
+    assert.deepEqual(fileRelation({ id: "R1", kind: "report", text }, confirmed), { relation: "matched", numberEvidence: false });
+    assert.deepEqual(fileRelation({ id: "R2", kind: "report", text }, confirmed), { relation: "same-report", numberEvidence: false });
+  }
+  assert.equal(fileRelation({ id: "K1", kind: "card", text: "본문 속 [그림 설명 1] 표기는 그림 설명 글이 아님" }, confirmed).numberEvidence, true, "앞머리만 봄");
 });

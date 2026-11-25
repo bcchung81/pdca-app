@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { REPORT_STATUSES, UNAPPROVE_TO, canMove, cleanBlocks, deptCanMove, kpiKeyedRows, kpiRowsOf, needsReturnMemo, parseTableText, reportsToStart, readBlocks, safeExt, toTableText } from "./model.ts";
+import { REPORT_STATUSES, UNAPPROVE_TO, canMove, cleanBlocks, deptCanMove, kpiKeyedRows, kpiRowsOf, isReportMaterialPath, needsReturnMemo, reportMaterialDeleteLocked, parseTableText, reportsToStart, readBlocks, safeExt, toTableText } from "./model.ts";
 
 test("블록 읽기는 형식이 맞는 것만", () => {
   const b = readBlocks([{ id: "b1", type: "heading", level: 2, text: "가" }, { id: 3, type: "paragraph" }, { id: "t", type: "table", rows: [["a", 1]] }, { id: "x", type: "image" }]);
@@ -119,4 +119,21 @@ test("돌려보내기·승인 풀기는 메모 필수, 부서 제출 취소·확
   assert.ok(!needsReturnMemo("dept_user", "approved", "drafting"), "부서 확정 취소");
   assert.ok(!needsReturnMemo("dept_user", "drafting", "approved"), "부서 확정");
   assert.ok(!needsReturnMemo("pmo", "drafting", "drafting"));
+});
+
+test("추가자료 저장 경로: 서버가 만드는 모양(보고서 id/uuid+확장자)만 통과", () => {
+  const u = "0b9c1c7e-5d1f-4c0e-9a55-3f3a0e8d2b11";
+  for (const name of ["시험.pdf", "a.HWPX", "noext", "x.verylongext9"]) assert.equal(isReportMaterialPath(7, `7/${u}${safeExt(name)}`), true, name);
+  for (const p of [`7/../8/${u}.pdf`, `8/${u}.pdf`, `7/${u}.`, `7/${u}.한글`, `7/${u}.pdf/x`, `70/${u}.pdf`, "7/", "7/가나다.pdf", `/7/${u}.pdf`]) {
+    assert.equal(isReportMaterialPath(7, p), false, p);
+  }
+  assert.equal(isReportMaterialPath(7, `7/${u}`), true);
+  assert.equal(isReportMaterialPath(0, `0/${u}.pdf`), false);
+  assert.equal(isReportMaterialPath(1.5, `1.5/${u}.pdf`), false);
+});
+
+test("추가자료 지우기 잠금: 제출·승인만(역할 무관)", () => {
+  assert.equal(reportMaterialDeleteLocked("submitted"), true);
+  assert.equal(reportMaterialDeleteLocked("approved"), true);
+  for (const s of ["준비", "draft", "collecting", "returned", ""]) assert.equal(reportMaterialDeleteLocked(s), false, s);
 });

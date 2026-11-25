@@ -5,10 +5,12 @@ import { useRef, useState } from "react";
 import { finishEvalMaterialUpload, startEvalMaterialUpload } from "../../app/(app)/evals/file-actions";
 import { ATTACH_ACCEPT, ATTACH_LABEL } from "../../lib/ai/writer.ts";
 import {
+  AI_EXCLUDED_REASON,
   EVAL_DOC_TYPES,
   EVAL_DOC_TYPE_LABEL,
   EVAL_EDITION_MAX,
   EVAL_MATERIALS_BUCKET,
+  SENSITIVE_MEANING,
   checkEvalMaterialFields,
   defaultEvidence,
   evalMaterialNameProblem,
@@ -31,7 +33,7 @@ export interface FileAreaUnit {
 /**
  * 자료 파일 영역(목록 + 「파일 올리기」). unit이 없으면 평가구분 공통 파일 전용, 있으면 「이 지표 / 평가구분 공통」을 고름.
  * 지표 초안 화면·설정 › 지표 옆 창·평가구분 탭이 이 부품을 그대로 씀. 올리기 양식은 「파일 올리기」를 눌러야 펼쳐지고, 올리기가 다 성공하거나 「닫기」를 누르면 접힘.
- * 올리기 전에 외부 AI 확인(P15)을 받아야 파일 선택이 열림(접었다 펴면 다시 확인).
+ * 올리기 전에 외부 AI 확인(P15)을 받아야 파일 선택이 열림(접었다 펴면 다시 확인). 「AI에 보내지 않음」을 켜면 받지 않음(보내지 않으므로 — 나중에 끌 때 받음).
  * 올릴 때 칸 검사는 서버와 같은 함수(checkEvalMaterialFields)
  */
 export function FileArea({ kind, unit, items, canEdit }: { kind: string; unit: FileAreaUnit | null; items: EvalMaterialItem[]; canEdit: boolean }) {
@@ -40,6 +42,7 @@ export function FileArea({ kind, unit, items, canEdit }: { kind: string; unit: F
   const [evidence, setEvidence] = useState(true);
   const [scanned, setScanned] = useState(false);
   const [sensitive, setSensitive] = useState(false);
+  const [aiExcluded, setAiExcluded] = useState(false);
   const [evalNo, setEvalNo] = useState(0);
   const [edition, setEdition] = useState("");
   const [asOf, setAsOf] = useState("");
@@ -55,7 +58,7 @@ export function FileArea({ kind, unit, items, canEdit }: { kind: string; unit: F
 
   const unitId = unit && target === "unit" ? unit.id : null;
   const project = Boolean(unit && target === "unit" && unit.itemMode === "project");
-  const lock = evidenceLockReason(docType as (typeof EVAL_DOC_TYPES)[number], scanned);
+  const lock = evidenceLockReason(docType as (typeof EVAL_DOC_TYPES)[number], scanned, aiExcluded);
   const evidenceOn = evidence && !lock;
   const fields = {
     docType,
@@ -64,8 +67,8 @@ export function FileArea({ kind, unit, items, canEdit }: { kind: string; unit: F
     edition,
     asOf: asOf || null,
   };
-  const check = checkEvalMaterialFields(fields, { scanned, target: unitId && unit ? { itemMode: unit.itemMode, evalCount: unit.evalNos.length } : null });
-  const ready = ack && check.ok;
+  const check = checkEvalMaterialFields(fields, { scanned, aiExcluded, target: unitId && unit ? { itemMode: unit.itemMode, evalCount: unit.evalNos.length } : null });
+  const ready = (ack || aiExcluded) && check.ok;
 
   const shown = unit ? items.filter((m) => m.unitId === null || m.unitId === unit.id) : items.filter((m) => m.unitId === null);
   const evalNos = unit && unit.itemMode === "project" ? unit.evalNos : null;
@@ -168,16 +171,31 @@ export function FileArea({ kind, unit, items, canEdit }: { kind: string; unit: F
               />
               스캔본 (AI가 그림을 보고 읽음)
             </label>
-            <label className="flex items-center gap-2 text-sm text-ink">
+            <label className="flex items-center gap-2 text-sm text-ink" title={SENSITIVE_MEANING}>
               <input type="checkbox" checked={sensitive} onChange={(e) => setSensitive(e.target.checked)} />
               민감 자료로 표시
             </label>
+            <label className="flex items-center gap-2 text-sm text-ink" title={AI_EXCLUDED_REASON}>
+              <input
+                type="checkbox"
+                checked={aiExcluded}
+                onChange={(e) => {
+                  setAiExcluded(e.target.checked);
+                  if (e.target.checked) setEvidence(false);
+                }}
+              />
+              AI에 보내지 않음
+            </label>
           </div>
           {lock && <p className="text-xs leading-5 break-keep text-muted">{lock}.</p>}
-          <label className="flex items-start gap-2 text-sm leading-6 break-keep text-ink">
-            <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-1.5" />
-            <span>이 파일의 글 전체를 외부 AI로 보냅니다. 개인 연락처·대외비가 없는지 확인했습니다.</span>
-          </label>
+          {aiExcluded ? (
+            <p className="text-sm leading-6 break-keep text-ink">외부 AI로 보내지 않습니다. 구성안·집필에 쓰지 않고 목록·내려받기에만 남습니다.</p>
+          ) : (
+            <label className="flex items-start gap-2 text-sm leading-6 break-keep text-ink">
+              <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-1.5" />
+              <span>이 파일의 글 전체를 외부 AI로 보냅니다. 개인 연락처·대외비가 없는지 확인했습니다.</span>
+            </label>
+          )}
           {!check.ok && (
             <p role="alert" className="text-xs text-error">
               {check.message}
@@ -204,7 +222,7 @@ export function FileArea({ kind, unit, items, canEdit }: { kind: string; unit: F
                 return r;
               }}
               finish={async (path, name, _mime, bytes) => {
-                const r = await finishEvalMaterialUpload({ ...fields, kind, unitId, path, fileName: name, bytes, scanned, sensitive, aiAck: ack });
+                const r = await finishEvalMaterialUpload({ ...fields, kind, unitId, path, fileName: name, bytes, scanned, sensitive, aiExcluded, aiAck: ack });
                 if (r.ok) tally.current.done += 1;
                 else tally.current.bad = true;
                 return r;
@@ -219,7 +237,7 @@ export function FileArea({ kind, unit, items, canEdit }: { kind: string; unit: F
             />
           ) : (
             <p className="rounded-lg border border-dashed border-field-line bg-field px-3 py-4 text-center text-xs leading-5 break-keep text-muted">
-              {ack ? "위 칸을 바로잡으면 파일 선택이 열립니다." : "외부 AI 전송 확인에 체크하면 파일 선택이 열립니다."}
+              {ack || aiExcluded ? "위 칸을 바로잡으면 파일 선택이 열립니다." : "외부 AI 전송 확인에 체크하면 파일 선택이 열립니다."}
             </p>
           )}
         </div>

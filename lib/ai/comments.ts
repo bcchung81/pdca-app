@@ -173,6 +173,18 @@ interface RawComment {
   text?: unknown;
 }
 
+/** 화면에서 뺀 카드 자료 id(글자열만, 앞뒤 공백 정리·중복 없이 100개까지) — 서버는 이 카드 자료에서 거르는 데만 씀(runCardAssist·runCardChat과 같은 규칙) */
+export function readExcludeIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const ids = raw.filter((v): v is string => typeof v === "string").map((v) => v.trim().slice(0, 64)).filter(Boolean);
+  return [...new Set(ids)].slice(0, 100);
+}
+
+/** 저장된 코멘트 결과(ai_results)의 「AI가 못 읽어 뺀 자료」 이름 — 옛 결과에는 이 칸이 없어 빈 목록 */
+export function readSkippedNames(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string" && v.length > 0).slice(0, 50) : [];
+}
+
 /** 요청 검사(서버 액션 입구): 형식·길이·개수 */
 export function readCommentInput(raw: unknown): { comments: CommentInput[]; keeps: KeepInput[] } | string {
   if (!raw || typeof raw !== "object") return "코멘트를 읽지 못했습니다.";

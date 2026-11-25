@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BizRefRow } from "../../../../../lib/reports/mg-biz-queries.ts";
 import type { ReportSectionSpec } from "../../../../../lib/reports/section.ts";
-import { bizChoicesOf, bizStaleLabel, bizStaleOf, usedOf } from "./derive.ts";
+import { bizChoicesOf, bizStaleLabel, bizStaleOf, sourceFilesOf, usedOf } from "./derive.ts";
 
 const row = (taskId: string, over: Partial<BizRefRow> = {}): BizRefRow => ({ cardId: `id-${taskId}`, uid: `u-${taskId}`, taskId, taskNo: taskId.split(" ")[1], title: `과제 ${taskId}`, team: "가짜팀", stamp: "s1", updatedAt: "2026-11-10T01:00:00Z", unknownCount: 0, fileCount: 0, chars: 12000, ...over });
 const specWith = (sources: unknown[]) => ({ version: 3, sources }) as unknown as ReportSectionSpec;
@@ -53,4 +53,13 @@ test("usedOf: spec.sources의 biz 카드 id를 돌려줌(없으면 빈 배열)",
   assert.deepEqual(used?.biz, ["id-1"]);
   assert.deepEqual(used?.card, ["5"]);
   assert.deepEqual(usedOf(specWith([]), { updated_at: "2026-11-11T00:00:00Z" } as never)?.biz, []);
+});
+
+test("sourceFilesOf: 그림 설명 파일 표시(서버가 앞머리로 판정한 id만 — 글은 안 넘김), 추가자료 관계 표지는 그대로", () => {
+  const row = (id: number) => ({ id, file_name: `${id}.png`, bytes: 1, storage_path: "x", created_at: "t", parse_status: "parsed", parse_error: null, parsed_chars: 10 });
+  const rep = (id: number, cards: string[]) => ({ id, fileName: `${id}.pdf`, bytes: 1, url: null, createdAt: "t", parseStatus: "parsed", parseError: null, chars: 10, matches: cards.map((cardId) => ({ cardId, method: "human", basis: null })) });
+  const r = sourceFilesOf({ matRows: [row(1), row(2)], signed: [], report: { id: 9, status: "draft", inputs: null }, reportMats: [rep(1, ["k"]), rep(3, [])], described: { card: new Set(["2"]), report: new Set(["1"]) } } as never, "k");
+  assert.deepEqual(r.cardFiles.map((f) => [f.id, f.described]), [["1", false], ["2", true]]);
+  assert.deepEqual(r.reportFiles?.map((f) => [f.id, f.relation, f.described]), [["1", "matched", true], ["3", "same-report", false]]);
+  assert.ok(!JSON.stringify(r).includes("parsed_text"));
 });

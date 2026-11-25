@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
 import { editTargets } from "../cards/patch.ts";
-import { type CommentInput, CommentResultSchema, commentOutline, commentPrompt, readCommentInput, verifyComments } from "./comments.ts";
+import { type CommentInput, CommentResultSchema, commentOutline, commentPrompt, readCommentInput, readExcludeIds, readSkippedNames, verifyComments } from "./comments.ts";
 import { commentPrompts } from "../prompts/sets.ts";
 import { knowledgeBlock } from "./writer.ts";
 import { NO_SEED_CARDS, seedCards } from "../testing/originals.ts";
@@ -92,6 +92,20 @@ test("요청 검사와 CLI용 스키마(draft-7)", () => {
   assert.equal(ok.keeps.length, 1);
   const schema = z.toJSONSchema(CommentResultSchema, { target: "draft-7" }) as unknown as { properties: { results: { items: { required: string[] } } } };
   assert.deepEqual(schema.properties.results.items.required, ["comment_id", "outcome", "edits", "reply"]);
+});
+
+test("뺀 카드 자료 id는 글자열만·공백 정리·중복 없이 받음", () => {
+  assert.deepEqual(readExcludeIds(undefined), []);
+  assert.deepEqual(readExcludeIds("abc"), []);
+  assert.deepEqual(readExcludeIds([" a ", "a", 3, null, "", "b", { x: 1 }]), ["a", "b"]);
+  assert.equal(readExcludeIds(Array.from({ length: 300 }, (_, i) => `id${i}`)).length, 100);
+  assert.equal(readExcludeIds(["x".repeat(200)])[0].length, 64);
+});
+
+test("옛 코멘트 결과(못 읽은 자료 칸 없음)도 깨지지 않게 읽음", () => {
+  assert.deepEqual(readSkippedNames(undefined), []);
+  assert.deepEqual(readSkippedNames("a.pdf"), []);
+  assert.deepEqual(readSkippedNames(["a.pdf", 1, "", "b.hwp"]), ["a.pdf", "b.hwp"]);
 });
 
 test("코멘트 적응문: 지침 지식파일 이름 ↔ 근거 자료 제목 짝", () => {

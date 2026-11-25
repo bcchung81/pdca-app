@@ -27,6 +27,8 @@ export function useCardWorkspace(props: WorkspaceProps) {
     setFollowupReq((n) => n + 1);
     setTab("ai");
   };
+  // AI 작성지원 창의 「카드 자료」에서 뺀 자료 id — 드래그 AI 수정(여백 메모)도 같이 씀(창을 닫으면 풀림 — 기억하지 않음)
+  const [offDocs, setOffDocs] = useState<Set<string>>(() => new Set());
   const [other, setOther] = useState<null | "history" | "materials" | "import">(null);
   const side = other ?? tab;
   const [menu, setMenu] = useState(false);
@@ -137,7 +139,7 @@ export function useCardWorkspace(props: WorkspaceProps) {
   return {
     router, editor, shell, tab, setTab, followupReq, askFollowup, other, setOther, side, sheet, setSheet, menu, setMenu, menuRef, archiving, setArchiving, savedTick, leaving, setLeaving,
     aiOpen, inspOpen, toggle, assistPane, inspSeen, paneId, paneW, setPaneW, setPaneLive, paneDragging, setPaneDragging, sidePane, sidePaneStyle,
-    imageUrls, setImageUrls, message, setMessage, pending, draftMode, pageHref, listLabel, reportHref, close, onSaved, draftOp,
+    offDocs, setOffDocs, imageUrls, setImageUrls, message, setMessage, pending, draftMode, pageHref, listLabel, reportHref, close, onSaved, draftOp,
   };
 }
 

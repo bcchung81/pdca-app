@@ -45,6 +45,7 @@ export function WorkspaceBody({ props, ws }: { props: WorkspaceProps; ws: CardWo
           initial={props.initial}
           imageUrls={ws.imageUrls}
           layout={props.layout ?? null}
+          excludeIds={[...ws.offDocs]}
           readOnly={props.readOnly}
           preview={props.preview}
           defaultPeriod={props.defaultPeriod}
@@ -76,6 +77,8 @@ export function WorkspaceBody({ props, ws }: { props: WorkspaceProps; ws: CardWo
               userId={props.userId}
               title={props.title}
               canApply={!props.readOnly}
+              off={ws.offDocs}
+              onOffChange={ws.setOffDocs}
               getCard={() => editor.current?.current()}
               onApply={(s) => editor.current?.apply(s)}
               canUpload={!props.preview}

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { deleteEvalMaterial, updateEvalMaterial } from "../../app/(app)/evals/file-actions";
 import { fmtDateTime } from "../../lib/format.ts";
-import { EVAL_DOC_TYPES, EVAL_DOC_TYPE_LABEL, EVAL_EDITION_MAX, type EvalDocType, evidenceAllowed, evidenceLockReason, isEvalDocType, isScannedFile } from "../../lib/evals/files.ts";
+import { AI_EXCLUDED_REASON, EVAL_DOC_TYPES, EVAL_DOC_TYPE_LABEL, EVAL_EDITION_MAX, type EvalDocType, SENSITIVE_MEANING, evidenceAllowed, evidenceLockReason, isEvalDocType, isScannedFile } from "../../lib/evals/files.ts";
 import { Tag, T } from "../ui/kit";
 import { useAsk } from "../ui/confirm-dialog";
 
@@ -24,6 +24,10 @@ export interface EvalMaterialItem {
   edition: string | null;
   asOf: string | null;
   scanned: boolean;
+  /** 민감 표시(표시만 — AI에는 그대로 씀) */
+  sensitive: boolean;
+  /** 「AI에 보내지 않음」 — 요청·숫자 근거에 넣지 않음 */
+  aiExcluded: boolean;
   parseStatus: "pending" | "parsed" | "failed";
   parseError: string | null;
   chars: number | null;
@@ -39,7 +43,7 @@ export interface EvalNoOption {
   label: string;
 }
 
-/** 목록 한 줄: 이름·근거·공통/지표 표지, 둘째 줄에 종류·평가내용·판·읽기 상태(나머지는 title). 평가담당은 칸 고치기·삭제(마우스·초점이 오면 보임) */
+/** 목록 한 줄: 이름·근거(또는 AI 제외)·공통/지표 표지, 둘째 줄에 종류·평가내용·판·스캔·민감·읽기 상태(나머지는 title). 평가담당은 칸 고치기·삭제(마우스·초점이 오면 보임) */
 export function FileRow({ kind, item, canEdit, evalNos, showScope }: { kind: string; item: EvalMaterialItem; canEdit: boolean; evalNos: EvalNoOption[] | null; showScope: boolean }) {
   const router = useRouter();
   const { ask, dialog } = useAsk();
@@ -48,13 +52,17 @@ export function FileRow({ kind, item, canEdit, evalNos, showScope }: { kind: str
   const [err, setErr] = useState<string | null>(null);
   const [docType, setDocType] = useState<number>(item.docType);
   const [evidence, setEvidence] = useState(item.isEvidence);
+  const [aiExcluded, setAiExcluded] = useState(item.aiExcluded);
+  const [ack, setAck] = useState(false);
   const [evalNo, setEvalNo] = useState(item.evalNo);
   const [edition, setEdition] = useState(item.edition ?? "");
   const [asOf, setAsOf] = useState(item.asOf ?? "");
 
   const scanned = isScannedFile(item.fileName, item.scanned);
   const valid = isEvalDocType(docType);
-  const lock = valid ? evidenceLockReason(docType as EvalDocType, scanned) : null;
+  const lock = valid ? evidenceLockReason(docType as EvalDocType, scanned, aiExcluded) : null;
+  // 「AI에 보내지 않음」을 끄면 글 전체가 외부 AI로 나가므로 올릴 때와 같은 확인을 받음
+  const needAck = item.aiExcluded && !aiExcluded;
   const evalLabel = item.evalNo > 0 ? (evalNos?.find((o) => o.no === item.evalNo)?.label ?? `평가내용 ${item.evalNo}`) : null;
   const typeLabel = isEvalDocType(item.docType) ? EVAL_DOC_TYPE_LABEL[item.docType] : "종류 없음";
   // 둘째 줄은 종류·평가내용·판만 — 기준일·글자 수·크기·올린 때는 마우스를 올리면(title)
@@ -73,12 +81,13 @@ export function FileRow({ kind, item, canEdit, evalNos, showScope }: { kind: str
   const save = () =>
     run(async () => {
       setErr(null);
-      const r = await updateEvalMaterial(kind, item.id, { docType, isEvidence: evidence && !lock, evalNo, edition, asOf: asOf || null });
+      const r = await updateEvalMaterial(kind, item.id, { docType, isEvidence: evidence && !lock, evalNo, edition, asOf: asOf || null, aiExcluded, aiAck: ack });
       if (!r.ok) {
         setErr(r.message);
         return;
       }
       setEditing(false);
+      setAck(false);
       router.refresh();
     });
   const remove = () =>
@@ -105,7 +114,7 @@ export function FileRow({ kind, item, canEdit, evalNos, showScope }: { kind: str
           </span>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1">
-          {item.evidenceEffective ? <Tag tone="link" title="숫자·사실의 근거로 씁니다">근거</Tag> : <Tag title="숫자 근거로 쓰지 않습니다(참고·기준 자료)">근거 아님</Tag>}
+          {item.aiExcluded ? <Tag tone="warn" title={AI_EXCLUDED_REASON}>AI 제외</Tag> : item.evidenceEffective ? <Tag tone="link" title="숫자·사실의 근거로 씁니다">근거</Tag> : <Tag title="숫자 근거로 쓰지 않습니다(참고·기준 자료)">근거 아님</Tag>}
           {showScope && <Tag title={item.unitId ? `${item.unitId} 지표 파일` : "평가구분의 모든 지표에 쓰는 공통 파일"}>{item.unitId ? "지표" : "공통"}</Tag>}
         </span>
       </div>
@@ -118,14 +127,19 @@ export function FileRow({ kind, item, canEdit, evalNos, showScope }: { kind: str
             스캔
           </span>
         )}
+        {item.sensitive && (
+          <span className="shrink-0 text-warn" title={SENSITIVE_MEANING}>
+            민감
+          </span>
+        )}
         {item.parseStatus === "failed" ? (
           <span className="shrink-0 text-warn" title={item.parseError ?? "읽지 못했습니다"}>
             AI가 못 읽음
           </span>
         ) : (
           item.parseStatus === "pending" && (
-            <span className="shrink-0" title="올린 뒤 아직 읽지 않았습니다(요청 때 다시 읽음)">
-              읽기 대기
+            <span className="shrink-0" title={item.aiExcluded ? (item.parseError ?? AI_EXCLUDED_REASON) : "올린 뒤 아직 읽지 않았습니다(요청 때 다시 읽음)"}>
+              {item.aiExcluded ? "읽지 않음" : "읽기 대기"}
             </span>
           )
         )}
@@ -189,8 +203,26 @@ export function FileRow({ kind, item, canEdit, evalNos, showScope }: { kind: str
             숫자·사실의 근거로 씀
             {lock && <span className="text-xs text-muted">({lock})</span>}
           </label>
+          <label className="flex items-center gap-2 text-sm text-ink" title={AI_EXCLUDED_REASON}>
+            <input
+              type="checkbox"
+              checked={aiExcluded}
+              onChange={(e) => {
+                setAiExcluded(e.target.checked);
+                setAck(false);
+                if (e.target.checked) setEvidence(false);
+              }}
+            />
+            AI에 보내지 않음
+          </label>
+          {needAck && (
+            <label className="flex items-start gap-2 text-sm leading-6 break-keep text-ink">
+              <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-1.5" />
+              <span>이 파일의 글 전체를 외부 AI로 보냅니다. 개인 연락처·대외비가 없는지 확인했습니다.</span>
+            </label>
+          )}
           <div className="flex items-center gap-2">
-            <button type="button" disabled={pending} onClick={save} className={T.btnPrimarySm}>
+            <button type="button" disabled={pending || (needAck && !ack)} onClick={save} className={T.btnPrimarySm}>
               {pending ? "저장 중…" : "저장"}
             </button>
             <button type="button" disabled={pending} onClick={() => { setEditing(false); setErr(null); }} className={T.btnSm}>

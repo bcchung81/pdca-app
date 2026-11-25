@@ -4,7 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { parse } from "kordoc";
 import { isRetryableDescribeError } from "./describe.ts";
-import { type ReadDeps, readAttachmentWith } from "./read-attachment.ts";
+import { type ReadDeps, noDescribe, readAttachmentWith } from "./read-attachment.ts";
 import { type AiRequestStart, DESCRIBE_FEATURE, startAiRequest } from "./request-log.ts";
 import { AttachmentError, MATERIAL_TABLES, type MaterialDoc, type MaterialKindOf, type MaterialRow, type MaterialTable, type ParseOutcome, materialState, saveParsed } from "./material-text.ts";
 import { AiUnavailableError, aiErrorMessage, aiProvider, callDescribe } from "./run.ts";
@@ -43,11 +43,18 @@ export async function parseAttachment(bytes: Uint8Array, name: string): Promise<
   return readAttachmentWith(bytes, name, realDeps);
 }
 
+/** describe false = 그림 설명(외부 AI 호출)을 하지 않음 — 평가구분 자료의 「AI에 보내지 않음」 파일 */
+export interface ParseOpts {
+  describe?: boolean;
+}
+
 /**
  * 로그인 사용자 이름으로 파일 하나 읽기: 그림 설명이 필요하면 부르기 전에 호출 기록을 시작하고(start_ai_request — 그림 설명 한도 DESCRIBE_LIMITS),
- * 한도에 걸리거나 기록을 못 남기면 AI를 부르지 않고 보류(pending — 요청 때 다시 읽음). 부른 호출은 성공·실패 모두 끝맺기로 남김(모델·토큰·오류, 본문은 저장 안 함)
+ * 한도에 걸리거나 기록을 못 남기면 AI를 부르지 않고 보류(pending — 요청 때 다시 읽음). 부른 호출은 성공·실패 모두 끝맺기로 남김(모델·토큰·오류, 본문은 저장 안 함).
+ * opts.describe가 false(「AI에 보내지 않음」 파일)면 kordoc으로만 읽고 그림 설명은 부르지도 기록하지도 않음
  */
-async function parseLogged(supabase: SupabaseClient, bytes: Uint8Array, name: string, cardId: string | null): Promise<ParseOutcome> {
+async function parseLogged(supabase: SupabaseClient, bytes: Uint8Array, name: string, cardId: string | null, opts: ParseOpts = {}): Promise<ParseOutcome> {
+  if (opts.describe === false) return readAttachmentWith(bytes, name, { ...realDeps, describe: noDescribe });
   const log: { req?: Extract<AiRequestStart, { ok: true }> } = {};
   const deps: ReadDeps = {
     ...realDeps,
@@ -65,18 +72,18 @@ async function parseLogged(supabase: SupabaseClient, bytes: Uint8Array, name: st
 }
 
 /** 저장소에 올린 파일을 사용자 권한으로 내려받아 읽기(그림 설명은 그 사용자의 호출 기록·한도 안에서 — cardId는 기록에 남길 과제) */
-export async function parseStored(supabase: SupabaseClient, bucket: string, path: string, name: string, cardId: string | null = null): Promise<ParseOutcome> {
+export async function parseStored(supabase: SupabaseClient, bucket: string, path: string, name: string, cardId: string | null = null, opts: ParseOpts = {}): Promise<ParseOutcome> {
   const { data: blob, error } = await supabase.storage.from(bucket).download(path);
   if (error || !blob) return { status: "failed", text: "", error: "저장소에서 파일을 읽지 못했습니다", sha256: "" };
-  return parseLogged(supabase, new Uint8Array(await blob.arrayBuffer()), name, cardId);
+  return parseLogged(supabase, new Uint8Array(await blob.arrayBuffer()), name, cardId, opts);
 }
 
 /**
  * 등록된 첨부 행 하나를 저장소에서 사용자 권한으로 내려받아 읽고, 읽은 결과를 같은 사용자 권한으로 그 행에 저장(saveParsed — 읽은 글 칸만,
  * 그 행이 보이고 경로가 같을 때만, 쓰기 판정은 RLS — 20261117170000). 저장 실패(잠긴 근거·쓰기 권한 없음·DB 오류)는 기록만 하고 읽은 결과는 돌려줌
  */
-export async function parseAndStore(supabase: SupabaseClient, table: MaterialTable, row: { id: string; storage_path: string; file_name: string }, cardId: string | null = null): Promise<ParseOutcome> {
-  const o = await parseStored(supabase, MATERIAL_TABLES[table].bucket, row.storage_path, row.file_name, cardId);
+export async function parseAndStore(supabase: SupabaseClient, table: MaterialTable, row: { id: string; storage_path: string; file_name: string }, cardId: string | null = null, opts: ParseOpts = {}): Promise<ParseOutcome> {
+  const o = await parseStored(supabase, MATERIAL_TABLES[table].bucket, row.storage_path, row.file_name, cardId, opts);
   if (!o.sha256) return o;
   if (!(await saveParsed(supabase, table, row.id, row.storage_path, o))) console.error("parseAndStore", table, "저장 안 됨(읽을 수 없는 행·경로 다름·잠김·쓰기 권한 없음·DB 오류)"); // 다음 요청에서 다시 읽음
   return o;

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { BIZ_MASK, bizMaterials, bizMissing, bizUnknown, maskNumbers, withBizSources, withoutBizFiles } from "./mg-biz.ts";
 import { mgStoryHintsOf } from "./story-hints-mg.ts";
 import type { BizRefText } from "./mg-biz-queries.ts";
+import { describedText } from "../ai/describe.ts";
 import type { Block } from "./blocks.ts";
 import { type ReportSectionSpec, knownNumbers, unknownNumbersIn } from "./section.ts";
 import { mgMaterialsPrompt } from "./mg-draft.ts";
@@ -86,6 +87,29 @@ test("숫자 근거: 그 주요사업 초안의 없는 숫자는 경영관리 �
   // 붙임에 그 숫자가 있으면 저장값이 비어도 근거
   const inFile = bizMaterials([ref({ unknownNumbers: [], files: [{ kind: "card", id: "m1", name: "결과보고.hwpx", text: "만족도 87.5%" }] })]);
   assert.ok(knownNumbers(mgCard, inFile.known).has("87.5%"));
+});
+
+test("그림 설명 붙임(2026-11-25): 자료에는 원문 그대로 들어가되 숫자 근거가 아니고 인용 대조에만 — 그 붙임으로만 맞던 초안 숫자도 근거에서 가리고, 요청 글은 그 붙임에만 다른 관계 문구", () => {
+  const scan = { kind: "card" as const, id: "m9", name: "현황판.png", text: describedText("현황판 만족도 87.5%", "image") };
+  const base = ref({ unknownNumbers: [] });
+  const m = bizMaterials([{ ...base, files: [...base.files, scan] }]);
+  assert.deepEqual(m.docs.slice(2).map((d) => [d.name.split(" — ")[1], d.relation, d.numberEvidence]), [["붙임 결과보고.hwpx", "biz", true], ["붙임 현황판.png", "biz", false]]);
+  assert.equal(m.docs.at(-1)!.text, scan.text, "AI가 보는 글은 원문");
+  assert.ok(!m.known.includes("87.5") && m.known.includes("참여 기관 345곳"), "그림 설명 붙임과 초안의 그 숫자는 근거 글에 없음");
+  assert.ok(m.quote.includes("현황판 만족도 87.5%"));
+  assert.deepEqual(bizUnknown(base.spec as ReportSectionSpec, { ...base, files: [scan] }), ["87.5%"]);
+  const { prompts } = reportDraftPromptsMg();
+  const ctx = { unit: "MG-8", indicator: "가짜 지표", taskNo: "8-1", markers: [], prior: [], evals: [] };
+  const own = [{ name: "이 과제 자료.hwpx", text: "자체 실적 10건", relation: "card" as const, numberEvidence: true }, { name: "이 과제 사진.png", text: describedText("사진 속 20건", "image"), relation: "card" as const, numberEvidence: false }];
+  const text = mgMaterialsPrompt(prompts, { title: "가짜 경영관리 과제" }, ctx, 2026, [], [...own, ...m.docs]);
+  assert.match(text, /\[첨부 1\] 이 과제 자료\.hwpx — 이 과제 카드 전용 자료\(수치를 근거로 씀\)\n/);
+  assert.match(text, /\[첨부 2\] 이 과제 사진\.png — 이 과제 자료지만 AI가 그림·스캔 쪽을 보고 적은 글\(그림 설명\)이라 수치를 근거로 쓰지 않습니다/);
+  assert.match(text, /\[첨부 6\] 주요사업3 3-나 가짜 방송 지원사업 — 붙임 현황판\.png — 담당자가 고른 주요사업 과제의 붙임이지만 AI가/);
+  // 그림 설명이 없으면 새 문구 조각을 전혀 안 씀(요청 글이 바이트까지 같음)
+  const plain = [own[0], ...bizMaterials([base]).docs];
+  const without = { ...prompts, request: { ...prompts.request, "files.relation.described": "바뀐 글", "files.relation.biz-described": "바뀐 글" } };
+  const ask = (p: typeof prompts) => mgMaterialsPrompt(p, { title: "가짜 경영관리 과제" }, ctx, 2026, [], plain);
+  assert.equal(ask(without), ask(prompts));
 });
 
 test("bizUnknown: 없는 숫자 = 저장값 ∪ 원장·붙임으로 다시 센 값 — 원장·붙임 숫자로 셈한 값은 남고, 저장값에만 있는 숫자도 가림", () => {

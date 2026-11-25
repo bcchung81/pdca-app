@@ -6,11 +6,12 @@
 // 다시 세지 않고, 다시 세기·근거 읽기가 던져도 저장값을 그대로 믿지 않고 「없는 숫자 확인 불가」(막힘 — warning-levels.ts)를 앞에 붙임.
 // 모양 검사(specIssue)는 화면이 그리기 전에도 씀(readDraftSpec) — 걸린 초안은 그리지 않고 같은 까닭을 보임
 
+import { isDescribedText } from "../ai/describe.ts";
 import type { LooseJson } from "../loose-json.ts";
 import { BLOCK_KINDS, FIGURE_KINDS, FIGURE_POS, FIGURE_SIZES } from "./blocks.ts";
 import { BLOCK_LAYOUTS, BLOCK_SPANS } from "./layout.ts";
 import { recheckMgSection } from "./mg-draft.ts";
-import { type ReportSectionSpec, readSection, recheckSection } from "./section.ts";
+import { type ReportFile, type ReportSectionSpec, numberFinder, readSection, recheckSection } from "./section.ts";
 
 // ---------------------------------------------------------------------------
 // 모양·크기 검사
@@ -240,6 +241,37 @@ export function unknownWarnings(warnings: readonly string[], v: UnknownView, whe
   return at < 0 ? [line, ...warnings] : warnings.map((w, i) => (i === at ? line : w));
 }
 
+/** 이름·숫자 목록 한 줄(앞 n개, 나머지는 「외 N」) */
+const few = (xs: readonly string[], n: number, sep: string, unit = "개") => `${xs.slice(0, n).join(sep)}${xs.length > n ? ` 외 ${xs.length - n}${unit}` : ""}`;
+
+/**
+ * 없는 숫자가 숫자 근거로 안 쓰는 첨부 글에 있으면 그 파일과 할 일(2026-11-25): 이 과제에 연결하지 않은 추가자료(same-report) → 연결하면 근거,
+ * AI가 그림·스캔을 보고 적은 글(그림 설명 — 카드 전용·연결한 자료·추가자료) → 근거 아님. 한 숫자가 둘 다에 있으면 연결로 풀리는 쪽만. 해당이 없으면 빈 글
+ */
+export function unlinkedHint(unknown: readonly string[], files: readonly ReportFile[]): string {
+  const look = (list: readonly ReportFile[]) => list.map((f) => ({ name: f.name, has: numberFinder(f.text) }));
+  const rest = files.filter((f) => f.numberEvidence === false);
+  const unlinked = look(rest.filter((f) => f.relation === "same-report" && !isDescribedText(f.text)));
+  const described = look(rest.filter((f) => isDescribedText(f.text)));
+  const found = (list: ReturnType<typeof look>, toks: readonly string[]) => ({ toks: toks.filter((t) => list.some((f) => f.has(t))), names: list.filter((f) => toks.some((t) => f.has(t))).map((f) => `「${f.name}」`) });
+  const a = found(unlinked, unknown);
+  const b = found(described, unknown.filter((t) => !a.toks.includes(t)));
+  const part = (x: typeof a, what: string) => (x.toks.length ? `${few(x.toks, 5, ", ")}${what.replace("%s", () => few(x.names, 3, "·", "건"))}` : "");
+  return [
+    part(a, "은(는) 이 과제에 연결하지 않은 추가자료 %s에 있음 — 추가자료에서 이 과제에 연결하면 근거로 인정"),
+    part(b, "은(는) %s에 있으나 AI가 그림을 보고 적은 글이라 근거로 인정하지 않음 — 원본 글이 있는 파일로 올리거나 원자료로 확인"),
+  ]
+    .filter(Boolean)
+    .join(" / ");
+}
+
+/** 경고의 없는 숫자 줄 끝에 그 안내를 덧붙임(앞부분 글·등급 그대로). 안내가 없거나 그 줄이 없으면 경고 그대로 */
+export function withUnlinkedHint(warnings: readonly string[], unknown: readonly string[], files: readonly ReportFile[]): string[] {
+  const at = warnings.findIndex((w) => UNKNOWN_LINE.test(w));
+  const hint = at < 0 ? "" : unlinkedHint(unknown, files);
+  return hint ? warnings.map((w, i) => (i === at ? `${w} (${hint})` : w)) : [...warnings];
+}
+
 /** 다시 세지 못했을 때 경고 앞머리(막힘 — warning-levels.ts WARNING_HEADS) */
 export const RECOUNT_FAIL_HEAD = "없는 숫자 확인 불가";
 
@@ -268,8 +300,11 @@ export function recountFailed(stored: { unknown: unknown; warnings: readonly str
   return { ...unknownView(stored.unknown, []), warnings: [recountFailWarning(reason), ...stored.warnings], failed: reason, ...(error === undefined ? {} : { error }) };
 }
 
-/** 저장된 초안 하나를 다시 셈: 칠할 숫자·경고(저장값 그대로 넘기면 됨). 모양 검사에 걸리거나 다시 세기가 던지면 막힘(recountFailed) — 던지지 않음 */
-export function recountDraft(spec: ReportSectionSpec, card: unknown, known: string, stored: { unknown: unknown; warnings: readonly string[] }): RecountView {
+/**
+ * 저장된 초안 하나를 다시 셈: 칠할 숫자·경고(저장값 그대로 넘기면 됨). 모양 검사에 걸리거나 다시 세기가 던지면 막힘(recountFailed) — 던지지 않음.
+ * files = 초안 근거 첨부(지금 연결 상태) — 없는 숫자가 연결하지 않은 추가자료·그림 설명 글에 있으면 경고에 덧붙임(unlinkedHint, 저장하지 않고 볼 때마다 — 연결하면 바로 사라짐)
+ */
+export function recountDraft(spec: ReportSectionSpec, card: unknown, known: string, stored: { unknown: unknown; warnings: readonly string[] }, files: readonly ReportFile[] = []): RecountView {
   const issue = specIssue(spec);
   if (issue) return recountFailed(stored, issue);
   let fresh: string[];
@@ -279,5 +314,5 @@ export function recountDraft(spec: ReportSectionSpec, card: unknown, known: stri
     return recountFailed(stored, "다시 세다가 오류가 남", e);
   }
   const v = unknownView(stored.unknown, fresh);
-  return { ...v, warnings: unknownWarnings(stored.warnings, v, known.trim() ? "카드·첨부 자료" : "카드") };
+  return { ...v, warnings: withUnlinkedHint(unknownWarnings(stored.warnings, v, known.trim() ? "카드·첨부 자료" : "카드"), v.unknown, files) };
 }

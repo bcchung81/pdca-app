@@ -6,7 +6,10 @@ import { FileDrop } from "../ui/file-drop";
 import { ATTACH_ACCEPT, ATTACH_LABEL } from "../../lib/ai/writer.ts";
 import { materialNameProblem } from "../../lib/cards/limits.ts";
 
-/** 카드 전용 자료: 이 카드의 실적 근거 파일(AI 작성지원·경평 초안에서 첨부로 골라 씀). 다른 카드·월간 점검에는 쓰이지 않습니다 */
+/**
+ * 카드 전용 자료: 이 카드의 실적 근거 파일. 올린 자료는 AI 작성지원·질문·드래그 AI 수정·경평 초안에 전부 자동으로 들어가고(뺄 것만 작성지원 창에서 고름 — 드래그 수정도 같은 목록을 씀),
+ * 올린 글 전체가 외부 AI로 가므로 안내 한 줄을 둡니다. 다른 카드·월간 점검에는 쓰이지 않습니다
+ */
 export function MaterialsPanel({ uid, readOnly, onClose }: { uid: string; readOnly: boolean; onClose: () => void }) {
   const [state, setState] = useState<{ loading: boolean; items: CardMaterial[]; canEdit: boolean; error: string | null }>({ loading: true, items: [], canEdit: false, error: null });
   const load = useCallback(() => {
@@ -34,19 +37,22 @@ export function MaterialsPanel({ uid, readOnly, onClose }: { uid: string; readOn
             {state.error}
           </p>
         ) : (
-          <FileDrop
-            bucket="card-materials"
-            items={state.items}
-            canEdit={state.canEdit && !readOnly}
-            compact
-            hint={`실적 결과보고·보도자료·공문 등(파일당 50MB) · 받는 형식: ${ATTACH_LABEL} · AI 작성지원에서 첨부로 골라 씁니다`}
-            accept={ATTACH_ACCEPT}
-            checkName={materialNameProblem}
-            start={(name, size) => startCardMaterialUpload(uid, name, size)}
-            finish={(path, name, mime, size) => finishCardMaterialUpload(uid, path, name, mime, size)}
-            remove={(id) => deleteCardMaterial(id)}
-            onChange={load}
-          />
+          <div className="flex flex-col gap-2">
+            {state.canEdit && !readOnly && <p className="text-xs break-keep text-muted">올린 파일의 글 전체가 외부 AI로 보내집니다 — 개인 연락처·대외비가 없는지 확인해 주세요.</p>}
+            <FileDrop
+              bucket="card-materials"
+              items={state.items}
+              canEdit={state.canEdit && !readOnly}
+              compact
+              hint={`실적 결과보고·보도자료·공문 등(파일당 50MB) · 받는 형식: ${ATTACH_LABEL} · AI 작성지원·질문·드래그 수정·경평 초안에 모두 자동으로 들어감(뺄 자료만 고름)`}
+              accept={ATTACH_ACCEPT}
+              checkName={materialNameProblem}
+              start={(name, size) => startCardMaterialUpload(uid, name, size)}
+              finish={(path, name, mime, size) => finishCardMaterialUpload(uid, path, name, mime, size)}
+              remove={(id) => deleteCardMaterial(id)}
+              onChange={load}
+            />
+          </div>
         )}
       </div>
     </div>

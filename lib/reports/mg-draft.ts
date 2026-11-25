@@ -32,7 +32,7 @@ import { PDCA_REQUEST_SECTIONS, mgPdcaPrompt, mgPdcaSkeleton } from "./mg-pdca.t
 import { conflictWarnings, titleDoneWarning } from "./mg-consistency.ts";
 import { proseIssues } from "./prose.ts";
 import { resultPlanWarning } from "./result-plan.ts";
-import { type Marker, type ReportFile, type ReportSectionSpec, cleanLine, evidenceKey, knownNumbers, quoteFoundIn, resultRepeatIssue, sectionText, signalWarnings, styleWarnings, unknownNumbersIn } from "./section.ts";
+import { type Marker, type ReportFile, type ReportSectionSpec, cleanLine, evidenceKey, fileRelationKey, knownNumbers, quoteFoundIn, resultRepeatIssue, sectionText, signalWarnings, styleWarnings, unknownNumbersIn } from "./section.ts";
 import { textShapeWarnings } from "./text-shape.ts";
 import { arrowTitleWarnings, bareBoxWarnings } from "./title-checks.ts";
 import type { LooseJson } from "../loose-json.ts";
@@ -185,6 +185,8 @@ export const MG_REQUEST_SECTIONS = [
   "files.relation.same",
   "files.relation.biz",
   "files.relation.biz-draft",
+  "files.relation.described",
+  "files.relation.biz-described",
   "plan.head",
   "plan.conflict.head",
   "plan.conflict.item",
@@ -282,7 +284,7 @@ export function mgMaterialsPrompt(p: PromptSet, card: Json, ctx: MgDraftContext,
   if (files.length) {
     lines.push("", r("files.head", { count: files.length }));
     files.forEach((f, i) => {
-      lines.push("", r("files.item", { n: i + 1, name: dataText(f.name), relation: r(`files.relation.${f.relation === "same-report" ? "same" : (f.relation ?? "card")}` as RequestKey) }));
+      lines.push("", r("files.item", { n: i + 1, name: dataText(f.name), relation: r(`files.relation.${fileRelationKey(f)}` as RequestKey) }));
       // 첨부 글은 봉투에 넣음(글은 그대로 — 봉투 이름의 여닫는 태그만 무력화, lib/ai/envelope.ts)
       lines.push(dataEnvelope("attachment", f.text));
     });

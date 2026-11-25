@@ -29,7 +29,7 @@ import { ReportCardPreview } from "../../reports/cards/[uid]/report-card-preview
 import { ReportToolbar } from "../../reports/cards/[uid]/report-card-toolbar";
 import { CONFIRMED_NOTE, guideHrefs, sourceFilesOfUnit, unitMenuOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
 import { loadUnitChanges } from "../prepare-unit.ts";
-import { loadMatchedLedgers, loadUnitDraft, loadUnitEdits, loadUnitLens, unitBuild } from "./load.ts";
+import { loadMatchedLedgers, loadUnitDraft, loadUnitEdits, loadUnitBuild, loadUnitLens } from "./load.ts";
 
 export const metadata: Metadata = { title: "지표 초안 · 경평AI비서" };
 // 구성안·집필·고치기 AI 요청이 이 라우트의 서버 액션으로 돌므로 카드 초안 화면과 같은 한도(Vercel Pro 최대 800초)
@@ -85,7 +85,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   // 없는 숫자 다시 세기: 저장 경로와 같은 근거(근거 목록이 가리키는 자료·원장 + 만들 때와 같은 조립) — 던지지 않고 실패하면 막힘
   // 집필 뒤 재료가 바뀜 알림은 lib/evals/changed.ts(참고 등급 — 글은 안 바꿈, 못 읽으면 빈 목록)
   const [recount, lens, changed] = await Promise.all([
-    spec ? recountUnitStored(supabase, unitId, spec, EVAL_YEAR, stored, unitBuild) : Promise.resolve(brokenSpec ? recountFailed(stored, brokenSpec) : null),
+    spec ? loadUnitBuild(supabase, spec).then((build) => recountUnitStored(supabase, unitId, spec, EVAL_YEAR, stored, build)) : Promise.resolve(brokenSpec ? recountFailed(stored, brokenSpec) : null),
     loadUnitLens(supabase, unit, kind, EVAL_YEAR),
     loadUnitChanges(supabase, unitId, spec),
   ]);

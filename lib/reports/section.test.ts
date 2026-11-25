@@ -11,6 +11,7 @@ import { reportDraftPrompts } from "../prompts/sets.ts";
 import { markRoots, sectionDocument, sectionHtml } from "./section-html.ts";
 import { LADDER_LABELS, clipLine, composeIssues, draftEvidence, evidenceOf, figureCap, figurePlaceIssues, fitPrompt, moduleGuide, quoteFoundIn, type SectionContext, recheckSection, resultExtras, resultRepeatIssue, sectionHints, sectionText, sourceKey, type SectionOutput, SectionOutputSchema, cardNumbers, numberTokens, readSection, type ReportSectionSpec, reportTypography, sectionContext, sectionPrompt, siblingLayout, styleTail, styleWarnings, verifySection } from "./section.ts";
 import { NO_SEED_CARDS, seedCards } from "../testing/originals.ts";
+import { describedText } from "../ai/describe.ts";
 import { cardOutline } from "../ai/writer.ts";
 import { cleanMaterials } from "./composition.ts";
 import { inspectionCardText } from "../ai/inspect.ts";
@@ -1332,6 +1333,36 @@ test("보고서 추가자료의 관계: 카드 전용·이 과제에 연결(확�
   assert.ok(ev.quoteOnly.includes("다른과제수치"), "그래도 인용 대조에는 씀");
   // 관계를 안 적은 옛 호출·시험은 그대로 숫자 근거
   assert.ok(draftEvidence([{ name: "옛", text: "옛수치 1" }], [], [], actuals).known.includes("옛수치"));
+});
+
+test("그림 설명 파일의 관계 문구(2026-11-25): 이 과제 자료여도 「수치를 근거로 쓰지 않음」 — 그림 설명이 아닌 파일만 있으면 새 문구 조각을 전혀 안 써 요청 글이 바이트까지 같음, 글은 인용 대조에만", () => {
+  const c = { title: "가짜 과제" };
+  const ctx = { business: { no: 1, name: "가짜 대상사업" }, task: { no: "1-1", title: "가짜 실행과제" }, mark: "가", markers: [], module: 1, head: "all" } as unknown as SectionContext;
+  const plain = [
+    { name: "카드 전용.hwp", text: "카드전용수치 111건", relation: "card" as const, numberEvidence: true },
+    { name: "연결한 자료.pdf", text: "연결자료수치 222건", relation: "matched" as const, numberEvidence: true },
+    { name: "다른 과제.pdf", text: "다른과제수치 333건", relation: "same-report" as const, numberEvidence: false },
+  ];
+  const drawn = [
+    { name: "현황판.png", text: describedText("현황판 참여 444명", "image"), relation: "card" as const, numberEvidence: false },
+    { name: "스캔.pdf", text: describedText("스캔 공문 555건", "pdf"), relation: "matched" as const, numberEvidence: false },
+    { name: "남의 사진.png", text: describedText("남의 사진 666건", "image"), relation: "same-report" as const, numberEvidence: false },
+  ];
+  // 새 조각을 없애도(다른 글로 바꿔도) 그림 설명 없는 요청 글은 같음
+  const without = { ...P, request: { ...P.request, "files.relation.described": "바뀐 글" } };
+  assert.equal(sectionPrompt(without, c, ctx, 2026, plain), sectionPrompt(P, c, ctx, 2026, plain));
+  const text = sectionPrompt(P, c, ctx, 2026, plain);
+  assert.match(text, /\[첨부 1\] 카드 전용\.hwp — 이 과제 카드 전용 자료\(수치를 근거로 씀\)\n/);
+  assert.match(text, /\[첨부 2\] 연결한 자료\.pdf — 이 과제에 연결해 확정한 보고서 추가자료\(수치를 근거로 씀\)\n/);
+  assert.ok(!text.includes(P.request["files.relation.described"]));
+  const p = sectionPrompt(P, c, ctx, 2026, [...plain, ...drawn]);
+  assert.ok(p.startsWith(text.slice(0, text.indexOf("「첨부 자료」"))), "첨부 앞 글은 같음");
+  assert.match(p, /\[첨부 1\] 카드 전용\.hwp — 이 과제 카드 전용 자료\(수치를 근거로 씀\)\n/, "그림 설명이 아닌 파일 문구는 그대로");
+  assert.match(p, /\[첨부 4\] 현황판\.png — 이 과제 자료지만 AI가 그림·스캔 쪽을 보고 적은 글\(그림 설명\)이라 수치를 근거로 쓰지 않습니다/);
+  assert.match(p, /\[첨부 5\] 스캔\.pdf — 이 과제 자료지만/);
+  assert.match(p, /\[첨부 6\] 남의 사진\.png — 같은 보고서의 다른 자료/, "연결하지 않은 자료는 예전 문구(이미 근거 아님)");
+  const ev = draftEvidence([...plain, ...drawn], [], [], { kpi: [], monthly: [] } as unknown as YearActuals);
+  assert.ok(!/444|555|666/.test(ev.known + ev.current) && /444/.test(ev.quoteOnly) && /555/.test(ev.quoteOnly));
 });
 
 test("resultExtras: 실적 막대가 2개 미만(’25 실적 + ’26 목표)이면 버리고 경고, ’24·’25 실적 + 목표는 실적 2개라 남음", () => {

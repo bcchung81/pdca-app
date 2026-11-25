@@ -3,10 +3,11 @@
 // 3차(2026-11-17): 깨진 초안·한도를 넘는 글·다시 세기 실패는 던지지 않고 「없는 숫자 확인 불가」(막힘), 모양 검사를 지난 초안은 화면 함수가 던지지 않음.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { describedText } from "../ai/describe.ts";
 import type { Block } from "./blocks.ts";
 import { layoutBusiness, sheetsOf } from "./business-layout.ts";
 import { sheetHtml } from "./business-html.ts";
-import { SPEC_STRING_MAX, evSourceIds, readDraftSpec, recountDraft, recountFailNote, recountUnknown, specIssue, unknownView, unknownWarnings } from "./draft-recount.ts";
+import { SPEC_STRING_MAX, evSourceIds, readDraftSpec, recountDraft, recountFailNote, recountUnknown, specIssue, unknownView, unknownWarnings, unlinkedHint, withUnlinkedHint } from "./draft-recount.ts";
 import { recheckMgSection } from "./mg-draft.ts";
 import type { MgPart } from "./mg-types.ts";
 import { type ReportSectionSpec, recheckSection, sectionText } from "./section.ts";
@@ -63,6 +64,44 @@ test("저장 뒤 근거가 늘어 다시 센 값에서 빠진 숫자는 저장�
   assert.deepEqual(r.unknown, ["87.5%", "9,999"]);
   assert.deepEqual(r.added, []);
   assert.deepEqual(r.warnings, ["판면: 어림 300mm", "카드·첨부 자료에 없는 숫자 2개 — 원자료로 확인하거나 지워 주세요: 87.5%, 9,999"]);
+});
+
+const UNLINKED = { name: "다른 과제 자료.hwpx", text: "만족도 87.5%(시범)", relation: "same-report" as const, numberEvidence: false };
+const DRAWN = { name: "현황판.png", text: describedText("현황판 방문 1,900명", "image"), relation: "card" as const, numberEvidence: false };
+const LINKED = { name: "연결 자료.pdf", text: "만족도 87.5%", relation: "matched" as const, numberEvidence: true };
+
+test("연결 안내(2026-11-25): 없는 숫자가 연결하지 않은 추가자료에 있으면 파일 이름과 할 일, 그림 설명 글에 있으면 그 까닭 — 다시 센 줄·저장된 줄 모두, 막힘 등급 그대로(두 트랙)", () => {
+  const r = recountDraft(draft, card, KNOWN, { unknown: [], warnings: ["판면: 어림 300mm"] }, [UNLINKED, DRAWN]);
+  assert.match(r.warnings[0], /^카드·첨부 자료에 없는 숫자 1개\(저장된 점검 결과에 없던 1개를 다시 셈.*: 87\.5% \(87\.5%은\(는\) 이 과제에 연결하지 않은 추가자료 「다른 과제 자료\.hwpx」에 있음 — 추가자료에서 이 과제에 연결하면 근거로 인정\)$/);
+  assert.equal(warningLevel(r.warnings[0]), "block");
+  assert.deepEqual(r.warnings.slice(1), ["판면: 어림 300mm"], "다른 경고는 그대로");
+  // 저장된 줄(다시 센 값과 같음)에도 붙음
+  const line = "카드·첨부 자료에 없는 숫자 1개 — 원자료로 확인하거나 지워 주세요: 87.5%";
+  const kept = recountDraft(draft, card, KNOWN, { unknown: ["87.5%"], warnings: [line] }, [UNLINKED]);
+  assert.ok(kept.warnings[0].startsWith(`${line} (87.5%은(는) 이 과제에 연결하지 않은`));
+  // 경영관리(spec.mg)도 같은 길
+  const part: MgPart = { key: "1.1.가", evalNo: 1, evalTitle: "가짜 평가내용", themeNo: 1, themeTitle: "가짜 대주제", mark: "가", title: "가짜 절", story: "", why: "" };
+  const mg = { ...draft, mg: { indicator: "가짜 지표", parts: [part], at: [part.key] } } as unknown as ReportSectionSpec;
+  const drawn = { ...DRAWN, text: describedText("현황판 만족도 87.5%", "pdf") };
+  assert.match(recountDraft(mg, card, KNOWN, { unknown: [], warnings: [] }, [drawn]).warnings[0], /에 없는 숫자 1개.* \(87\.5%은\(는\) 「현황판\.png」에 있으나 AI가 그림을 보고 적은 글이라 근거로 인정하지 않음 — 원본 글이 있는 파일로 올리거나 원자료로 확인\)$/);
+});
+
+test("연결 안내: 연결하지 않은 자료·그림 설명이 없거나 그 글에 없는 숫자면 경고가 예전과 바이트까지 같음(연결하면 바로 사라짐)", () => {
+  const stored = { unknown: ["87.5%"], warnings: ["판면: 어림 300mm", "카드·첨부 자료에 없는 숫자 1개 — 원자료로 확인하거나 지워 주세요: 87.5%"] };
+  const before = recountDraft(draft, card, KNOWN, stored);
+  for (const files of [[], [LINKED], [{ ...UNLINKED, text: "만족도 88.5%·187.5%" }], [DRAWN]]) assert.deepEqual(recountDraft(draft, card, KNOWN, stored, files), before);
+  assert.deepEqual(before.warnings, stored.warnings);
+  assert.deepEqual(withUnlinkedHint(["문장: 너무 김"], ["87.5%"], [UNLINKED]), ["문장: 너무 김"], "없는 숫자 줄이 없으면 더하지 않음");
+});
+
+test("unlinkedHint: 쉼표·단위 표기가 달라도 같은 수, 둘 다에 있으면 연결로 풀리는 쪽만, 숫자 5개·파일 3건까지, 연결하지 않은 그림 설명은 연결 안내를 안 함", () => {
+  assert.match(unlinkedHint(["1,900"], [DRAWN]), /^1,900은\(는\) 「현황판\.png」에 있으나/);
+  assert.match(unlinkedHint(["1900"], [{ ...DRAWN, relation: "same-report" }]), /에 있으나 AI가 그림을 보고/);
+  assert.equal(unlinkedHint(["87.5%"], [UNLINKED, { ...DRAWN, text: describedText("만족도 87.5%", "image") }]).includes("그림"), false);
+  const many = Array.from({ length: 5 }, (_, i) => ({ ...UNLINKED, name: `자료${i}.hwp`, text: "11 12 13 14 15 16 17" }));
+  assert.equal(unlinkedHint(["11", "12", "13", "14", "15", "16", "17", "99"], many), "11, 12, 13, 14, 15 외 2개은(는) 이 과제에 연결하지 않은 추가자료 「자료0.hwp」·「자료1.hwp」·「자료2.hwp」 외 2건에 있음 — 추가자료에서 이 과제에 연결하면 근거로 인정");
+  assert.match(unlinkedHint(["87.5%", "1,900"], [UNLINKED, DRAWN]), /근거로 인정 \/ 1,900은\(는\)/);
+  assert.equal(unlinkedHint([], [UNLINKED]), "");
 });
 
 test("unknownWarnings: 저장값에 없던 숫자가 있으면 기존 없는 숫자 줄 자리를 바꾸고(다시 센 것 먼저), 다른 경고 순서는 그대로", () => {

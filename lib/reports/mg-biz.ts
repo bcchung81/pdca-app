@@ -2,12 +2,13 @@
 // 읽기는 lib/reports/mg-biz-queries.ts(DB 함수 mg_biz_ref_texts — 그 경영관리 카드를 읽을 수 있는 사람만), 여기서는 그 결과를 요청 자료·숫자 근거·초안 근거 목록으로 바꿈.
 // - AI가 보는 글은 원문 그대로(원장 → 경평 초안 → 붙임, 주요사업마다). 이 경영관리 과제의 첨부와 섞이지 않게 docs는 MaterialDoc(kind card·report)이 아님 —
 //   초안 근거 목록(spec.sources)에는 주요사업 하나당 biz 한 줄만 적고(붙임은 따로 적지 않음), 이 카드의 자료로 착각하지 않게 함(draft-sources.ts specSources·withFileSources)
-// - 숫자 근거: 원장·붙임·초안 글 모두 인정. 단 그 주요사업 초안의 「없는 숫자」는 숫자 근거 글에서 가려 경영관리 초안에서도 「없는 숫자」로 남김.
+// - 숫자 근거: 원장·붙임·초안 글 모두 인정(AI가 그림·스캔을 보고 적은 붙임 글은 인용 대조에만 — 2026-11-25). 단 그 주요사업 초안의 「없는 숫자」는 숫자 근거 글에서 가려 경영관리 초안에서도 「없는 숫자」로 남김.
 //   없는 숫자는 저장값(card_report_drafts.unknown_numbers — 초안을 쓸 수 있는 사람이 앱 밖에서 비울 수 있음)만 믿지 않고 여기서 원장·붙임으로 다시 센 값과 합침
 //   (2026-11-16 시큐어 코딩 2차 점검). 그 초안의 전년 절·실사 답변·연결 조각은 여기 없어 그것으로만 맞던 숫자도 가려짐 — 근거가 적을수록 더 가리는 안전한 쪽
 // - 인용 대조: 초안 원문(가린 숫자가 든 구절도 원문에서 찾음)
 // - 깨진 초안(앱 밖에서 바꿔 모양·크기가 맞지 않음, 풀다가 던짐)은 그 주요사업만 통째로 빼고 「읽을 수 없음」 경고(2026-11-17 3차 — 경영관리 화면·집필이 500이 되지 않게)
 
+import { isDescribedText } from "../ai/describe.ts";
 import { inspectionCardText } from "../ai/inspect.ts";
 import { stripNeeds } from "./actuals.ts";
 import { specIssue } from "./draft-recount.ts";
@@ -22,7 +23,8 @@ export interface BizDoc {
   name: string;
   text: string;
   relation: Extract<ReportFile["relation"], "biz" | "biz-draft">;
-  numberEvidence: true;
+  /** 그림 설명 붙임만 false(material-match.ts fileRelation과 같은 판정) */
+  numberEvidence: boolean;
 }
 
 export interface BizMaterials {
@@ -30,7 +32,7 @@ export interface BizMaterials {
   docs: BizDoc[];
   /** 숫자 근거 글 — 초안 글은 그 초안의 없는 숫자를 가린 사본 */
   known: string;
-  /** 인용 대조에만 더하는 글(초안 원문) */
+  /** 인용 대조에만 더하는 글(초안 원문·그림 설명 붙임) */
   quote: string;
   /** 블록 고치기·분량 보강의 근거 글(「근거 — 첨부·전년 보고서 절·실사 답변」)에 붙일 원문 — 이름 머리 포함 */
   prompt: string;
@@ -79,11 +81,11 @@ export const withoutBizFiles = <T extends { relation?: string }>(files: readonly
 export const bizSourceName = (taskId: string) => `${taskId} 경평 초안`;
 
 /**
- * 주요사업 초안의 없는 숫자 = 저장값 ∪ 원장(카드 글)·붙임 글만으로 다시 센 값(저장 경로와 같은 recheckSection — 주요사업 초안). 저장값을 비워도 다시 센 숫자는 가려지고,
+ * 주요사업 초안의 없는 숫자 = 저장값 ∪ 원장(카드 글)·붙임 글(그림 설명 붙임은 빼고)만으로 다시 센 값(저장 경로와 같은 recheckSection — 주요사업 초안). 저장값을 비워도 다시 센 숫자는 가려지고,
  * 원장·붙임 숫자 두 개로 셈한 값(합·차·증감률 — number-calc.ts)은 근거로 남음
  */
 export function bizUnknown(spec: NonNullable<ReturnType<typeof readSection>>, ref: Pick<BizRefText, "data" | "unknownNumbers" | "files">): string[] {
-  const fresh = recheckSection(spec, ref.data as Parameters<typeof recheckSection>[1], ref.files.map((f) => f.text).join("\n")).unknownNumbers;
+  const fresh = recheckSection(spec, ref.data as Parameters<typeof recheckSection>[1], ref.files.filter((f) => !isDescribedText(f.text)).map((f) => f.text).join("\n")).unknownNumbers;
   return [...new Set([...ref.unknownNumbers, ...fresh])];
 }
 
@@ -110,8 +112,8 @@ function bizRefMaterials(ref: BizRefText): { docs: BizDoc[]; known: string[]; qu
   }
   for (const f of ref.files) {
     if (!f.text.trim()) continue;
-    docs.push({ id: `${ref.cardId}#${f.kind}:${f.id}`, name: `${label} — 붙임 ${f.name}`, text: f.text, relation: "biz", numberEvidence: true });
-    known.push(f.text);
+    docs.push({ id: `${ref.cardId}#${f.kind}:${f.id}`, name: `${label} — 붙임 ${f.name}`, text: f.text, relation: "biz", numberEvidence: !isDescribedText(f.text) });
+    (isDescribedText(f.text) ? quote : known).push(f.text);
   }
   return { docs, known, quote, source: { kind: "biz", id: ref.cardId, name: bizSourceName(ref.taskId), stamp: ref.stamp, at: ref.updatedAt } };
 }

@@ -12,11 +12,11 @@ import { createClient } from "../../../../lib/supabase/server.ts";
 import { type LedgerCardInfo, type SearchCard, type StoredMatch, isCardUid, ledgerChars } from "./match-model.ts";
 
 /** 이 평가구분의 자료 파일 목록(최신순). 읽은 글 전문은 읽지 않음(글자 수만) */
-export async function loadEvalMaterialItems(kind: EvalKind): Promise<{ items: EvalMaterialItem[]; sizeRows: Array<{ eval_unit_id: string | null; parsed_chars: number | null }> }> {
+export async function loadEvalMaterialItems(kind: EvalKind): Promise<{ items: EvalMaterialItem[]; sizeRows: Array<{ eval_unit_id: string | null; parsed_chars: number | null; ai_excluded: boolean }> }> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("eval_materials")
-    .select("id, eval_unit_id, file_name, bytes, doc_type, is_evidence, eval_no, edition, as_of, scanned, storage_path, parse_status, parse_error, parsed_chars, created_at")
+    .select("id, eval_unit_id, file_name, bytes, doc_type, is_evidence, eval_no, edition, as_of, scanned, sensitive, ai_excluded, storage_path, parse_status, parse_error, parsed_chars, created_at")
     .eq("kind", kind)
     .eq("year", EVAL_YEAR)
     .order("created_at", { ascending: false });
@@ -38,11 +38,13 @@ export async function loadEvalMaterialItems(kind: EvalKind): Promise<{ items: Ev
       docType: Number(r.doc_type),
       isEvidence: r.is_evidence === true,
       // 읽은 글이 그림 설명인지는 글 전문이 있어야 앎 — 올릴 때 서버가 이미 근거를 꺼 두므로 여기서는 칸·종류·스캔만 봄
-      evidenceEffective: isEvalDocType(r.doc_type) && materialIsEvidence({ doc_type: Number(r.doc_type), is_evidence: r.is_evidence === true, scanned: r.scanned === true }),
+      evidenceEffective: isEvalDocType(r.doc_type) && materialIsEvidence({ doc_type: Number(r.doc_type), is_evidence: r.is_evidence === true, scanned: r.scanned === true, ai_excluded: r.ai_excluded === true }),
       evalNo: Number(r.eval_no ?? 0),
       edition: r.edition ?? null,
       asOf: r.as_of ?? null,
       scanned: r.scanned === true,
+      sensitive: r.sensitive === true,
+      aiExcluded: r.ai_excluded === true,
       parseStatus: r.parse_status === "parsed" || r.parse_status === "failed" ? r.parse_status : "pending",
       parseError: r.parse_error ?? null,
       chars: r.parsed_chars === null ? null : Number(r.parsed_chars),
@@ -50,7 +52,7 @@ export async function loadEvalMaterialItems(kind: EvalKind): Promise<{ items: Ev
       url: urlOf.get(r.storage_path) ?? null,
     }),
   );
-  return { items, sizeRows: rows.map((r) => ({ eval_unit_id: r.eval_unit_id ?? null, parsed_chars: r.parsed_chars === null ? null : Number(r.parsed_chars) })) };
+  return { items, sizeRows: rows.map((r) => ({ eval_unit_id: r.eval_unit_id ?? null, parsed_chars: r.parsed_chars === null ? null : Number(r.parsed_chars), ai_excluded: r.ai_excluded === true })) };
 }
 
 /** rpc eval_card_ledgers가 돌려주는 한 줄(원장 JSON 포함 — 서버 안에서만 쓰고 화면에는 안 넘김) */

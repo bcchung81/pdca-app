@@ -9,7 +9,7 @@ import { writerBundleOpts, writerScope } from "../../../lib/knowledge/mode-profi
 import { latestInspection, loadWriterKnowledge } from "../../../lib/ai/writer-knowledge.ts";
 import { loadMaterialTexts } from "../../../lib/ai/attachments.ts";
 import { MATERIAL_COLS, type MaterialDoc, type MaterialRow, fileRefs } from "../../../lib/ai/material-text.ts";
-import { type VerifiedComment, readCommentInput, verifyComments } from "../../../lib/ai/comments.ts";
+import { type VerifiedComment, readCommentInput, readExcludeIds, verifyComments } from "../../../lib/ai/comments.ts";
 import { aiErrorMessage, callChat, callComments, callWriter, modelLabel } from "../../../lib/ai/run.ts";
 import { launchAiJob, startAiJob } from "../../../lib/ai/background.ts";
 import { ASK_CLIP, type AssistTurn, askLines } from "../../../lib/ai/assist-thread.ts";
@@ -386,6 +386,8 @@ export interface CommentJobData {
   comments: VerifiedComment[];
   model: string;
   card: Record<string, unknown>;
+  /** AI가 못 읽어 뺀 카드 자료 이름(옛 결과에는 없음 — readSkippedNames) */
+  skipped?: string[];
 }
 
 /** 코멘트 시작: 백그라운드 작업 requestId */
@@ -400,7 +402,7 @@ export async function runCardComments(uid: string, payload: string): Promise<Com
   const me = await requireUser("/cards");
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   if (!payload || payload.length > 900_000) return { ok: false, message: "보낼 내용이 없거나 너무 큽니다." };
-  let raw: { card?: unknown; comments?: unknown; keeps?: unknown };
+  let raw: { card?: unknown; comments?: unknown; keeps?: unknown; exclude?: unknown };
   try {
     raw = JSON.parse(payload);
   } catch {
@@ -425,8 +427,8 @@ export async function runCardComments(uid: string, payload: string): Promise<Com
     .filter(([, n]) => n)
     .map(([k, n]) => `${k}:${n}`)
     .join(",");
-  // 근거: 공통 지식 규칙 범위 전부 + 이 카드의 카드 전용 자료 전부(참고자료 설계 1·2단계 — 「첨부 기준으로 수치 고쳐 줘」 같은 코멘트도 근거로 처리)
-  const [kb, loaded] = await Promise.all([loadCardBundle(supabase, { id: card.id, evalUnitId: card.eval_unit_id, data: working }, "card", "comment"), loadCardFiles(supabase, card.id, [])]);
+  // 근거: 공통 지식 규칙 범위 전부 + 이 카드의 카드 전용 자료 전부(참고자료 설계 1·2단계 — 「첨부 기준으로 수치 고쳐 줘」 같은 코멘트도 근거로 처리). 작성지원 창에서 뺀 자료(exclude)만 뺌
+  const [kb, loaded] = await Promise.all([loadCardBundle(supabase, { id: card.id, evalUnitId: card.eval_unit_id, data: working }, "card", "comment"), loadCardFiles(supabase, card.id, readExcludeIds(raw.exclude))]);
   // 남용 방지·호출 기록: 같은 카드 코멘트 묶음 중복 막기 + AI 작성지원과 합산(lib/ai/request-log.ts)
   const job = await startAiJob({ userId: me.id, cardId: card.id, kind: "comment", mode });
   if (!job.ok) return { ok: false, message: job.message };
@@ -436,7 +438,7 @@ export async function runCardComments(uid: string, payload: string): Promise<Com
     try {
       const call = await callComments({ card: working, targets, kb, req: { periodLabel: `${period.slice(0, 4)}년 ${Number(period.slice(5))}월`, comments: input.comments, keeps: input.keeps }, files: loaded.files });
       await ai.finish({ status: "ok", model: call.provider === "cli" ? `cli/${call.model}` : call.model, usage: call.usage, timings: { call: Date.now() - t0 } });
-      const data: CommentJobData = { comments: verifyComments(call.result, working, targets, input.comments), model: modelLabel(call), card: working };
+      const data: CommentJobData = { comments: verifyComments(call.result, working, targets, input.comments), model: modelLabel(call), card: working, skipped: loaded.skipped };
       return { ok: true, message: "", data };
     } catch (e) {
       const message = aiErrorMessage(e);

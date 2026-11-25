@@ -158,6 +158,8 @@ export function CardEditor(props: {
   rev?: number;
   /** 메타 막대 안에 더 둘 조작(고정 영역 확정 등) */
   metaSlot?: React.ReactNode;
+  /** 작성지원 창에서 뺀 카드 자료 id(드래그 AI 수정도 같은 자료를 씀 — 없으면 뺀 것 없음) */
+  excludeIds?: string[];
   /** 오른쪽 패널 구분선을 끄는 중 — 그동안 카드 쪽 배율 재계산을 멈춤(useFitZoom paused) */
   zoomPaused?: boolean;
 }) {
@@ -322,12 +324,18 @@ export function CardEditor(props: {
     } else if (savedSeq.current !== seq.current) schedule();
   };
 
+  // 보낼 때 읽는 「뺀 자료」(창이 다시 그려져도 최신 값)
+  const excludeRef = useRef<string[]>([]);
+  useLayoutEffect(() => {
+    excludeRef.current = props.excludeIds ?? [];
+  });
   // 리뷰어 코멘트: AI 편집을 합친 카드를 넣고, 다시 그린 뒤 새로 생긴 글을 노랗게
   const review = useCardReview({
     uid,
     userId: props.userId,
     readOnly: props.readOnly,
     locked: props.locked,
+    getExclude: () => excludeRef.current,
     getCard: () => cardRef.current,
     applyCard: (next) => {
       flashPrev.current = textCounts(boxRef.current);
@@ -809,7 +817,7 @@ export function CardEditor(props: {
               notes={review.notes}
               card={card}
               composerPath={composer?.target.path ?? null}
-              composer={composer ? <Composer state={composer} mode={reviewMode} card={card} onChange={setComposer} onSend={sendComposer} onClose={closeComposer} /> : null}
+              composer={composer ? <Composer state={composer} mode={reviewMode} card={card} excluded={props.excludeIds?.length ?? 0} onChange={setComposer} onSend={sendComposer} onClose={closeComposer} /> : null}
               canToggle={review.canToggle}
               onCancel={(id) => {
                 const back = review.cancel(id);

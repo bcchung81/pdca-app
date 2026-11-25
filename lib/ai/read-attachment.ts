@@ -20,6 +20,10 @@ export interface ReadDeps {
   attachLabel: string;
 }
 
+/** 「AI에 보내지 않음」 파일의 그림 설명 자리 — AI를 부르지 않고 보류(pending)만. 끄면 다음 요청 때 다시 읽음 */
+export const NO_DESCRIBE_MSG = "AI에 보내지 않는 파일이라 읽지 않음";
+export const noDescribe: ReadDeps["describe"] = async () => ({ ok: false, unavailable: true, error: NO_DESCRIBE_MSG });
+
 export async function readAttachmentWith(bytes: Uint8Array, name: string, deps: ReadDeps): Promise<ParseOutcome> {
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const failed = (error: string, describe?: DescribeInfo): ParseOutcome => ({ status: "failed", text: "", error, sha256, ...(describe ? { describe } : {}) });

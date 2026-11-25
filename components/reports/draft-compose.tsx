@@ -631,7 +631,7 @@ export function DraftCompose(props: {
               </div>
             )
           }
-          attach={isUnit ? undefined : { accept: ATTACH_ACCEPT, disabled: Boolean(uploading) || Boolean(busy), title: `파일 첨부 — 카드 전용 자료로 올려 고른 근거에 넣음(다음 집필·자료 반영 고치기·블록 고치기가 씀), 끌어 놓아도 됩니다(${ATTACH_LABEL})`, onFiles: (files) => void addFiles(files) }}
+          attach={isUnit ? undefined : { accept: ATTACH_ACCEPT, disabled: Boolean(uploading) || Boolean(busy), title: `파일 첨부 — 카드 전용 자료로 올려 고른 근거에 넣음(다음 집필·자료 반영 고치기·블록 고치기가 씀), 끌어 놓아도 됩니다(${ATTACH_LABEL}). 올린 파일의 글 전체가 외부 AI로 보내집니다 — 개인 연락처·대외비가 없는지 확인해 주세요`, onFiles: (files) => void addFiles(files) }}
           value={memo}
           onChange={setMemo}
           maxLength={MEMO_MAX}

@@ -5,6 +5,7 @@
 // 여기는 조건·반복·셈(분량 공식, 첨부 글 몫, 전년 절 「같은 과제」 기준)만 — 보고서 작성 지침이 따로 오면 프롬프트 파일을 바꿉니다.
 
 import { z } from "zod";
+import { isDescribedText } from "../ai/describe.ts";
 import { dataEnvelope, dataText } from "../ai/envelope.ts";
 import { cardOutline } from "../ai/writer.ts";
 import { flattenHtmlTables } from "../knowledge/rich-text.ts";
@@ -173,8 +174,18 @@ export interface ReportFile {
    * same-report = 연결하지 않은 같은 보고서 자료 · biz = 경영관리 초안이 참고한 주요사업의 원장·붙임 · biz-draft = 그 주요사업 경평 초안 글(lib/reports/mg-biz.ts). 비우면 card(옛 호출·시험)
    */
   relation?: "card" | "matched" | "same-report" | "biz" | "biz-draft";
-  /** 수치를 숫자 근거로 인정하는 자료인가 — false면 인용 대조에만 씀(다른 과제 수치가 섞이는 것을 막음). 비우면 인정 */
+  /** 수치를 숫자 근거로 인정하는 자료인가 — false면 인용 대조에만 씀(다른 과제 수치가 섞이는 것을 막음·그림 설명 글). 비우면 인정 */
   numberEvidence?: boolean;
+}
+
+/**
+ * 요청 글의 관계 문구 절 이름(files.relation.* — 두 트랙 공용): 그림 설명 글(AI가 그림·스캔을 보고 적은 글)이면 「수치를 근거로 씀」 대신 그 파일에만 쓰는 문구
+ * (이 과제 자료 described · 주요사업 붙임 biz-described). 연결하지 않은 같은 보고서 자료는 이미 근거 아님 문구라 그대로
+ */
+export function fileRelationKey(f: Pick<ReportFile, "relation" | "text">): "card" | "matched" | "same" | "described" | "biz" | "biz-draft" | "biz-described" {
+  if (f.relation === "same-report") return "same";
+  if (f.relation === "biz-draft" || !isDescribedText(f.text)) return f.relation ?? "card";
+  return f.relation === "biz" ? "biz-described" : "described";
 }
 
 export interface SectionContext {
@@ -319,6 +330,7 @@ export const REQUEST_SECTIONS = [
   "files.relation.card",
   "files.relation.matched",
   "files.relation.same",
+  "files.relation.described",
   "plan.head",
   "plan.block",
   "plan.human",
@@ -485,7 +497,7 @@ export function sectionPrompt(
     // 자료마다 전체 글(자르지 않음 — 넘치면 lib/ai/budget.ts가 멈춤)
     lines.push("", r("files.head", { count: files.length }));
     files.forEach((f, i) => {
-      lines.push("", r("files.item", { n: i + 1, name: dataText(f.name), relation: r(`files.relation.${f.relation === "same-report" ? "same" : (f.relation ?? "card")}` as (typeof REQUEST_SECTIONS)[number]) }));
+      lines.push("", r("files.item", { n: i + 1, name: dataText(f.name), relation: r(`files.relation.${fileRelationKey(f)}` as (typeof REQUEST_SECTIONS)[number]) }));
       // 첨부 글은 봉투에 넣음(글은 그대로 — 봉투 이름의 여닫는 태그만 무력화, lib/ai/envelope.ts)
       lines.push(dataEnvelope("attachment", f.text));
     });
@@ -739,11 +751,17 @@ export function knownNumbers(card: Json, extraText = ""): Set<string> {
   return addKnownNumbers(cardNumbers(card), extraText);
 }
 
+/** 글에 그 숫자 조각이 있는지 보는 함수(초안 숫자 대조와 같은 열쇠 — 쉼표·빈칸·단위 표기 무시). 없는 숫자가 어느 첨부 글에 있는지 찾을 때 씀(draft-recount.ts) */
+export function numberFinder(text: string): (tok: string) => boolean {
+  const known = addKnownNumbers(new Set<string>(), text);
+  return (tok) => known.has(numKey(tok)) || known.has(numKey(tok).replace(/(%|배)$/, ""));
+}
+
 /** 근거 원문 열쇠(인용 대조)와 아는 숫자(숫자 대조) — verifySection·구성안 정리가 같은 근거를 씀 */
 /**
  * 초안 근거 글 두 벌(서버 액션·연기 시험 공용): known = 숫자 대조에도 쓰는 글(첨부 전체 글·전년 절·실사 답변 — 원장 계량 실적 줄은 카드 글이라 knownNumbers가 이미 셈),
  * quoteOnly = 인용 대조에만 쓰는 글(평가 기준·평가위원 지적·유관기관 사례, 숫자 근거로 인정하지 않는 첨부). 첨부는 AI에 넣은 글과 같은 전체 글이라 뒤쪽 숫자도 근거로 인정(참고자료 설계 P5) —
- * 단 보고서 추가자료는 사람이 이 과제에 연결(확정)한 것만(ReportFile.numberEvidence)
+ * 단 보고서 추가자료는 사람이 이 과제에 연결(확정)한 것만, 그림 설명 글은 어느 자료든 아님(ReportFile.numberEvidence)
  */
 /** 과제 대응표가 이 과제에 연결한 공통 지식 조각 중 숫자 근거로 쓰는 유형 — KCA 자신의 2025 보고서 절·실사 답변(평가위원 지적은 인용 대조에만) */
 export const LINKED_NUMBER_TYPES: readonly string[] = ["report_section", ...SURVEY_TYPES];
@@ -753,7 +771,7 @@ export const LINKED_NUMBER_TYPES: readonly string[] = ["report_section", ...SURV
  * 실사는 평가 근거 3건까지만 골라, 이 과제에 연결된 2025 절·실사 답변의 KCA 수치가 「없는 숫자」로 붉게 칠해졌음: 평가 라운드 초안의 없는 숫자 10개 중 6개가 실사 답변 수치)
  */
 export function draftEvidence(files: ReportFile[], prior: PriorPick[], lens: LensRef[], actuals: YearActuals, linked: Array<{ unitType: string; text: string }> = []): { known: string; quoteOnly: string; past: string; current: string } {
-  // 숫자 근거로 인정하지 않는 자료(이 과제에 연결하지 않은 보고서 추가자료)의 글은 인용 대조에만 — 다른 과제 수치가 이 과제 초안에 섞여도 「없는 숫자」로 잡히게(참고자료 3단계 P3)
+  // 숫자 근거로 인정하지 않는 자료(이 과제에 연결하지 않은 보고서 추가자료·그림 설명 글)의 글은 인용 대조에만 — 다른 과제 수치가 이 과제 초안에 섞여도 「없는 숫자」로 잡히게(참고자료 3단계 P3)
   const counted = files.filter((f) => f.numberEvidence !== false);
   const known = [...counted.map((f) => f.text), ...prior.map((p) => p.section.text), ...lens.filter((x) => x.group === "survey").map((x) => x.text), ...linked.filter((x) => LINKED_NUMBER_TYPES.includes(x.unitType)).map((x) => x.text)].join("\n");
   const quoteOnly = [...files.filter((f) => f.numberEvidence === false).map((f) => f.text), ...lens.filter((x) => x.group !== "survey").map((x) => x.text)].join("\n");

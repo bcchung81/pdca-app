@@ -83,8 +83,8 @@ async function loadBizTexts(supabase: SupabaseClient, cardId: string, year: numb
   return out;
 }
 
-/** 저장된 초안 하나의 숫자 근거 글(known) — draft-recount.ts recountDraft에 넘김 */
-export async function loadDraftKnown(supabase: SupabaseClient, card: RecountCard, spec: ReportSectionSpec, year: number, pre: RecountPre = {}): Promise<string> {
+/** 저장된 초안 하나의 숫자 근거 글(known)과 그 초안의 첨부(files — 지금 연결 상태·그림 설명 판정) — draft-recount.ts recountDraft에 넘김 */
+export async function loadDraftKnown(supabase: SupabaseClient, card: RecountCard, spec: ReportSectionSpec, year: number, pre: RecountPre = {}): Promise<{ known: string; files: ReportFile[] }> {
   const src = specSources(spec.sources, spec.priorKeys);
   const ids = { card: [...new Set(src.card)], report: [...new Set(src.report)] };
   const mg = isMgmtCard(card.data);
@@ -105,8 +105,9 @@ export async function loadDraftKnown(supabase: SupabaseClient, card: RecountCard
     .map((section) => ({ section, score: 0 }));
   const actuals = yearActuals(card.data, isoDay(), mg ? { wide: true } : {});
   const ev = draftEvidence(files, prior, lens, actuals, relevantRefs(kb));
-  if (!mg) return ev.known;
-  return [ev.known, mgNumbers, ...(bizRefs.length ? [bizMaterials(bizRefs).known] : [])].join("\n");
+  if (!mg) return { known: ev.known, files };
+  const biz = bizRefs.length ? bizMaterials(bizRefs) : null;
+  return { known: [ev.known, mgNumbers, ...(biz ? [biz.known] : [])].join("\n"), files: [...files, ...(biz?.docs ?? [])] };
 }
 
 /** 저장값(unknown_numbers·warnings) — 그대로 넘기면 됨 */
@@ -122,14 +123,14 @@ export interface StoredCheck {
 export async function recountStored(supabase: SupabaseClient, card: RecountCard, spec: ReportSectionSpec, year: number, stored: StoredCheck, pre: RecountPre = {}): Promise<RecountView> {
   const issue = specIssue(spec);
   if (issue) return recountFailed(stored, issue);
-  let known: string;
+  let read: Awaited<ReturnType<typeof loadDraftKnown>>;
   try {
-    known = await loadDraftKnown(supabase, card, spec, year, pre);
+    read = await loadDraftKnown(supabase, card, spec, year, pre);
   } catch (e) {
     console.error("recountStored known", card.id, e);
     return recountFailed(stored, "근거 자료를 읽지 못함", e);
   }
-  const v = recountDraft(spec, card.data, known, stored);
+  const v = recountDraft(spec, card.data, read.known, stored, read.files);
   if (v.error !== undefined) console.error("recountStored", card.id, v.error);
   return v;
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, ChevronDown, ChevronUp, Copy, Ellipsis } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type Dispatch, type ReactNode, type SetStateAction, useCallback, useEffect, useRef, useState } from "react";
 import { clearCardAiResults, getCardConsultTitles, getCardSelectPreview, runCardAssist, runCardChat } from "../../app/(app)/cards/actions";
 import { type CardMaterial, finishCardMaterialUpload, listCardMaterials, startCardMaterialUpload } from "../../app/(app)/cards/materials-actions";
 import { ASK_CLIP, type AssistTurn, CHAT_MODE, type TurnMode, askLines, assistKey, chatHistory, fromChatMessages, legacyChatKey, mergeServerTurns, modeLabel, patchTurn, pushTurn, readTabRecord, readTurns, sameTurns, sweepTabStore, threadMarkdown, turnHeadline, turnMarkdown, writeTabRecord } from "../../lib/ai/assist-thread.ts";
@@ -123,6 +123,9 @@ export function AiAssist(props: {
   modeRequest?: { mode: WriterMode; n: number };
   /** 확정된 고정 영역(부서 작성본) — 이 칸을 고치는 제안은 반영 단추 대신 안내(편집기도 반영을 막음) */
   locked?: string[];
+  /** 화면에서 뺀 카드 자료 id — 작업 공간이 쥐고 드래그 AI 수정(여백 메모)도 같이 씀 */
+  off: Set<string>;
+  onOffChange: Dispatch<SetStateAction<Set<string>>>;
 }) {
   const { uid, userId: me } = props;
   const active = props.active !== false;
@@ -139,7 +142,7 @@ export function AiAssist(props: {
   // 첨부: 이 카드의 자료 전부가 기본으로 근거에 들어감(참고자료 설계 1단계) — off는 화면에서 뺀 자료 id
   const [docs, setDocs] = useState<CardMaterial[]>([]);
   const [canEdit, setCanEdit] = useState(false);
-  const [off, setOff] = useState<Set<string>>(() => new Set());
+  const { off, onOffChange: setOff } = props;
   const [uploading, setUploading] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
@@ -215,9 +218,14 @@ export function AiAssist(props: {
       listCardMaterials(uid).then((r) => {
         setDocs(r.items);
         setCanEdit(r.canEdit);
+        // 지워진 자료 id는 뺀 목록에서도 정리(「자료 N건 뺌」이 실제와 같게) — 못 읽었을 때(오류)는 건드리지 않음
+        if (r.ok) {
+          const have = new Set(r.items.map((d) => d.id));
+          setOff((s) => (s.size && [...s].some((id) => !have.has(id)) ? new Set([...s].filter((id) => have.has(id))) : s));
+        }
         return r.items;
       }),
-    [uid],
+    [uid, setOff],
   );
   useEffect(() => {
     void loadDocs();
@@ -478,6 +486,7 @@ export function AiAssist(props: {
             ) : (
               <>
                 {!props.preview && <p className="text-center text-sm leading-7 text-muted-2">요청 종류를 고르고 보내세요{upload && " · 파일은 끌어 놓으면 근거로 첨부됩니다"}</p>}
+                {!props.preview && upload && <p className="text-center text-xs leading-5 break-words text-muted-2">올린 파일의 글 전체가 외부 AI로 보내집니다 — 개인 연락처·대외비가 없는지 확인해 주세요</p>}
                 <ul className="list-disc pl-5 text-sm leading-7 text-muted-2">
                   {MODES.map(([k, m]) => (
                     <li key={k}>
@@ -647,8 +656,11 @@ export function AiAssist(props: {
                     }
                     buttonClass="h-7 rounded-md border border-field-line bg-paper px-2 text-xs text-muted-2 hover:border-navy"
                   >
-                    {() =>
-                      docs.map((d) => {
+                    {() => [
+                      <p key="notice" className="border-b border-line px-3 py-1.5 text-xs leading-[1.5] break-words text-muted-2">
+                        체크한 자료의 글 전체가 외부 AI로 보내집니다 — 개인 연락처·대외비가 없는지 확인해 주세요. 뺀 자료는 드래그 AI 수정에서도 빠집니다.
+                      </p>,
+                      ...docs.map((d) => {
                         const failed = d.parseStatus === "failed";
                         // 보류(그림 설명을 아직 못 만듦 등 — 사유가 있음): 요청 때 서버가 다시 읽어 보고, 그래도 못 읽으면 답에 「AI가 못 읽어 뺀 자료」로 알림
                         const held = d.parseStatus === "pending" && Boolean(d.parseError);
@@ -676,8 +688,8 @@ export function AiAssist(props: {
                             {failed ? <span className="shrink-0 text-xs text-warn">AI가 못 읽음</span> : held ? <span className="shrink-0 text-xs text-warn">읽기 보류</span> : <span className="shrink-0 font-mono text-xs text-muted">{sizeLabel(d.bytes)}{d.chars !== null ? ` · ${charsLabel(d.chars)}` : ""}</span>}
                           </button>
                         );
-                      })
-                    }
+                      }),
+                    ]}
                   </DropMenu>
                 )}
                 {uploading && (
@@ -688,7 +700,7 @@ export function AiAssist(props: {
               </div>
             )
           }
-          attach={upload ? { accept: ATTACH_ACCEPT, disabled: Boolean(uploading), title: `파일 첨부 — 끌어 놓아도 됩니다(${ATTACH_LABEL}, 파일당 50MB). 카드 자료는 모두 AI 근거로 들어갑니다`, onFiles: (files) => void addFiles(files) } : undefined}
+          attach={upload ? { accept: ATTACH_ACCEPT, disabled: Boolean(uploading), title: `파일 첨부 — 끌어 놓아도 됩니다(${ATTACH_LABEL}, 파일당 50MB). 카드 자료는 모두 AI 근거로 들어가고, 올린 파일의 글 전체가 외부 AI로 보내집니다 — 개인 연락처·대외비가 없는지 확인해 주세요`, onFiles: (files) => void addFiles(files) } : undefined}
           value={note}
           onChange={setNote}
           maxLength={mode === "chat" ? CHAT_LIMITS.question : mode === "reflect" ? ASSIST_TEXT_MAX.reflect : ASSIST_TEXT_MAX.note}

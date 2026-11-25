@@ -7,6 +7,7 @@
 // 집필 요청 글(승인된 구성안), 집필 초안이 구성안 짜임을 따랐는지. AI 지시문은 resources/prompts/report-outline/*.md·report-draft/request.md plan.*
 
 import { z } from "zod";
+import { isDescribedText } from "../ai/describe.ts";
 import { type Descriptions, type PromptSet, type PromptSpec, described, fillFrom } from "../prompts/template.ts";
 import { BLOCK_KINDS, type Block, type BlockKind, FIGURE_KINDS, FIGURE_LABEL, FIGURE_POS, FIGURE_SIZES, type Figure, MAIN_STORIES, MG_BLOCK_KINDS, type MainStory, STORIES, type Story, VARIANTS, cleanFigures, isGridTable, isPanelCompare } from "./blocks.ts";
 import { FIT_BAND, type HeadMode, PAGE_MM, blockAreaMm, blockWidth, bodyLayout, bulletLines, canonicalBlock, figuresWidth, fitReport, guardFigureText, hangulPerLine, isBoxBlock, mgBulletCell, slotOf, stageHeadMm, statsLine } from "./fit.ts";
@@ -322,8 +323,21 @@ export function cleanAxes(raw: unknown, ids: Set<string>): PerfAxis[] {
  */
 export type OutlineFile = Pick<ReportFile, "name" | "text" | "relation" | "numberEvidence"> & { evRole?: "target" | "reference" };
 
-/** 숫자 근거가 아닌 첨부인지(연결하지 않은 같은 보고서 자료 · 근거가 아닌 지표 파일 — 계획 평가 지표의 계획 파일(목표 근거)은 아님) */
+/** 숫자 근거가 아닌 첨부인지(연결하지 않은 같은 보고서 자료 · 그림 설명 글 · 근거가 아닌 지표 파일 — 계획 평가 지표의 계획 파일(목표 근거)은 아님) */
 export const notNumberEvidence = (f: OutlineFile) => f.evRole !== "target" && (f.numberEvidence === false || f.relation === "same-report");
+
+/**
+ * 숫자 근거가 아닌 까닭: 지표의 근거 아닌 파일(reference) · AI가 그림·스캔을 보고 적은 글(described — 연결해도 근거가 되지 않음) · 연결하지 않은 같은 보고서 자료(unlinked — 연결하면 근거)
+ */
+export type NotEvidenceKind = "unlinked" | "described" | "reference";
+export const notEvidenceKind = (f: OutlineFile): NotEvidenceKind => (f.evRole === "reference" ? "reference" : isDescribedText(f.text) ? "described" : "unlinked");
+const NOT_EVIDENCE_KINDS: readonly NotEvidenceKind[] = ["unlinked", "described", "reference"];
+/** 「자료 필요」로 바꾼 재료 글에 붙이는 까닭 */
+const NOT_EVIDENCE_WHY: Record<NotEvidenceKind, string> = {
+  unlinked: "이 과제에 연결하면 근거로 씀(연결 전에는 이 값을 이 과제 실적으로 쓰지 않음)",
+  described: "AI가 그림을 보고 적은 글이라 숫자 근거가 아님(원본 글이 있는 파일로 올리거나 원자료로 확인)",
+  reference: "숫자 근거가 아닌 자료라 이 값을 실적으로 쓰지 않음(실적은 근거 자료로 확인)",
+};
 
 /** 자료 이름(확장자 뺌 — 재료 출처·경고에 적는 이름) */
 const fileStem = (name: string) => name.normalize("NFC").trim().replace(/\.[A-Za-z0-9]{2,5}$/, "");
@@ -355,36 +369,37 @@ const carriesFigure = (kind: MaterialKind, text: string) => kind === "figure" ||
 const maskValues = (s: string) => s.replace(/(?<![’'\d.,]|첨부\s*)\d[\d,]*(?:\.\d+)?(?!\d|\s*(?:년|월|일|분기|반기))/g, "□");
 
 /**
- * 출처가 숫자 근거가 아닌 첨부(연결하지 않은 같은 보고서 자료 — fileRelation same-report)를 가리키는 수치 재료 → 「자료 필요」(need).
+ * 출처가 숫자 근거가 아닌 첨부(연결하지 않은 같은 보고서 자료 — fileRelation same-report · 그림 설명 글)를 가리키는 수치 재료 → 「자료 필요」(need).
  * 판정은 출처(source — 「첨부 N」·자료 이름)와 첨부 관계로만 함: 같은 값이 카드·공통 지식에 있어도 출처가 그 첨부면 바꿈(다른 출처를 함께 들어도 바꿈 — 값이 어디서 왔는지 코드가 가를 수 없음).
  * 출처가 카드·공통 지식·숫자 근거 첨부(card·matched)뿐이면 그대로. 바꾼 재료의 글은 값을 □로 가리고 「연결하면 근거로 씀」을 앞에 붙임(번호는 그대로 — 블록 배정 유지).
  * 평가구분 지표 첨부(evRole): 계획 평가 지표의 계획 파일(target)은 목표 근거라 바꾸지 않고, 근거가 아닌 지표 파일(reference)만 가리키면 「숫자 근거가 아닌 자료」 안내로 바꿈(경고도 따로 — 연결 안내가 틀린 말이라서, 2026-11-24).
+ * 그림 설명 글(2026-11-25)은 연결해도 근거가 되지 않아 「원본 글이 있는 파일·원자료」 안내로 바꿈(경고도 따로, 연결 안 한 자료를 함께 들면 까닭을 나란히).
  * AI가 처음부터 need로 낸 재료도 출처나 글이 그 첨부를 가리키면 글의 값만 가림(need 글도 집필 요청 「승인된 구성안」에 그대로 들어감 — 실호출에서 「첨부 2에 … 값이 있으나 연결되지 않음」처럼 적혀 나옴)
  */
 export function unlinkedToNeed(materials: Material[], sources: ReadonlyMap<string, string>, files: readonly OutlineFile[]): { materials: Material[]; warning: string | null } {
   if (!files.some(notNumberEvidence)) return { materials, warning: null };
-  const changed: string[] = [];
-  const names = new Set<string>();
-  const refChanged: string[] = [];
-  const refNames = new Set<string>();
+  const changed: Record<NotEvidenceKind, { ids: string[]; names: Set<string> }> = { unlinked: { ids: [], names: new Set() }, described: { ids: [], names: new Set() }, reference: { ids: [], names: new Set() } };
   const out = materials.map((m) => {
     if (m.kind !== "need" && !carriesFigure(m.kind, m.text)) return m;
     const source = sources.get(m.id) ?? m.source;
     const bad = citedFiles(m.kind === "need" ? `${source} ${m.text}` : source, files).filter((i) => notNumberEvidence(files[i]));
     if (!bad.length) return m;
     if (m.kind === "need") return { ...m, text: maskValues(m.text) };
-    const label = bad.map((i) => `「${fileStem(files[i].name)}」`).join("·");
-    // 평가구분 지표의 근거 아닌 파일만 가리키면 연결 안내 대신 「근거가 아닌 자료」 안내(evRole reference — 연결해도 근거가 되지 않음)
-    const ref = bad.every((i) => files[i].evRole === "reference");
-    bad.forEach((i) => (ref ? refNames : names).add(fileStem(files[i].name)));
-    (ref ? refChanged : changed).push(m.id);
-    const why = ref ? "숫자 근거가 아닌 자료라 이 값을 실적으로 쓰지 않음(실적은 근거 자료로 확인)" : "이 과제에 연결하면 근거로 씀(연결 전에는 이 값을 이 과제 실적으로 쓰지 않음)";
-    return { ...m, kind: "need" as const, text: cleanLine(`${label} — ${why}: ${maskValues(m.text)}`, 200), when: "", quote: "", found: false };
+    // 까닭마다 자료 이름을 묶음 — 평가구분 지표의 근거 아닌 파일(reference)·그림 설명 글(described)에는 연결 안내가 틀린 말이라 그 까닭을 적음
+    const why = NOT_EVIDENCE_KINDS.flatMap((kind) => {
+      const stems = bad.filter((i) => notEvidenceKind(files[i]) === kind).map((i) => fileStem(files[i].name));
+      if (!stems.length) return [];
+      stems.forEach((s) => changed[kind].names.add(s));
+      changed[kind].ids.push(m.id);
+      return [`${stems.map((s) => `「${s}」`).join("·")} — ${NOT_EVIDENCE_WHY[kind]}`];
+    }).join(" / ");
+    return { ...m, kind: "need" as const, text: cleanLine(`${why}: ${maskValues(m.text)}`, 200), when: "", quote: "", found: false };
   });
   const quoted = (s: Set<string>) => [...s].map((n) => `「${n}」`).join("·");
   const warning = [
-    changed.length ? `재료: 이 과제에 연결하지 않은 같은 보고서 자료(${quoted(names)})를 출처로 든 수치 재료 ${changed.length}개(${changed.join("·")})를 「자료 필요」로 바꿨습니다 — 그 자료를 이 과제에 연결하면 근거로 씁니다.` : "",
-    refChanged.length ? `재료: 숫자 근거가 아닌 자료(${quoted(refNames)} — 지침·계획·전년 평가 결과·참고)를 출처로 든 수치 재료 ${refChanged.length}개(${refChanged.join("·")})를 「자료 필요」로 바꿨습니다 — 그 값은 실적 근거로 쓰지 않으니 실적은 숫자 근거로 쓰는 자료(실적·전년 보고서·실사 답변 원본)로 확인해 주세요.` : "",
+    changed.unlinked.ids.length ? `재료: 이 과제에 연결하지 않은 같은 보고서 자료(${quoted(changed.unlinked.names)})를 출처로 든 수치 재료 ${changed.unlinked.ids.length}개(${changed.unlinked.ids.join("·")})를 「자료 필요」로 바꿨습니다 — 그 자료를 이 과제에 연결하면 근거로 씁니다.` : "",
+    changed.described.ids.length ? `재료: AI가 그림을 보고 적은 글(${quoted(changed.described.names)})을 출처로 든 수치 재료 ${changed.described.ids.length}개(${changed.described.ids.join("·")})를 「자료 필요」로 바꿨습니다 — 숫자 근거가 아니니 원본 글이 있는 파일로 올리거나 원자료로 확인해 주세요.` : "",
+    changed.reference.ids.length ? `재료: 숫자 근거가 아닌 자료(${quoted(changed.reference.names)} — 지침·계획·전년 평가 결과·참고)를 출처로 든 수치 재료 ${changed.reference.ids.length}개(${changed.reference.ids.join("·")})를 「자료 필요」로 바꿨습니다 — 그 값은 실적 근거로 쓰지 않으니 실적은 숫자 근거로 쓰는 자료(실적·전년 보고서·실사 답변 원본)로 확인해 주세요.` : "",
   ].filter(Boolean);
   return { materials: out, warning: warning.length ? warning.join(" ") : null };
 }

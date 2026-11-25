@@ -31,7 +31,14 @@ export interface SourceFile {
    * same-report = 연결 없음(같은 보고서 자료 — 넣되 숫자 근거 아님). 카드 전용 자료는 없음
    */
   relation?: "matched" | "same-report";
+  /** 읽은 글이 그림 설명(AI가 이미지·스캔을 보고 적은 글)이라 수치를 숫자 근거로 인정하지 않음 — 서버가 앞머리로 판정해 넘김(글은 안 넘김) */
+  described?: boolean;
+  /** 평가구분 지표: 「AI에 보내지 않음」 파일이라 고를 수 없음(이유는 parseError) */
+  aiExcluded?: boolean;
 }
+
+/** 그림 설명 파일 표지(관계 표지와 나란히) */
+const DESCRIBED_TITLE = "AI가 그림·스캔을 보고 적은 글로 읽힌 자료 — 초안에는 넣지만 수치는 숫자 근거로 인정하지 않습니다. 원본 글이 있는 파일로 올리거나 원자료로 확인해 주세요";
 
 /** 근거 창의 관계 표지 글·색 */
 const RELATION_TAG: Record<NonNullable<SourceFile["relation"]>, { text: string; title: string; cls: string }> = {
@@ -163,6 +170,7 @@ export function DraftSources(props: SourceProps & { uid: string; canWrite: boole
   const bizCands = props.biz ?? [];
   const priorOf = (key: string) => props.prior.options.find((o) => o.key === key);
 
+  const blockedTitle = (f: SourceFile) => (f.attachable ? f.fileName : `${f.fileName} — ${f.aiExcluded ? "" : "AI가 못 읽음: "}${f.parseError ?? ""}`);
   const list = (kind: "c" | "r", files: SourceFile[], removable: boolean) => (
     <ul className="flex flex-col rounded-md border border-line">
       {files.map((f) => {
@@ -178,21 +186,26 @@ export function DraftSources(props: SourceProps & { uid: string; canWrite: boole
               className="size-4 shrink-0 accent-navy"
             />
             {f.url ? (
-              <a href={f.url} className="min-w-0 grow truncate text-ui text-link" title={f.attachable ? f.fileName : `${f.fileName} — AI가 못 읽음: ${f.parseError ?? ""}`} target="_blank" rel="noreferrer">
+              <a href={f.url} className="min-w-0 grow truncate text-ui text-link" title={blockedTitle(f)} target="_blank" rel="noreferrer">
                 {f.fileName}
               </a>
             ) : (
-              <span className="min-w-0 grow truncate text-ui" title={f.attachable ? f.fileName : `${f.fileName} — AI가 못 읽음: ${f.parseError ?? ""}`}>
+              <span className="min-w-0 grow truncate text-ui" title={blockedTitle(f)}>
                 {f.fileName}
               </span>
             )}
             {f.relation && (
-              <span className={`shrink-0 rounded-chip px-1 text-xs ${RELATION_TAG[f.relation].cls}`} title={RELATION_TAG[f.relation].title}>
+              <span className={`shrink-0 rounded-chip px-1 text-xs ${RELATION_TAG[f.relation].cls}`} title={f.described && f.relation === "matched" ? "이 과제에 연결해 확정한 자료" : RELATION_TAG[f.relation].title}>
                 {RELATION_TAG[f.relation].text}
               </span>
             )}
+            {f.described && (
+              <span className="shrink-0 rounded-chip bg-field px-1 text-xs text-muted-2" title={DESCRIBED_TITLE}>
+                그림 설명
+              </span>
+            )}
             <span className={`shrink-0 font-mono text-xs ${f.attachable ? "text-muted-2" : "text-warn"}`}>
-              {f.attachable ? `${kb(f.bytes)}${f.chars !== null ? ` · ${charsLabel(f.chars)}` : ""}` : "AI가 못 읽음"}
+              {f.attachable ? `${kb(f.bytes)}${f.chars !== null ? ` · ${charsLabel(f.chars)}` : ""}` : f.aiExcluded ? "AI 제외" : "AI가 못 읽음"}
             </span>
             {removable && (
               <button
@@ -248,6 +261,8 @@ export function DraftSources(props: SourceProps & { uid: string; canWrite: boole
         </span>
       </div>
       <div className="flex min-h-0 grow flex-col gap-5 overflow-y-auto px-5 py-4">
+        {/* 외부 AI 안내(평가구분 지표는 올릴 때 확인 체크가 따로 있음) */}
+        {props.canWrite && !isUnit && <p className="text-xs leading-5 break-keep text-muted">넣은 자료의 글 전체가 외부 AI로 보내집니다 — 개인 연락처·대외비가 없는지 확인해 주세요.</p>}
         {head(isUnit ? UNIT_WORDS.ledgerHead : "과제관리카드(원장)", "늘 넣음")}
         {/* 전년도 같은 과제 절: 지표는 쓰지 않아(page가 빈 prior를 넘김) 늘 비므로 감춤 */}
         {!isUnit && (
@@ -371,7 +386,7 @@ export function DraftSources(props: SourceProps & { uid: string; canWrite: boole
               compact
               accept={ATTACH_ACCEPT}
               checkName={(name) => (isAttachableName(name) ? null : `「${name}」 — ${ATTACH_LABEL} 파일만 올릴 수 있습니다.`)}
-              hint={`${ATTACH_LABEL}(파일당 50MB) · 이 과제 근거(수치 포함)로 바로 씀`}
+              hint={`${ATTACH_LABEL}(파일당 50MB) · 이 과제 근거(수치 포함 — 그림·스캔은 수치 제외)로 바로 씀`}
               start={(name, size) => startCardMaterialUpload(props.uid, name, size)}
               finish={(path, name, mime, size) => finishCardMaterialUpload(props.uid, path, name, mime, size)}
               remove={(id) => deleteCardMaterial(id)}

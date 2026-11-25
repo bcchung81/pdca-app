@@ -4,7 +4,7 @@ import { knownNumbers } from "../reports/section.ts";
 import { headOnly, recheckMgSection } from "../reports/mg-draft.ts";
 import type { UnitKnownBuild } from "../reports/draft-recount-queries.ts";
 import { BIZ_ROW, UNIT_C, file } from "./fixtures/ev-dummy.ts";
-import { EV_PRIOR_DOC_TYPES, evBuild, evEngineKnown, evKnown, evNumberEvidence, evPlanTarget, evYearSources } from "./known.ts";
+import { EV_PRIOR_DOC_TYPES, evBuild, evBuildWithout, evEngineKnown, evKnown, evNumberEvidence, evPlanTarget, evYearSources } from "./known.ts";
 import { confirmedLedgers, evCardJson } from "./unit-card.ts";
 
 const FILES = [
@@ -91,6 +91,19 @@ test("목표 자리에 쓴 원장 목표값은 없는 숫자 아님(2026-11-24 �
   const unknown = recheckMgSection(spec, made.card, made.known).unknownNumbers;
   assert.deepEqual(unknown, ["777"]);
   assert.deepEqual(recheckMgSection(spec, again.card, again.known).unknownNumbers, unknown);
+});
+
+test("다시 세기 조립(evBuildWithout): 「AI에 보내지 않음」으로 바꾼 파일의 숫자는 근거에서 빠지고, 켠 파일이 없으면 evBuild와 같음, 그 칸을 못 읽으면 던짐(막힘)", () => {
+  const x = { unit: UNIT_C, files: FILES, ledgers: LEDGERS };
+  assert.deepEqual(evBuildWithout(new Set())(x), evBuild(x));
+  const cut = evBuildWithout(new Set(["f-act"]))(x);
+  assert.ok(!nums(cut.known).has("1234") && nums(cut.known).has("412"));
+  assert.deepEqual(cut, evBuild({ ...x, files: FILES.filter((f) => f.id !== "f-act") }));
+  // 계획 평가 지표의 목표 근거(planKnown)도 빠짐
+  const plan = { ...x, unit: { ...UNIT_C, planSubject: true } };
+  assert.ok(nums(evBuildWithout(new Set())(plan).known).has("777"));
+  assert.ok(!nums(evBuildWithout(new Set(["f-plan"]))(plan).known).has("777"));
+  assert.throws(() => evBuildWithout(null)(x), /AI에 보내지 않음/);
 });
 
 test("숫자 시점 출처(evYearSources — 제목 수치 시점 경고, 2026-11-24): ④ 전년 보고서·⑤ 전년 평가 결과·⑥ 실사 질의응답은 근거 칸과 관계없이 전년, 나머지 파일·원장 글 전부는 그 밖", () => {

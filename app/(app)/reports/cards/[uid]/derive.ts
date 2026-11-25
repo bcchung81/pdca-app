@@ -39,8 +39,8 @@ export function cardCommentsOf(comments: ReportCardData["comments"], uid: string
 }
 
 /** 근거 고르기 재료: 카드 전용 자료와(보고서가 있으면) 보고서 추가자료 */
-export function sourceFilesOf(data: Pick<ReportCardData, "matRows" | "signed" | "report" | "reportMats">, cardId: string) {
-  const { matRows, signed, report, reportMats } = data;
+export function sourceFilesOf(data: Pick<ReportCardData, "matRows" | "signed" | "report" | "reportMats" | "described">, cardId: string) {
+  const { matRows, signed, report, reportMats, described } = data;
   const cardFiles: SourceFile[] = matRows.map((m: MaterialRowDb, i: number) => ({
     id: String(m.id),
     fileName: m.file_name,
@@ -50,11 +50,12 @@ export function sourceFilesOf(data: Pick<ReportCardData, "matRows" | "signed" | 
     attachable: m.parse_status !== "failed",
     parseError: m.parse_error ?? null,
     chars: m.parsed_chars ?? null,
+    described: described.card.has(String(m.id)),
   }));
   const reportFiles: SourceFile[] | null = report
     ? reportMats.map((m) => {
         const relation: SourceFile["relation"] = m.matches.some((x) => x.cardId === cardId) ? "matched" : "same-report";
-        return { id: String(m.id), fileName: m.fileName, bytes: m.bytes, url: m.url, createdAt: m.createdAt, attachable: m.parseStatus !== "failed", parseError: m.parseError, chars: m.chars, relation };
+        return { id: String(m.id), fileName: m.fileName, bytes: m.bytes, url: m.url, createdAt: m.createdAt, attachable: m.parseStatus !== "failed", parseError: m.parseError, chars: m.chars, relation, described: described.report.has(String(m.id)) };
       })
     : null;
   return { cardFiles, reportFiles };

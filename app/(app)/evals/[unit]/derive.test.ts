@@ -6,6 +6,7 @@ import JSZip from "jszip";
 import { parse, validateHwpx } from "kordoc";
 import { draftHrefs } from "../../../../components/evals/unit-hrefs.ts";
 import type { EvalMaterialItem } from "../../../../components/evals/file-row";
+import { AI_EXCLUDED_REASON } from "../../../../lib/evals/files.ts";
 import { gongmunOverride, pageDefOf, readPageFormat } from "../../../../lib/evals/page-format.ts";
 import { draftToKcaHwpx } from "../../../../lib/hwpx/generate.ts";
 import type { Block } from "../../../../lib/reports/blocks.ts";
@@ -101,6 +102,8 @@ const item = (id: string, unitId: string | null, extra: Partial<EvalMaterialItem
   edition: null,
   asOf: null,
   scanned: false,
+  sensitive: false,
+  aiExcluded: false,
   parseStatus: "parsed",
   parseError: null,
   chars: 500,
@@ -119,6 +122,14 @@ test("근거 재료: 이 지표 파일은 cardFiles, 평가구분 공통은 repo
   assert.equal(usedOfUnit(spec(), "t", f), null, "근거 목록(sources)이 없으면 null — 모두 넣음");
   const used = usedOfUnit(spec({ sources: [{ kind: "eval", id: "a", name: "a.pdf" }, { kind: "eval", id: "b", name: "b.pdf" }, { kind: "eval", id: "zzz", name: "다른 지표 파일" }] as any }), "2026-11-23T00:00:00Z", f);
   assert.deepEqual(used, { card: ["a"], report: ["b"], at: "2026-11-23T00:00:00Z" });
+});
+
+test("근거 재료: 「AI에 보내지 않음」 파일은 고를 수 없고 이유가 보임(지표·공통 모두), 민감 표시는 그대로 고름 — 켠 파일이 없으면 지금과 같음", () => {
+  const f = sourceFilesOfUnit([item("a", "SG-3", { aiExcluded: true, isEvidence: false }), item("b", null, { aiExcluded: true, parseStatus: "failed", parseError: "읽지 못함" }), item("c", "SG-3", { sensitive: true })], "SG-3");
+  assert.deepEqual(f.cardFiles.map((x) => [x.id, x.attachable, x.parseError]), [["a", false, AI_EXCLUDED_REASON], ["c", true, null]]);
+  assert.deepEqual(f.reportFiles.map((x) => [x.id, x.attachable, x.parseError]), [["b", false, AI_EXCLUDED_REASON]]);
+  const plain = sourceFilesOfUnit([item("a", "SG-3")], "SG-3").cardFiles[0];
+  assert.deepEqual(plain, { id: "a", fileName: "a.pdf", bytes: 1000, url: null, createdAt: "2026-11-01T00:00:00Z", attachable: true, parseError: null, chars: 500 });
 });
 
 /** HWPX 안 첫 구역 XML(여백 값 확인용) */

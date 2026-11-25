@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { type CommentJobData, runCardComments } from "../../../app/(app)/cards/actions";
 import { fetchAiResults, trackAiJob, waitAiJob } from "../../workspace/ai-jobs";
 import { TAB_KEYS, readTabRecord, sweepTabStore, writeTabRecord } from "../../../lib/ai/assist-thread.ts";
-import type { VerifiedEdit } from "../../../lib/ai/comments.ts";
+import { type VerifiedEdit, readSkippedNames } from "../../../lib/ai/comments.ts";
 import { type CommentBatch, type TaggedEdit, editTargets, mergeEdits, toggleComment } from "../../../lib/cards/patch.ts";
 import type { LooseJson } from "../../../lib/loose-json.ts";
 
@@ -43,6 +43,8 @@ export interface ReviewNote extends ReviewTarget {
   error?: string;
   /** 처리 중인 백그라운드 작업 id(다른 화면에 갔다 와도 이어 받음) */
   requestId?: number;
+  /** AI가 못 읽어 뺀 카드 자료 이름(작성지원의 「AI가 못 읽어 뺀 자료」와 같은 뜻 — 옛 기록에는 없음) */
+  skipped?: string[];
 }
 
 export interface ToastSpec {
@@ -81,6 +83,8 @@ export function useCardReview(opts: {
   userId?: string;
   readOnly: boolean;
   locked?: string[];
+  /** 작성지원 창에서 뺀 카드 자료 id(보낼 때 읽음 — 드래그 수정도 같은 자료를 씀) */
+  getExclude?: () => string[];
   getCard: () => LooseJson;
   /** AI 편집을 합친 카드를 편집기에 넣음(다시 그리기·바뀐 곳 표시·자동 저장) */
   applyCard: (next: LooseJson) => void;
@@ -152,22 +156,24 @@ export function useCardReview(opts: {
       batches.current.set(batchId, { snapshot, edits: tagged, targets, state: Object.fromEntries(Object.entries(applied).map(([id, containers]) => [id, { containers, applied: true }])) });
     }
     const byId = new Map(res.comments.map((c) => [c.id, c]));
+    const skipped = readSkippedNames(data.skipped);
     update((n) => {
       const c = byId.get(n.id);
       if (!c) return ids.has(n.id) ? { ...n, status: "error", error: "AI가 이 코멘트를 돌려주지 않았습니다. 다시 보내 주세요.", requestId: undefined } : n;
-      if (c.outcome !== "edited") return { ...n, status: c.outcome, reply: c.reply, edits: [], batchId, requestId: undefined };
+      if (c.outcome !== "edited") return { ...n, status: c.outcome, reply: c.reply, edits: [], batchId, requestId: undefined, skipped };
       const a = applied[n.id] ?? [];
       const cf = conflicts[n.id] ?? [];
       const status: NoteStatus = a.length ? (cf.length ? "partial" : "applied") : cf.length ? "conflict" : "declined";
       const reply = status === "declined" ? `${c.reply} (바뀐 글이 없어 반영하지 않았습니다.)`.trim() : c.reply;
-      return { ...n, status, reply, edits: c.edits, conflicts: cf, batchId, requestId: undefined };
+      return { ...n, status, reply, edits: c.edits, conflicts: cf, batchId, requestId: undefined, skipped };
     });
     const done = res.comments;
     const nApplied = done.filter((c) => applied[c.id]?.length).length;
     const nAnswered = done.filter((c) => c.outcome === "answered").length;
     const nConflict = done.filter((c) => conflicts[c.id]?.length).length;
     const parts = [nApplied ? `카드에 반영 ${nApplied}` : "", nAnswered ? `답변 ${nAnswered}` : "", nConflict ? `충돌 ${nConflict}` : ""].filter(Boolean);
-    optsRef.current.toast({ text: `AI가 코멘트 ${done.length}개를 처리했습니다${parts.length ? ` — ${parts.join(" · ")}` : ""}.`, ms: 5000 });
+    const miss = skipped.length ? ` AI가 못 읽어 뺀 자료 ${skipped.length}건: ${skipped.join(", ")}` : "";
+    optsRef.current.toast({ text: `AI가 코멘트 ${done.length}개를 처리했습니다${parts.length ? ` — ${parts.join(" · ")}` : ""}.${miss}`, ms: skipped.length ? 8000 : 5000, ...(skipped.length ? { tone: "warn" as const } : {}) });
   }, [update]);
 
   const sendBatch = useCallback(async (queued: ReviewNote[]): Promise<void> => {
@@ -180,6 +186,7 @@ export function useCardReview(opts: {
       card: snapshot,
       comments: queued.map((n) => ({ id: n.id, kind: n.kind, path: n.path, paths: n.paths, quote: n.quote, text: n.text })),
       keeps,
+      exclude: o.getExclude?.() ?? [],
     });
     let res: Awaited<ReturnType<typeof runCardComments>>;
     try {
@@ -276,7 +283,7 @@ export function useCardReview(opts: {
 
   const retry = useCallback(
     (id: string) => {
-      update((n) => (n.id === id && (n.status === "error" || n.status === "conflict" || n.status === "declined") ? { ...n, status: "queued", error: undefined, reply: undefined, edits: undefined, conflicts: undefined } : n));
+      update((n) => (n.id === id && (n.status === "error" || n.status === "conflict" || n.status === "declined") ? { ...n, status: "queued", error: undefined, reply: undefined, edits: undefined, conflicts: undefined, skipped: undefined } : n));
       void dispatch();
     },
     [update, dispatch],

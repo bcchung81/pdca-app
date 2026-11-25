@@ -13,6 +13,7 @@ import { patternOf } from "./framework-patterns.ts";
 import { evidenceOf, sourceKey } from "./section.ts";
 import { mgPlanPrompt } from "./mg-draft.ts";
 import { warningLevel } from "./warning-levels.ts";
+import { describedText } from "../ai/describe.ts";
 import { linkedBundles } from "./mg-bundles.ts";
 
 const sec = (evalNo: number, themeNo: number, mark: string, title: string, text = "본문"): MgPriorSection => ({ key: `rpt25-mg-09/MG-9/${evalNo}/${themeNo}/${mark || "body"}`, evalNo, evalTitle: `평가내용 ${evalNo} 제목`, themeNo, themeTitle: `대주제 ${evalNo}-${themeNo}`, mark, title, markers: [], text, page: null });
@@ -770,6 +771,25 @@ test("cleanMgComposition: 연결하지 않은 같은 보고서 자료를 출처�
   const old = cleanMgComposition(o, hayKey, known, { indicator: "지표", prior: PRIOR });
   assert.equal(old.composition.materials.find((m) => m.id === "m2")?.kind, "figure");
   assert.equal(old.composition.mg?.conflicts?.length, 2);
+});
+
+test("cleanMgComposition: 그림 설명 글의 값을 쓸 값으로 고른 충돌도 빼되 「연결하면 근거」가 아니라 「그림을 보고 적은 글」로 알림(2026-11-25)", () => {
+  const files: OutlineFile[] = [
+    { name: "가상 현황판.png", text: describedText("가상 지표 X 절감률: ’26.10 기준 실적 15.37%", "image"), relation: "card", numberEvidence: false },
+    { name: "가상 참고자료.hwpx", text: "- 가상 지표 Y 편성규모: ’26.9 기준 4.17억원(반영분)", relation: "same-report", numberEvidence: false },
+  ];
+  const { hayKey, known } = evidenceOf({}, `${files.map((f) => f.text).join("\n")}\n가상 조각 2.0억원 14.8%`);
+  const conflicts = [
+    { item: "가상 지표 X 절감률", drop: "’25 실적 14.8%", keep: "가상 지표 X 절감률: ’26.10 기준 실적 15.37%", why: "첨부1이 더 최근" },
+    { item: "가상 지표 Y 편성규모", drop: "’27년 목표 2.0억원", keep: "가상 지표 Y 편성규모: ’26.9 기준 4.17억원(반영분)", why: "첨부2가 더 최근" },
+  ];
+  const run = (cs: typeof conflicts) => cleanMgComposition({ ...out(), conflicts: cs }, hayKey, known, { indicator: "지표", prior: PRIOR, files }).warnings.filter((x) => x.includes("값 충돌"));
+  assert.deepEqual(run(conflicts), [
+    "재료: 이 과제에 연결하지 않은 같은 보고서 자료의 값을 쓸 값으로 고른 값 충돌 1건을 뺐습니다 — 그 자료를 이 과제에 연결하면 근거로 씁니다.",
+    "재료: AI가 그림을 보고 적은 글의 값을 쓸 값으로 고른 값 충돌 1건을 뺐습니다 — 숫자 근거가 아니니 원본 글이 있는 파일로 올리거나 원자료로 확인해 주세요.",
+  ]);
+  assert.equal(run(conflicts.slice(0, 1)).length, 1, "그림 설명 것만 뺐으면 연결 안내 없음");
+  assert.ok(run(conflicts).every((x) => warningLevel(x) === "info"));
 });
 
 // ── '26 편람 번호·편람 항목 대응(2026-11-19 C1·B1 — 설계 .team/H3-design.md §2·§3·§5)
