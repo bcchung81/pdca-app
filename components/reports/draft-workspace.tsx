@@ -493,8 +493,8 @@ export function DraftWorkspace(
       {props.locked && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-warn-bg px-5 py-2 text-ui text-warn max-md:hidden">
           <span>확정(또는 제출)한 보고서의 과제입니다 — 고치려면 「경평 초안」에서 확정 취소(또는 제출 취소)를 해 주세요.</span>
-          <Link href="/my/report" className="shrink-0 font-semibold text-link no-underline hover:underline">
-            경평 초안 열기 →
+          <Link href="/my/report" className={T.btnSm}>
+            경평 초안 열기
           </Link>
         </div>
       )}

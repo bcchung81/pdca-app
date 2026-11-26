@@ -408,8 +408,8 @@ export function DraftSources(props: SourceProps & { uid: string; canWrite: boole
             <p className="text-ui text-muted">없음</p>
           )}
           {props.reportHref && (
-            <Link href={props.reportHref} className="self-start text-xs text-link">
-              보고서 추가자료 올리기 →
+            <Link href={props.reportHref} className={`${T.btnSm} self-start`}>
+              보고서 추가자료 올리기
             </Link>
           )}
         </div>

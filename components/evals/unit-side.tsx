@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { type MaterialMeter, matchCardHref } from "../../app/(app)/evals/settings/match-model.ts";
 import { UNIT_GUIDE } from "../../lib/evals/guide-view.ts";
 import { fmtDateTime } from "../../lib/format.ts";
-import { Tag } from "../ui/kit";
+import { T, Tag } from "../ui/kit";
 import { type FileAreaUnit, FileArea } from "./file-area";
 import type { EvalMaterialItem } from "./file-row";
 import { SideFold } from "./side-fold";
@@ -115,8 +115,8 @@ export function UnitSide({
         <h3 className="text-xs font-semibold text-muted" title={UNIT_GUIDE.help}>
           {UNIT_GUIDE.label}
         </h3>
-        <Link href={guideHref} scroll={false} aria-label={canManage ? "지표 작성 지침 보기·고치기" : "지표 작성 지침 보기"} className="text-xs font-medium text-link no-underline hover:underline">
-          {canManage ? "보기·고치기 →" : "보기 →"}
+        <Link href={guideHref} scroll={false} aria-label={canManage ? "지표 작성 지침 보기·고치기" : "지표 작성 지침 보기"} className={T.btnSm}>
+          {canManage ? "보기·고치기" : "보기"}
         </Link>
       </div>
 
@@ -124,16 +124,16 @@ export function UnitSide({
         <h3 className="min-w-0 truncate text-xs font-semibold text-muted" title="쪽수·사업명·평가 기준">
           지표 설정 <span className="font-normal">· 쪽수·사업명·평가 기준</span>
         </h3>
-        <Link href={unitHref} scroll={false} aria-label={canManage ? "지표 설정 보기·고치기(쪽수·사업명·평가 기준)" : "지표 설정 보기(쪽수·사업명·평가 기준)"} className="shrink-0 text-xs font-medium text-link no-underline hover:underline">
-          {canManage ? "보기·고치기 →" : "보기 →"}
+        <Link href={unitHref} scroll={false} aria-label={canManage ? "지표 설정 보기·고치기(쪽수·사업명·평가 기준)" : "지표 설정 보기(쪽수·사업명·평가 기준)"} className={T.btnSm}>
+          {canManage ? "보기·고치기" : "보기"}
         </Link>
       </div>
 
       <section className="flex min-w-0 flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-xs font-semibold text-muted">확정 매칭 과제 {matches.length}건</h3>
-          <Link href={matchHref} scroll={false} className="text-xs font-medium text-link no-underline hover:underline">
-            과제 매칭 →
+          <Link href={matchHref} scroll={false} className={T.btnSm}>
+            과제 매칭
           </Link>
         </div>
         {matches.length === 0 ? (

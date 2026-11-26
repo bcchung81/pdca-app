@@ -130,8 +130,8 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
             />
             {evalSection}
             {editing!.role === "dept_user" && editing!.teamId ? (
-              <Link href={`/my?team=${editing!.teamId}`} className="text-xs text-link no-underline hover:underline">
-                이 팀 담당자 화면 보기 →
+              <Link href={`/my?team=${editing!.teamId}`} className={`${T.btnSm} w-fit`}>
+                이 팀 담당자 화면 보기
               </Link>
             ) : null}
             {canAssign && <AssignmentEditor key={`${editing!.id}:${cards.filter((c) => c.assigned).map((c) => c.id).join(",")}`} userId={editing!.id} teamName={editing!.teamName ?? ""} cards={cards} />}

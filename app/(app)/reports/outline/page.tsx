@@ -194,7 +194,7 @@ export default async function OutlinePage() {
       )}
       {list.length > 0 && (
         <p className="text-ui text-muted">
-          <Link href="/reports">보고서 현황으로 →</Link>
+          <Link href="/reports" className={`${T.btn} w-fit`}>보고서 현황으로</Link>
         </p>
       )}
     </Screen>
