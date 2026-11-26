@@ -120,8 +120,8 @@ export const BASELINE_SCREENS = {
   dept: ["/my", "/my/inspections", "/my/report"],
   admin: ["/users"],
 };
-/** 평가구분 화면: 지표 목록·지표 초안(둘)·설정 세 탭·설정 옆 창 */
-export const EVAL_SCREENS = ["/evals", "/evals/SG-901", "/evals/SG-902", "/evals/settings?tab=unit", "/evals/settings?tab=kind", "/evals/settings?tab=match", "/evals/settings?tab=unit&open=SG-902"];
+/** 평가구분 화면: 지표 목록(+ 과제 매칭 옆 창)·지표 초안(둘)·작업대 옆 창(지침·지표 설정·과제 매칭)·설정(평가구분 공통) — 2026-11-26 화면 흐름 통합 */
+export const EVAL_SCREENS = ["/evals", "/evals?match=SG-902", "/evals/SG-901", "/evals/SG-902", "/evals/SG-901?guide=1", "/evals/SG-902?unit=1", "/evals/SG-901?match=1", "/evals/settings"];
 const slugOf = (path) => path.replace(/^\//, "").replace(/[?&=]/g, "-").replace(/\//g, "-") || "home";
 
 const shot = (view, who, path, extra = {}, name = `${VIEW_SLUG[view]}-${who}-${slugOf(path)}`) => [who, path, name, { track: view, ...extra }];

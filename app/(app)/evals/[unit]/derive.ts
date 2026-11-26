@@ -73,17 +73,37 @@ export function volumeLine(spec: ReportSectionSpec | null, assigned: number | nu
   };
 }
 
-/** 「지표 작성 지침」 옆 창을 여닫는 주소 — 돌아갈 주소(from)를 이어 둠 */
-export function guideHrefs(unitId: string, from: string | null): { open: string; close: string } {
+/** 작업대 옆 창 주소(같은 화면 위에 겹침 — 떠나지 않아 적던 요청·고른 근거가 남음) */
+export interface UnitPeekHrefs {
+  /** 지표 작성 지침(?guide=1) */
+  guide: string;
+  /** 지표 설정 — 쪽수·사업명·평가 기준(?unit=1) */
+  unit: string;
+  /** 과제 매칭(?match=1) — 과제원장은 matchCardHref(match, uid)로 card만 더함 */
+  match: string;
+  /** 옆 창 닫기(작업대 그대로) */
+  close: string;
+}
+
+/** 작업대 옆 창 셋과 닫기 주소 — 모두 같은 화면 /evals/<지표>이고 돌아갈 주소(from, 목록 복귀)를 이어 둠(앱 밖 주소는 버림) */
+export function unitPeekHrefs(unitId: string, from: string | null): UnitPeekHrefs {
   const base = `/evals/${encodeURIComponent(unitId)}`;
-  return { open: withReturn(`${base}?guide=1`, from), close: withReturn(base, from) };
+  return { guide: withReturn(`${base}?guide=1`, from), unit: withReturn(`${base}?unit=1`, from), match: withReturn(`${base}?match=1`, from), close: withReturn(base, from) };
+}
+
+export type UnitPeek = "guide" | "unit" | "match";
+
+/** 주소에서 열 옆 창 하나 — 한 번에 하나만, 겹치면 지침 > 지표 설정 > 과제 매칭 */
+export function unitPeekOf(sp: Readonly<Record<string, string | string[] | undefined>>): UnitPeek | null {
+  const on = (k: string) => (Array.isArray(sp[k]) ? sp[k][0] : sp[k]) === "1";
+  return on("guide") ? "guide" : on("unit") ? "unit" : on("match") ? "match" : null;
 }
 
 /**
  * 머리 더보기 메뉴(지표에 없는 기능 — 카드 보기·보고서·사업 조판 — 은 없음). 기본은 개조식 원고, 둘째가 화면 그대로(dom — 초안 판 version이 있을 때).
  * 화면 그대로가 실패하면 개조식으로 안내.
  */
-export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: string | null; guideHref: string; settingsHref: string }): MenuItem[] {
+export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: string | null; hrefs: Pick<UnitPeekHrefs, "guide" | "unit" | "match"> }): MenuItem[] {
   const hwpx = `/evals/${o.unitId}/hwpx`;
   const gaejo = { href: hwpx, label: "HWPX(개조식)" };
   return [
@@ -91,8 +111,9 @@ export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: strin
     ...(o.hasSpec && o.version
       ? [{ href: hwpx, label: "HWPX(화면 그대로)", hint: "화면 그대로(HWPX) — 미리보기 배치대로 옮김, 여러 쪽은 한글이 나눔", dom: { uid: unitKey(o.unitId), version: o.version, limitMm: null, fallback: gaejo } }]
       : []),
-    { href: o.guideHref, label: `${UNIT_GUIDE.label} 보기`, hint: "이 지표 보고서를 쓰는 방법 — AI의 주 작성 지시" },
-    { href: o.settingsHref, label: "지표 설정", hint: "쪽수·지침·과제 매칭·자료 파일" },
+    { href: o.hrefs.guide, label: `${UNIT_GUIDE.label} 보기`, hint: "이 지표 보고서를 쓰는 방법 — AI의 주 작성 지시" },
+    { href: o.hrefs.unit, label: "지표 설정", hint: "쪽수·사업명·평가 기준" },
+    { href: o.hrefs.match, label: "과제 매칭", hint: "확정한 과제의 원장만 재료로 들어감" },
     { href: "/help#report-fonts", label: "글꼴 안내", hint: "화면·한글을 같은 글꼴로 — KoPub 2.0 설치" },
   ];
 }

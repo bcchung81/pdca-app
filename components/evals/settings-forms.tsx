@@ -53,17 +53,15 @@ function GuideField({ words, guide, max, minRows, hideLabel = false }: { words: 
   );
 }
 
-/** 옆 창: 지표의 쪽수·지침, 「평가내용 = 사업」인 지표는 평가내용별 사업명(items가 null이면 사업명 칸 없음) */
+/** 지표 설정 옆 창: 지표의 쪽수, 「평가내용 = 사업」인 지표는 평가내용별 사업명(items가 null이면 사업명 칸 없음). 지침은 UnitGuideForm(지침 창)에서만 */
 export function UnitSettingsForm({
   unitId,
   pages,
-  guide,
   items,
   limits,
 }: {
   unitId: string;
   pages: number | null;
-  guide: string | null;
   items: Array<{ no: number; label: string; title: string }> | null;
   limits: SettingsLimits;
 }) {
@@ -88,7 +86,6 @@ export function UnitSettingsForm({
           ))}
         </fieldset>
       )}
-      <GuideField words={UNIT_GUIDE} guide={guide} max={limits.guideMax} minRows={24} />
       <div className="flex items-center gap-3">
         <button type="submit" disabled={pending} className={T.btnPrimary}>
           {pending ? "저장 중…" : "저장"}
@@ -99,11 +96,11 @@ export function UnitSettingsForm({
   );
 }
 
-/** 평가구분 탭 목록: 지표 하나의 작성 지침(줄을 펼친 자리에서 바로 저장) */
-export function UnitGuideForm({ unitId, label, guide, limits }: { unitId: string; label: string; guide: string | null; limits: SettingsLimits }) {
+/** 지표 하나의 작성 지침: 평가구분 설정의 목록(줄을 펼친 자리)과 지표 초안 작업대의 지침 창(?guide=1)에서 바로 저장. className = 놓이는 자리의 여백 */
+export function UnitGuideForm({ unitId, label, guide, limits, className = "px-5 pb-4 max-md:px-4" }: { unitId: string; label: string; guide: string | null; limits: SettingsLimits; className?: string }) {
   const [state, action, pending] = useActionState<EvalFormState, FormData>(saveUnitGuide, idle);
   return (
-    <form action={action} className="flex flex-col gap-3 px-5 pb-4 max-md:px-4">
+    <form action={action} className={`flex flex-col gap-3 ${className}`}>
       <input type="hidden" name="unit" value={unitId} />
       <GuideField words={{ label: `${label} — ${UNIT_GUIDE.label}`, help: UNIT_GUIDE.help }} guide={guide} max={limits.guideMax} minRows={14} hideLabel />
       <div className="flex items-center gap-3">

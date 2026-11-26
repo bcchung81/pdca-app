@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { MatchPeek } from "../../../components/evals/match-peek";
 import { Empty, PageHeader, Screen, StatPanel, T, Tag, Toolbar } from "../../../components/ui/kit";
 import { requireUser } from "../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../lib/evals/access.ts";
@@ -19,9 +20,10 @@ const STATE_TONE: Record<DraftState, "muted" | "link" | "navy" | "solid"> = { no
 
 /**
  * 평가구분(기관장평가·동반성장) 지표 목록 · 진행. 머리띠에서 고른 평가구분의 지표(그 해 쓰는 것)를 줄로 보이고, 줄을 누르면 지표 초안(/evals/<지표 id>).
+ * 「확정 매칭」 칸을 누르면(?match=<지표>) 같은 화면 옆 창에서 그 지표의 과제 매칭(작업대와 같은 MatchPeek) — 여러 지표를 연달아 매칭하는 흐름.
  * 보기 게이트는 requireEvalReader(평가담당·성과관리팀·관리자) — 성과관리팀은 보기만. 읽기는 모두 사용자 권한(RLS).
  */
-export default async function EvalsPage() {
+export default async function EvalsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await requireUser("/evals");
   const [view, visible] = await Promise.all([getView(), visibleEvalKinds()]);
   if (!isEvalKind(view)) {
@@ -65,9 +67,30 @@ export default async function EvalsPage() {
   }));
   const count = (s: DraftState) => rows.filter((r) => r.state === s).length;
   const here = "/evals";
+  // 매칭 옆 창: 지금 보기 평가구분의 지표 id일 때만(아니면 무시)
+  const sp = await searchParams;
+  const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
+  const open = units.find((u) => u.id === one(sp.match));
+  const matchBase = (id: string) => `${here}?match=${encodeURIComponent(id)}`;
 
   return (
-    <Screen header={<PageHeader title={`${kind} 지표 초안`} />}>
+    <Screen
+      header={<PageHeader title={`${kind} 지표 초안`} />}
+      peek={
+        open ? (
+          <MatchPeek
+            unit={open}
+            kind={kind}
+            canManage={canManage}
+            closeHref={here}
+            base={matchBase(open.id)}
+            cardUid={one(sp.card)}
+            unitHref={withReturn(`/evals/${encodeURIComponent(open.id)}?unit=1`, here)}
+            sizeRows={materials.sizeRows}
+          />
+        ) : undefined
+      }
+    >
       <StatPanel
         title={`${EVAL_YEAR}년 지표`}
         total={rows.length}
@@ -78,17 +101,13 @@ export default async function EvalsPage() {
           { label: "구성안", n: count("outline"), tone: "handoff" },
           { label: "없음", n: count("none"), tone: "line" },
         ]}
-        metrics={[{ label: "공통 자료 파일", value: common, sub: "개", href: "/evals/settings?tab=kind" }]}
+        metrics={[{ label: "공통 자료 파일", value: common, sub: "개", href: "/evals/settings" }]}
       />
-      <Toolbar>
-        <Link href="/evals/settings?tab=match" className={T.btnQuiet}>
-          과제 매칭
-        </Link>
-        <Link href="/evals/settings?tab=unit" className={T.btnQuiet}>
-          지표 설정
-        </Link>
-        {!canManage && <Tag title="평가담당·관리자만 고칠 수 있습니다">보기 전용</Tag>}
-      </Toolbar>
+      {!canManage && (
+        <Toolbar>
+          <Tag title="평가담당·관리자만 고칠 수 있습니다">보기 전용</Tag>
+        </Toolbar>
+      )}
       <section aria-label="지표 목록" className={T.wrap}>
         <div className="overflow-x-auto">
           <table className={`${T.table} min-w-[860px]`}>
@@ -112,7 +131,7 @@ export default async function EvalsPage() {
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.u.id} className={T.row}>
+                <tr key={r.u.id} className={r.u.id === open?.id ? T.rowOn : T.row}>
                   <td className={`${T.td} font-mono text-xs text-muted-2 ${T.stickTd}`}>{r.u.officialNo ?? r.u.id}</td>
                   <td className={T.td}>
                     <Link href={withReturn(`/evals/${encodeURIComponent(r.u.id)}`, here)} title="눌러서 지표 초안 열기" className="flex min-w-0 items-center gap-1.5 no-underline hover:underline">
@@ -126,7 +145,11 @@ export default async function EvalsPage() {
                   <td className={`${T.td} font-mono text-ui text-muted-2`} title={`이 지표 파일 ${r.files}개 (평가구분 공통 ${common}개는 따로)`}>
                     {r.files}개
                   </td>
-                  <td className={`${T.td} font-mono text-ui text-muted-2`}>{r.matched}건</td>
+                  <td className={`${T.td} font-mono text-ui`}>
+                    <Link href={matchBase(r.u.id)} scroll={false} title="눌러서 과제 매칭 열기" className="text-link no-underline hover:underline">
+                      {r.matched}건
+                    </Link>
+                  </td>
                   <td className={T.td}>
                     <Tag tone={STATE_TONE[r.state]}>{DRAFT_STATE_LABEL[r.state]}</Tag>
                   </td>

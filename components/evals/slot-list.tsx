@@ -9,11 +9,11 @@ import { Tag, T } from "../ui/kit";
 
 const man = (n: number) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)}만 자` : `${n.toLocaleString("ko-KR")}자`);
 
-/** 과제명: 누르면 옆 창 왼쪽에 그 과제원장(원본 배치 그대로, 읽기 전용)을 펼침 — 이미 펼친 과제면 닫음. 주소 상태(card=<uid>)라 뒤로 가기·새로 고침에도 그대로 */
-function CardTitle({ unitId, uid, title, on }: { unitId: string; uid: string; title: string; on: boolean }) {
+/** 과제명: 누르면 옆 창 왼쪽에 그 과제원장(원본 배치 그대로, 읽기 전용)을 펼침 — 이미 펼친 과제면 닫음. 주소 상태(card=<uid>)라 뒤로 가기·새로 고침에도 그대로. base = card 없는 매칭 창 주소 */
+function CardTitle({ base, uid, title, on }: { base: string; uid: string; title: string; on: boolean }) {
   return (
     <Link
-      href={matchCardHref(unitId, on ? null : uid)}
+      href={matchCardHref(base, on ? null : uid)}
       scroll={false}
       aria-current={on ? "true" : undefined}
       title={on ? `${title} — 과제원장 닫기` : `${title} — 과제원장 보기(읽기 전용)`}
@@ -24,7 +24,7 @@ function CardTitle({ unitId, uid, title, on }: { unitId: string; uid: string; ti
   );
 }
 
-function CandidateRow({ unitId, c, canEdit, busy, onDecide, openUid }: { unitId: string; c: Candidate; canEdit: boolean; busy: boolean; onDecide: (c: Candidate, d: MatchDecision) => void; openUid: string | null }) {
+function CandidateRow({ unitId, base, c, canEdit, busy, onDecide, openUid }: { unitId: string; base: string; c: Candidate; canEdit: boolean; busy: boolean; onDecide: (c: Candidate, d: MatchDecision) => void; openUid: string | null }) {
   const on = c.uid === openUid;
   const done = c.status === "confirmed" || c.status === "rejected";
   const { words, rest } = shownTerms(c);
@@ -41,7 +41,7 @@ function CandidateRow({ unitId, c, canEdit, busy, onDecide, openUid }: { unitId:
         <span className="shrink-0 font-mono text-xs text-muted-2" title={`${unitId} 과제 ${c.taskNo} 원장 ${man(c.chars)}`}>
           {c.taskNo}
         </span>
-        <CardTitle unitId={unitId} uid={c.uid} title={c.title} on={on} />
+        <CardTitle base={base} uid={c.uid} title={c.title} on={on} />
         <span className="hidden shrink-0 truncate text-xs text-muted-2 md:inline md:max-w-[140px]" title={c.team}>
           {c.team}
         </span>
@@ -76,12 +76,12 @@ function CandidateRow({ unitId, c, canEdit, busy, onDecide, openUid }: { unitId:
   );
 }
 
-function List({ unitId, rows, canEdit, busy, onDecide, empty, openUid }: { unitId: string; rows: Candidate[]; canEdit: boolean; busy: boolean; onDecide: (c: Candidate, d: MatchDecision) => void; empty?: string; openUid: string | null }) {
+function List({ unitId, base, rows, canEdit, busy, onDecide, empty, openUid }: { unitId: string; base: string; rows: Candidate[]; canEdit: boolean; busy: boolean; onDecide: (c: Candidate, d: MatchDecision) => void; empty?: string; openUid: string | null }) {
   if (rows.length === 0) return empty ? <p className="px-1 text-xs text-muted">{empty}</p> : null;
   return (
     <ul className="flex min-w-0 flex-col rounded-md border border-line">
       {rows.map((c) => (
-        <CandidateRow key={`${c.cardId}:${c.evalNo}`} unitId={unitId} c={c} canEdit={canEdit} busy={busy} onDecide={onDecide} openUid={openUid} />
+        <CandidateRow key={`${c.cardId}:${c.evalNo}`} unitId={unitId} base={base} c={c} canEdit={canEdit} busy={busy} onDecide={onDecide} openUid={openUid} />
       ))}
     </ul>
   );
@@ -90,7 +90,7 @@ function List({ unitId, rows, canEdit, busy, onDecide, empty, openUid }: { unitI
 const SEARCH_LIMIT = 20;
 
 /** 과제 찾아 추가: 두 트랙 활성 과제 전체에서 골라 확정(추천에 안 뜬 과제용). 추천은 도움일 뿐 */
-function SlotSearch({ unitId, slot, cards, busy, onPick, openUid }: { unitId: string; slot: SlotView; cards: SearchCard[]; busy: boolean; onPick: (c: SearchCard, evalNo: number) => void; openUid: string | null }) {
+function SlotSearch({ base, slot, cards, busy, onPick, openUid }: { base: string; slot: SlotView; cards: SearchCard[]; busy: boolean; onPick: (c: SearchCard, evalNo: number) => void; openUid: string | null }) {
   const [q, setQ] = useState("");
   const { rows, more } = searchCards(cards, q, SEARCH_LIMIT);
   const state = new Map([...slot.confirmed, ...slot.pending, ...slot.rejected].map((c) => [c.cardId, c]));
@@ -105,7 +105,7 @@ function SlotSearch({ unitId, slot, cards, busy, onPick, openUid }: { unitId: st
             return (
               <li key={c.id} className={`flex min-w-0 items-center gap-2 border-b border-row-line px-3 py-2 last:border-b-0${on ? " bg-row-hover" : ""}`}>
                 <span className="shrink-0 font-mono text-xs text-muted-2">{c.taskNo}</span>
-                <CardTitle unitId={unitId} uid={c.uid} title={c.title} on={on} />
+                <CardTitle base={base} uid={c.uid} title={c.title} on={on} />
                 <span className="hidden shrink-0 truncate text-xs text-muted-2 md:inline md:max-w-[120px]" title={c.team}>
                   {c.team}
                 </span>
@@ -128,8 +128,11 @@ function SlotSearch({ unitId, slot, cards, busy, onPick, openUid }: { unitId: st
   );
 }
 
-/** 지표 한 건의 슬롯별 후보·확정 목록. 슬롯 = 평가내용 번호(0은 지표 전체/모든 평가내용). 평가담당·관리자만 단추. openUid = 옆 창에 펼친 과제원장(그 줄 강조) */
-export function SlotList({ unitId, slots, searchable, project, canEdit, settingsHref, openUid }: { unitId: string; slots: SlotView[]; searchable: SearchCard[]; project: boolean; canEdit: boolean; settingsHref: string; openUid: string | null }) {
+/**
+ * 지표 한 건의 슬롯별 후보·확정 목록. 슬롯 = 평가내용 번호(0은 지표 전체/모든 평가내용). 평가담당·관리자만 단추. openUid = 옆 창에 펼친 과제원장(그 줄 강조).
+ * base = card 없는 매칭 창 주소(과제원장 열고 닫기 — 클라이언트 부품이라 함수 대신 글), settingsHref = 사업명이 빌 때 안내하는 지표 설정 창 주소
+ */
+export function SlotList({ unitId, slots, searchable, project, canEdit, base, settingsHref, openUid }: { unitId: string; slots: SlotView[]; searchable: SearchCard[]; project: boolean; canEdit: boolean; base: string; settingsHref: string; openUid: string | null }) {
   const router = useRouter();
   const [pending, run] = useTransition();
   const [err, setErr] = useState<string | null>(null);
@@ -174,14 +177,14 @@ export function SlotList({ unitId, slots, searchable, project, canEdit, settings
               </Link>
             </p>
           )}
-          {canEdit && <SlotSearch unitId={unitId} slot={s} cards={searchable} busy={pending} onPick={pick} openUid={openUid} />}
-          <List unitId={unitId} rows={s.confirmed} canEdit={canEdit} busy={pending} onDecide={decide} openUid={openUid} />
-          <List unitId={unitId} rows={s.pending} canEdit={canEdit} busy={pending} onDecide={decide} empty={s.needsTitle ? undefined : "추천 후보가 없습니다."} openUid={openUid} />
+          {canEdit && <SlotSearch base={base} slot={s} cards={searchable} busy={pending} onPick={pick} openUid={openUid} />}
+          <List unitId={unitId} base={base} rows={s.confirmed} canEdit={canEdit} busy={pending} onDecide={decide} openUid={openUid} />
+          <List unitId={unitId} base={base} rows={s.pending} canEdit={canEdit} busy={pending} onDecide={decide} empty={s.needsTitle ? undefined : "추천 후보가 없습니다."} openUid={openUid} />
           {s.rejected.length > 0 && (
             <details className="min-w-0">
               <summary className="cursor-pointer text-xs text-muted-2">제외한 과제 {s.rejected.length}건</summary>
               <div className="mt-2">
-                <List unitId={unitId} rows={s.rejected} canEdit={canEdit} busy={pending} onDecide={decide} openUid={openUid} />
+                <List unitId={unitId} base={base} rows={s.rejected} canEdit={canEdit} busy={pending} onDecide={decide} openUid={openUid} />
               </div>
             </details>
           )}

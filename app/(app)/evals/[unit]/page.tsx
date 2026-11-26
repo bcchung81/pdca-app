@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { GuideView } from "../../../../components/evals/guide-view";
+import { MatchPeek } from "../../../../components/evals/match-peek";
+import { UnitGuideForm } from "../../../../components/evals/settings-forms";
 import { UnitConfirm } from "../../../../components/evals/unit-confirm";
+import { UnitPeek } from "../../../../components/evals/unit-peek";
 import { UnitSide } from "../../../../components/evals/unit-side";
 import { DraftWorkspace } from "../../../../components/reports/draft-workspace";
 import { ReportFontNotice } from "../../../../components/reports/report-font-status";
-import { Empty, PageHeader, Peek, Screen, T, Tag } from "../../../../components/ui/kit";
+import { Empty, PageHeader, Peek, Screen, Tag } from "../../../../components/ui/kit";
 import { requireUser } from "../../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../../lib/evals/access.ts";
 import { UNIT_GUIDE } from "../../../../lib/evals/guide-view.ts";
@@ -15,7 +17,7 @@ import { loadEvalMaterialItems, loadStoredMatches } from "../settings/data.ts";
 import { ledgerChars, materialMeter } from "../settings/match-model.ts";
 import { materialSizes } from "../../../../lib/evals/files.ts";
 import { confirmedLedgers, evCardJson, missingLedgers } from "../../../../lib/evals/unit-card.ts";
-import { loadKindSettings, loadUnitSettings } from "../../../../lib/evals/settings.ts";
+import { GUIDE_MAX, PAGES_MAX, TITLE_MAX, loadKindSettings, loadUnitSettings } from "../../../../lib/evals/settings.ts";
 import { unitKey } from "../../../../lib/evals/subject.ts";
 import { returnTarget, safeReturn, withReturn } from "../../../../lib/nav/return-to.ts";
 import { blockShapeCode, shapeMenu, shapeRules } from "../../../../lib/reports/block-shape.ts";
@@ -27,7 +29,7 @@ import { createClient } from "../../../../lib/supabase/server.ts";
 import { checkNeedsOf, outlineDataOf, threadOf } from "../../reports/cards/[uid]/derive.ts";
 import { ReportCardPreview } from "../../reports/cards/[uid]/report-card-preview";
 import { ReportToolbar } from "../../reports/cards/[uid]/report-card-toolbar";
-import { CONFIRMED_NOTE, guideHrefs, sourceFilesOfUnit, unitMenuOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
+import { CONFIRMED_NOTE, sourceFilesOfUnit, unitMenuOf, unitPeekHrefs, unitPeekOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
 import { loadUnitChanges } from "../prepare-unit.ts";
 import { loadMatchedLedgers, loadUnitDraft, loadUnitEdits, loadUnitBuild, loadUnitLens } from "./load.ts";
 
@@ -39,7 +41,8 @@ export const maxDuration = 800;
  * 평가구분 지표 초안(기관장평가·동반성장). 왼쪽 재료 열(확정 매칭 과제·재료 크기·자료 파일) + 가운데 보고서 미리보기 + 오른쪽 「AI 초안」 대화는
  * 카드 초안 작업 공간(components/reports/draft-workspace.tsx)을 그대로 쓰고 주체 열쇠만 `unit:<지표 id>`로 넘깁니다(lib/evals/subject.ts — 서버 액션이 지표 갈래로 처리).
  * 게이트: 보기 requireEvalReader(평가담당·성과관리팀·관리자), 쓰기 도구는 평가담당·관리자이고 확정 전일 때만(unitUiState — 서버 액션이 다시 막음).
- * 「지표 작성 지침 보기」(?guide=1)는 같은 화면 위에 겹치는 읽기 전용 옆 창 — 화면을 떠나지 않아 적던 요청·고른 근거가 남음.
+ * 옆 창 셋은 같은 화면 위에 겹침(한 번에 하나 — unitPeekOf, 주소 unitPeekHrefs): 지표 작성 지침(?guide=1 — 평가담당·관리자는 바로 고침),
+ * 지표 설정(?unit=1 — 쪽수·사업명·평가 기준), 과제 매칭(?match=1[&card=<uid>] — 열 때만 원장을 읽음). 화면을 떠나지 않아 적던 요청·고른 근거가 남음.
  * 지표에 없는 기능(카드 보기·보고서·사업 조판·주요사업 초안 참고·전년 절·부서 화면 보기)의 단추는 그리지 않음.
  */
 export default async function EvalUnitPage({ params, searchParams }: { params: Promise<{ unit: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -97,9 +100,8 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const needs = checkNeedsOf(spec, cardJson);
   const outline = outlineDataOf(composition, draft, spec, outlineModule, cardJson);
   const key = unitKey(unitId);
-  const settingsHref = `/evals/settings?tab=unit&open=${encodeURIComponent(unitId)}`;
-  const guide = guideHrefs(unitId, from);
-  const matchHref = `/evals/settings?tab=match&open=${encodeURIComponent(unitId)}`;
+  const hrefs = unitPeekHrefs(unitId, from);
+  const peek = unitPeekOf(sp);
   const baseThread = threadOf({ uid: key, composition, outline, draft, spec, stale: false, edits, needs, warnings, comments: [], year: EVAL_YEAR, locked: false, staff: true, deptView: false, teamQs: "", report: null });
   const thread = confirmed ? { ...baseThread, status: CONFIRMED_NOTE } : baseThread;
 
@@ -124,13 +126,15 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
         confirmedAt={draft?.confirmed_at ?? null}
         volume={volume}
         changed={changed}
-        guideHref={guide.open}
+        guideHref={hrefs.guide}
+        unitHref={hrefs.unit}
         matches={ledgers.map((l) => ({ id: l.id, uid: l.uid, taskNo: l.taskNo, title: l.title, team: l.team, evalNos: l.evalNos }))}
         missing={missingLedgers(matchRows, ledgerRows).length}
-        matchHref={matchHref}
+        matchHref={hrefs.match}
         meter={meter}
         items={materials.items}
         canEdit={ui.canWrite}
+        canManage={canManage}
         action={ui.canConfirm ? <UnitConfirm unitId={unitId} mode="confirm" /> : ui.canUnlock ? <UnitConfirm unitId={unitId} mode="unlock" /> : null}
       />
       <DraftWorkspace
@@ -144,12 +148,12 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
         back={back}
         prev={sib(units[at - 1])}
         next={sib(units[at + 1])}
-        menu={unitMenuOf({ unitId, hasSpec: Boolean(spec), version, guideHref: guide.open, settingsHref })}
+        menu={unitMenuOf({ unitId, hasSpec: Boolean(spec), version, hrefs })}
         canWrite={ui.canWrite}
         locked={false}
         hasSpec={Boolean(spec)}
         thread={thread}
-        cardHref={matchHref}
+        cardHref={hrefs.match}
         admin={me.role === "admin"}
         toolbar={
           <>
@@ -182,25 +186,29 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
         lens={lens.map((x) => ({ group: LENS_LABEL[x.group], title: x.title }))}
         inspection={null}
       />
-      {sp.guide === "1" && (
-        <Peek
-          label={UNIT_GUIDE.label}
-          title={UNIT_GUIDE.label}
-          eyebrow={`${kind} · ${label} ${unit.name}`}
-          closeHref={guide.close}
-          width={760}
-          actions={
-            canManage ? (
-              <Link href={withReturn(settingsHref, guide.open)} className={T.btn}>
-                설정에서 고치기
-              </Link>
-            ) : undefined
-          }
-        >
-          <div className="p-6 max-md:p-4">
-            <GuideView help={UNIT_GUIDE.help} text={unit.guide} />
-          </div>
+      {peek === "guide" && (
+        <Peek label={UNIT_GUIDE.label} title={UNIT_GUIDE.label} eyebrow={`${kind} · ${label} ${unit.name}`} closeHref={hrefs.close} width={760}>
+          {canManage ? (
+            <UnitGuideForm key={`${unit.id}:${unit.updatedAt}`} unitId={unit.id} label={unit.name} guide={unit.guide} limits={{ pagesMax: PAGES_MAX, guideMax: GUIDE_MAX, titleMax: TITLE_MAX }} className="p-6 max-md:p-4" />
+          ) : (
+            <div className="p-6 max-md:p-4">
+              <GuideView help={UNIT_GUIDE.help} text={unit.guide} />
+            </div>
+          )}
         </Peek>
+      )}
+      {peek === "unit" && <UnitPeek unit={unit} kindName={kind} canManage={canManage} closeHref={hrefs.close} />}
+      {peek === "match" && (
+        <MatchPeek
+          unit={unit}
+          kind={kind}
+          canManage={canManage}
+          closeHref={hrefs.close}
+          base={hrefs.match}
+          cardUid={typeof sp.card === "string" ? sp.card : ""}
+          unitHref={hrefs.unit}
+          sizeRows={materials.sizeRows}
+        />
       )}
     </div>
   );

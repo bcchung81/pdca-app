@@ -254,11 +254,11 @@ export function DraftWorkspace(
   }, [zoom, shown]);
 
   // Esc: 근거 자료·구성안 고치기 패널을 닫고 대화로(더보기 메뉴가 열려 있으면 메뉴가 먼저 받음 — 메뉴는 capture 단계에서 preventDefault,
-  // 그 위에 뜬 대화 창(도식 목록·짜임 고르기·확인 창 — dialog)이 열려 있으면 그 창만 닫힘)
+  // 그 위에 뜬 대화 창(도식 목록·짜임 고르기·확인 창 — dialog)이나 옆 창(Peek — 지표 작업대의 지침·설정·매칭)이 열려 있으면 그 창만 닫힘)
   useEffect(() => {
     if (!other) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]")) setOther(null);
+      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open], aside.peek-sheet")) setOther(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

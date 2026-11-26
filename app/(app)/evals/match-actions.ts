@@ -1,14 +1,14 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { PREVIEW_WRITE_MSG, previewWriteBlocked } from "../../../lib/auth/preview.ts";
 import { requireEvalManager } from "../../../lib/evals/access.ts";
 import { EVAL_YEAR, evalKindOfUnit } from "../../../lib/evals/kinds.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
+import { revalidateEvalScreens } from "./revalidate.ts";
 
 // 과제 매칭 확정·제외·되돌리기(eval_unit_cards). 평가담당·관리자만(성과관리팀은 보기만).
 // 확정한 과제의 원장 JSON만 재료가 됩니다(rpc eval_card_ledgers — 카드 전용 자료·경평 초안은 안 씀, 금기 4). 최종 판정은 RLS(can_write_eval_unit).
-// AI가 사업을 고르지 않음 — 슬롯(평가내용 번호)의 사업명은 설정 화면에서 사람이 적음. 추천은 화면에 보일 뿐 사람이 눌러야 저장됨.
+// AI가 사업을 고르지 않음 — 슬롯(평가내용 번호)의 사업명은 지표 설정 창(작업대 ?unit=1)에서 사람이 적음. 추천은 화면에 보일 뿐 사람이 눌러야 저장됨.
 
 type Result = { ok: true } | { ok: false; message: string };
 const NO_RIGHT = "평가담당·관리자만 과제 매칭을 고칩니다.";
@@ -56,7 +56,7 @@ export async function setEvalMatch(unitId: string, cardId: string, evalNo: numbe
       console.error("setEvalMatch", what, res.error?.code ?? "", res.error?.message ?? "0 rows");
       return { ok: false, message: "저장하지 못했습니다." };
     }
-    revalidatePath("/evals/settings");
+    revalidateEvalScreens(unitId);
     return { ok: true };
   };
 

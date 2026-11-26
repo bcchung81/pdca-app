@@ -150,10 +150,16 @@ test("후보·검색 줄에 cards.uid가 실린다(과제원장 보기 주소용
   assert.deepEqual(searchCards(pool, "7-가", 20).rows.map((c) => c.uid), ["u-d"]);
 });
 
-test("과제원장 보기 주소: 과제 매칭 탭 · 지표 열기 · card=<uid>, uid가 없으면 매칭 목록만", () => {
+test("과제원장 보기 주소: 기준 주소(card 없는 매칭 창)에 card=<uid>만 넣고 뺌, uid가 없으면 매칭 목록만 — 다른 쿼리·경로 그대로", () => {
   const uid = "0b6f1c2e-1111-4a2b-9c3d-123456789abc";
-  assert.equal(matchCardHref("SG-3", uid), `/evals/settings?tab=match&open=SG-3&card=${uid}`);
-  assert.equal(matchCardHref("SG-3", null), "/evals/settings?tab=match&open=SG-3");
+  const other = "1a2b3c4d-2222-4a2b-9c3d-123456789abc";
+  assert.equal(matchCardHref("/evals/SG-3?match=1", uid), `/evals/SG-3?match=1&card=${uid}`);
+  assert.equal(matchCardHref("/evals/SG-3?match=1", null), "/evals/SG-3?match=1");
+  assert.equal(matchCardHref("/evals?match=SG-3", uid), `/evals?match=SG-3&card=${uid}`, "목록 옆 창도 같은 함수");
+  assert.equal(matchCardHref(`/evals?match=SG-3&card=${uid}`, other), `/evals?match=SG-3&card=${other}`, "이미 있으면 바꿈");
+  assert.equal(matchCardHref(`/evals/SG-3?match=1&from=%2Fevals&card=${uid}`, null), "/evals/SG-3?match=1&from=%2Fevals", "빼도 from은 남음");
+  assert.equal(matchCardHref("/evals/SG-3", uid), `/evals/SG-3?card=${uid}`);
+  assert.equal(matchCardHref(`/evals/SG-3?card=${uid}`, null), "/evals/SG-3");
   assert.equal(isCardUid(uid), true);
   assert.equal(isCardUid(uid.toUpperCase()), true);
   for (const bad of ["", "u-c1", `${uid}/x`, `${uid} `, "1-가"]) assert.equal(isCardUid(bad), false, bad);

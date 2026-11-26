@@ -234,11 +234,15 @@ export function searchCards(cards: readonly SearchCard[], q: string, limit: numb
 export const isCardUid = (s: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 
 /**
- * 과제 매칭 옆 창에서 그 과제원장을 왼쪽에 펼친 주소(과제 매칭 탭 · 지표 열기 · card=<uid>). 과제원장은 원본 배치 그대로 읽기 전용이고
- * 보기에만 씀 — AI 재료는 예전처럼 확정 매칭의 원장 JSON뿐(docs/design/evals.md §2 금기 4). uid를 빼면(null) 매칭 목록만
+ * 과제 매칭 옆 창에서 그 과제원장을 왼쪽에 펼친 주소: 기준 주소(card 없는 매칭 창 주소 — 작업대 /evals/<지표>?match=1 · 목록 /evals?match=<지표>)에
+ * card=<uid>만 넣고 뺌(다른 쿼리·from은 그대로). 과제원장은 원본 배치 그대로 읽기 전용이고 보기에만 씀 — AI 재료는 예전처럼 확정 매칭의 원장 JSON뿐
+ * (docs/design/evals.md §2 금기 4). uid를 빼면(null) 매칭 목록만
  */
-export function matchCardHref(unitId: string, uid: string | null): string {
-  const p = new URLSearchParams({ tab: "match", open: unitId });
+export function matchCardHref(base: string, uid: string | null): string {
+  const [path, query = ""] = base.split("?");
+  const p = new URLSearchParams(query);
   if (uid) p.set("card", uid);
-  return `/evals/settings?${p}`;
+  else p.delete("card");
+  const q = p.toString();
+  return q ? `${path}?${q}` : path;
 }

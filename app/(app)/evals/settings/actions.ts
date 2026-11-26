@@ -1,11 +1,11 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { PREVIEW_WRITE_MSG, previewWriteBlocked } from "../../../../lib/auth/preview.ts";
 import { requireEvalManager } from "../../../../lib/evals/access.ts";
 import { EVAL_YEAR, evalKindOfUnit, isEvalKind } from "../../../../lib/evals/kinds.ts";
 import { checkGuide, checkPages, mergeItemTitles } from "../../../../lib/evals/settings.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
+import { revalidateEvalScreens } from "../revalidate.ts";
 
 export type EvalFormState = { status: "idle" } | { status: "ok"; message: string } | { status: "error"; message: string };
 
@@ -14,8 +14,8 @@ const NO_WRITE = "이 평가구분의 설정은 평가담당·관리자만 고�
 const str = (v: FormDataEntryValue | null) => (typeof v === "string" ? v : "");
 
 /**
- * 지표 설정 저장: 쪽수·지표 지침, 그리고 「평가내용 = 사업」인 지표의 평가내용별 사업명(item_notes).
- * 보내는 칸은 pages·guide·item_notes·updated_*뿐(DB 열 권한과 같음). 최종 판정은 RLS — 0행이면 실패로 다룸
+ * 지표 설정 저장: 쪽수, 그리고 「평가내용 = 사업」인 지표의 평가내용별 사업명(item_notes).
+ * 보내는 칸은 pages·item_notes·updated_*뿐 — 지침(guide)은 saveUnitGuide만 씀(이 양식에 지침 칸이 없어 비워 덮어쓰지 않게). 최종 판정은 RLS — 0행이면 실패로 다룸
  */
 export async function saveUnitSettings(_prev: EvalFormState, formData: FormData): Promise<EvalFormState> {
   if (await previewWriteBlocked()) return error(PREVIEW_WRITE_MSG);
@@ -27,8 +27,6 @@ export async function saveUnitSettings(_prev: EvalFormState, formData: FormData)
 
   const pages = checkPages(formData.get("pages"));
   if (!pages.ok) return error(pages.message);
-  const guide = checkGuide(formData.get("guide"));
-  if (!guide.ok) return error(guide.message);
 
   const supabase = await createClient();
   const { data: row, error: readErr } = await supabase.from("eval_unit_settings").select("evals, item_notes, meta").eq("eval_unit_id", unitId).eq("year", EVAL_YEAR).maybeSingle();
@@ -47,7 +45,7 @@ export async function saveUnitSettings(_prev: EvalFormState, formData: FormData)
 
   const { data, error: updErr } = await supabase
     .from("eval_unit_settings")
-    .update({ pages: pages.value, guide: guide.value, item_notes: itemNotes, updated_by: me.id, updated_at: new Date().toISOString() })
+    .update({ pages: pages.value, item_notes: itemNotes, updated_by: me.id, updated_at: new Date().toISOString() })
     .eq("eval_unit_id", unitId)
     .eq("year", EVAL_YEAR)
     .select("eval_unit_id");
@@ -55,11 +53,11 @@ export async function saveUnitSettings(_prev: EvalFormState, formData: FormData)
     console.error("saveUnitSettings", updErr?.code ?? "", updErr?.message ?? "0 rows");
     return error("저장하지 못했습니다.");
   }
-  revalidatePath("/evals/settings");
+  revalidateEvalScreens(unitId);
   return { status: "ok", message: "저장했습니다." };
 }
 
-/** 지표 작성 지침만 저장(평가구분 탭 목록용 — 보내는 칸은 guide·updated_*뿐, 쪽수·사업명은 건드리지 않음) */
+/** 지표 작성 지침만 저장(평가구분 설정의 목록·작업대 지침 창 — 보내는 칸은 guide·updated_*뿐, 쪽수·사업명은 건드리지 않음) */
 export async function saveUnitGuide(_prev: EvalFormState, formData: FormData): Promise<EvalFormState> {
   if (await previewWriteBlocked()) return error(PREVIEW_WRITE_MSG);
   const unitId = str(formData.get("unit"));
@@ -81,7 +79,7 @@ export async function saveUnitGuide(_prev: EvalFormState, formData: FormData): P
     console.error("saveUnitGuide", updErr?.code ?? "", updErr?.message ?? "0 rows");
     return error("저장하지 못했습니다.");
   }
-  revalidatePath("/evals/settings");
+  revalidateEvalScreens(unitId);
   return { status: "ok", message: "저장했습니다." };
 }
 
@@ -106,6 +104,6 @@ export async function saveKindGuide(_prev: EvalFormState, formData: FormData): P
     console.error("saveKindGuide", updErr?.code ?? "", updErr?.message ?? "0 rows");
     return error("저장하지 못했습니다.");
   }
-  revalidatePath("/evals/settings");
+  revalidateEvalScreens(null);
   return { status: "ok", message: "저장했습니다." };
 }
