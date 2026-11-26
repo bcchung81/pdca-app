@@ -5,8 +5,11 @@
 // 사업 방식 지표(itemMode project)는 ④·⑤를 평가내용 묶음으로 나눔 — 묶음 0(지표 공통) → 평가내용 1·2…, 묶음마다 머리(items.group*) 아래 그 묶음의 파일과 원장 목록.
 // ⑤의 원장 글은 지표 재료 카드(lib/evals/unit-card.ts evCardJson — 줄마다 출처 표지) 한 벌이고, ⑤ 카드 뒤 PDCA 뼈대·골격·⑥은 경영관리 자료 블록 함수(mgMaterialsPrompt)를 그대로 부름(엔진 함수 무변경).
 // 자르지 않음 — 넘치면 부르는 쪽(AI 호출)이 BudgetError로 멈춤. 문구는 resources/prompts/report-draft-ev/request.md(조건·반복·셈만 여기).
+// 파일 글은 모델이 읽는 모양으로만 정리(2026-11-26 — 숫자·인용 대조는 원문 그대로, known.ts·section.ts evidenceKey): ① HTML 표 평탄화(flattenHtmlTables — 공통 지식·작성지원 첨부와 같은 함수)
+// ② 요청 때 절 나누기(views — lib/evals/file-sections.ts: 다른 지표 절을 빼고, 사업 방식 지표 파일은 평가내용 몫으로 나눠 그 묶음 아래에 같은 첨부 번호로 둠). 보기가 없으면 통째.
 
 import { dataEnvelope, dataText } from "../ai/envelope.ts";
+import { flattenHtmlTables } from "../knowledge/rich-text.ts";
 import type { LooseJson } from "../loose-json.ts";
 import { type PromptSet, fillFrom } from "../prompts/template.ts";
 import type { YearActuals } from "../reports/actuals.ts";
@@ -14,6 +17,7 @@ import type { LensRef } from "../reports/lens.ts";
 import { type MgDraftContext, mgMaterialsPrompt } from "../reports/mg-draft.ts";
 import type { MgPart } from "../reports/mg-types.ts";
 import type { ReportFile, ReportSource } from "../reports/section.ts";
+import type { EvFileView } from "./file-sections.ts";
 import { fileNoteOf, isEvalDocType } from "./files.ts";
 import { type EvalGuides, guideBlocks } from "./guide.ts";
 import { type EvFile, evNumberEvidence, evPlanTarget } from "./known.ts";
@@ -32,6 +36,8 @@ export interface EvMaterialsInput {
   year: number;
   lens: LensRef[];
   actuals: YearActuals;
+  /** 요청 때 절 나누기(파일 id → 보기, evFileViews). 없거나 그 파일이 없으면 통째 */
+  views?: ReadonlyMap<string, EvFileView>;
 }
 
 /**
@@ -139,8 +145,23 @@ export function evMaterialsPrompt(p: PromptSet, input: EvMaterialsInput, files?:
     if (out.length) out.push("");
     out.push(...xs);
   };
-  const num = new Map(ordered.map((f, i) => [f, i + 1]));
-  const fileLines = (fs: readonly EvFile[]) => fs.flatMap((f) => [r("files.item", { n: num.get(f)!, name: dataText(f.name), relation: relationOf(p, f, unit.planSubject) }), dataEnvelope("attachment", f.text)]);
+  const num = new Map(ordered.map((f, i) => [f.id, i + 1]));
+  const views = input.views ?? new Map<string, EvFileView>();
+  const body = (text: string) => dataEnvelope("attachment", flattenHtmlTables(text));
+  const trimmed = (f: EvFile) => {
+    const n = views.get(f.id)?.removed.length ?? 0;
+    return n ? r("files.trimmed", { count: n }) : null;
+  };
+  const item = (f: EvFile) => r("files.item", { n: num.get(f.id)!, name: dataText(f.name), relation: relationOf(p, f, unit.planSubject) });
+  // 나누지 않은 파일 한 벌(다른 지표 절을 뺀 글이면 그 글)
+  const wholeText = (f: EvFile) => viewText(f, views.get(f.id));
+  const fileLines = (fs: readonly EvFile[]) => fs.flatMap((f) => [item(f), trimmed(f), body(wholeText(f))].filter((x): x is string => x !== null));
+  // 평가내용 몫으로 나눈 파일의 몫 한 벌(같은 첨부 번호 — 번호 0 몫에만 뺀 절 표지)
+  const partLines = (x: { f: EvFile; evalNo: number; text: string }) => [
+    r("files.item.part", { n: num.get(x.f.id)!, name: dataText(x.f.name), relation: relationOf(p, x.f, unit.planSubject), part: x.evalNo ? r("files.part.item", { no: x.evalNo }) : r("files.part.rest") }),
+    ...(x.evalNo === 0 && trimmed(x.f) ? [trimmed(x.f)!] : []),
+    body(x.text),
+  ];
   const guides = guideBlocks(p, input.guides);
   const common = ordered.filter((f) => f.unitId === null);
   const own = ordered.filter((f) => f.unitId !== null);
@@ -161,19 +182,26 @@ export function evMaterialsPrompt(p: PromptSet, input: EvMaterialsInput, files?:
     if (own.length) section(r("files.unit.head", { count: own.length }));
     if (input.ledgers.length) section(r("ledgers.head", { count: input.ledgers.length }));
     const titles = new Map(unit.evals.map((e) => [e.no, e.title]));
-    const slots = [...new Set([0, ...unit.evals.map((e) => e.no), ...own.map((f) => f.evalNo ?? 0)])].sort((a, b) => a - b);
+    // 몫 단위 지표 파일: 나눈 파일은 몫마다(가상 평가내용 번호), 아니면 한 벌. 「자료 필요」 판정도 이 몫으로(나눈 파일의 번호 0 몫은 빈 글이어도 남아 공통 재료 판정이 예전과 같음)
+    const slices = own.flatMap((f) => {
+      const v = views.get(f.id);
+      return v?.split ? v.parts.map((x) => ({ f, evalNo: x.evalNo, text: x.text, split: true })) : [{ f, evalNo: f.evalNo ?? 0, text: wholeText(f), split: false }];
+    });
+    const ownItems = slices.map((x) => ({ ...x.f, evalNo: x.evalNo, text: x.text }));
+    const sliceLines = (no: number) => slices.filter((x) => x.evalNo === no && (!x.split || x.text.trim())).flatMap((x) => (x.split ? partLines(x) : [item(x.f), trimmed(x.f), body(x.text)].filter((y): y is string => y !== null)));
+    const slots = [...new Set([0, ...unit.evals.map((e) => e.no), ...slices.map((x) => x.evalNo)])].sort((a, b) => a - b);
     for (const no of slots) {
-      const fs = own.filter((f) => (f.evalNo ?? 0) === no);
+      const fl = sliceLines(no);
       const ls = input.ledgers.filter((l) => (no === 0 ? !l.evalNos.length || l.evalNos.includes(0) : l.evalNos.includes(no) && !l.evalNos.includes(0)));
       if (no === 0) {
-        if (fs.length > 0 || ls.length > 0) section(r("items.group.common"), ...fileLines(fs), ...ls.map((l) => ledgerLine(l, unit.itemMode)));
+        if (fl.length > 0 || ls.length > 0) section(r("items.group.common"), ...fl, ...ls.map((l) => ledgerLine(l, unit.itemMode)));
         continue;
       }
       const business = evBusiness(unit, no);
       const title = dataText(business ?? titles.get(no) ?? "평가내용 없음");
-      // 재료 있음 + 이 평가내용 전용 파일·원장이 없음 = 지표 공통 파일 몫만(items.group.shared — 공통 재료에서 이 평가내용 몫을 찾아 씀)
-      const head = !evItemHasMaterial(unit, no, own, input.ledgers) ? "items.group.none" : evItemOwnMaterial(no, own, input.ledgers) ? "items.group" : "items.group.shared";
-      section(r(head, { no, title }), ...fileLines(fs), ...ls.map((l) => ledgerLine(l, unit.itemMode)));
+      // 재료 있음 + 이 평가내용 전용 파일(몫)·원장이 없음 = 지표 공통 파일 몫만(items.group.shared — 공통 재료에서 이 평가내용 몫을 찾아 씀)
+      const head = !evItemHasMaterial(unit, no, ownItems, input.ledgers) ? "items.group.none" : evItemOwnMaterial(no, ownItems, input.ledgers) ? "items.group" : "items.group.shared";
+      section(r(head, { no, title }), ...fl, ...ls.map((l) => ledgerLine(l, unit.itemMode)));
     }
   }
   // ③ 지표 재료 카드(원장 줄) → PDCA 뼈대 → 전년 골격 → ④ 올해 실적 → 평가 관점(경영관리 자료 블록 그대로 — 전년 절 글·첨부는 위에서 넣어 빈 목록)
@@ -188,6 +216,12 @@ export function evMaterialsPrompt(p: PromptSet, input: EvMaterialsInput, files?:
 export function evMaterials(p: PromptSet, input: EvMaterialsInput): (files: ReportFile[], evals: number[]) => string {
   return (files) => evMaterialsPrompt(p, input, files);
 }
+
+/** 보기를 적용한 파일 글(몫을 이음 — 보기가 없으면 원문) */
+const viewText = (f: Pick<EvFile, "text">, v?: EvFileView) => v?.parts.map((x) => x.text).join("\n") ?? f.text;
+
+/** 모델이 읽는 파일 글(절 나누기 + 표 평탄화 — 자료 블록 봉투 안 글과 같은 정리). 화면 재료 목록 글자 수·재료 크기가 씀 */
+export const evModelText = (f: Pick<EvFile, "text">, v?: EvFileView) => flattenHtmlTables(viewText(f, v));
 
 /** 재료 크기 어림(자료 블록 글자 수 — 화면 막대·요청 전 안내용. 자르지 않음) */
 export const evMaterialChars = (p: PromptSet, input: EvMaterialsInput) => evMaterialsPrompt(p, input).length;

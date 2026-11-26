@@ -9,6 +9,7 @@ import { getCardConsultTitles } from "../../app/(app)/cards/actions";
 import { runReportSectionDraft } from "../../app/(app)/reports/cards/actions";
 import { runReportOutline } from "../../app/(app)/reports/cards/outline-actions";
 import { type DraftRunKind, type ProgressSpec, draftExpect, draftProgress, firstSavedProgress, rangeText, remoteDraftProgress } from "../../lib/ai/progress.ts";
+import type { SelectNote } from "../../lib/knowledge/select.ts";
 import { type AiJob, JOB_KINDS, type JobKind, firstSavedRunning, jobOfKey } from "../../lib/ai/jobs.ts";
 import { markAiJobSeen, seenAiJob, settleAiJob, useAiJobs, useAiJobsDone } from "../workspace/ai-jobs";
 import { ATTACH_ACCEPT, ATTACH_LABEL, isAttachableName } from "../../lib/ai/writer.ts";
@@ -81,6 +82,8 @@ export function DraftCompose(props: {
   canWrite: boolean;
   /** 진행 줄의 「공통 지식」: 이 카드에 선별 방식이 적용되면 고른 원문 수(DraftWorkspace가 getReportSelectPreview로 한 번 읽음 — 여러 안 진행 줄과 같은 값), null이면 통째로 넣기 */
   selected: number | null;
+  /** 진행 줄의 선별 표시: 닮은 순으로 채운 수·통째로 넣은 사유(같은 미리보기 — 없으면 표시 없음) */
+  selectNote?: SelectNote;
   hasSpec: boolean;
   hasOutline: boolean;
   /** 지금 초안이 구성안대로 쓰였음(spec.plan) — 기본 요청 종류가 「고치기」 */
@@ -267,10 +270,10 @@ export function DraftCompose(props: {
     draftProgress(
       running.kind,
       running.kind === "outline" || running.kind === "draft"
-        ? { files: [...sel.card, ...sel.report].map((f) => f.fileName), prior: priorNames(sel.priorKeys), lens: props.lensCount, inspection: props.inspection, mg: props.mg, biz: bizNo(sel.biz.map((b) => b.id)), selected: picked, consult, frame: running.own && running.kind === "outline" && frame ? { ...(frame.pattern ? { pattern: patternOf(frame.pattern)?.name ?? frame.pattern } : {}), ...(frame.example ? { example: frame.example.title } : {}) } : undefined }
+        ? { files: [...sel.card, ...sel.report].map((f) => f.fileName), prior: priorNames(sel.priorKeys), lens: props.lensCount, inspection: props.inspection, mg: props.mg, biz: bizNo(sel.biz.map((b) => b.id)), selected: picked, selectNote: props.selectNote, consult, frame: running.own && running.kind === "outline" && frame ? { ...(frame.pattern ? { pattern: patternOf(frame.pattern)?.name ?? frame.pattern } : {}), ...(frame.example ? { example: frame.example.title } : {}) } : undefined }
         : running.kind === "plan" || running.kind === "revise"
-          ? { files: planFiles, added: addedFiles, request: running.own && sentRequest, prior: priorNames(src ? src.prior : props.prior.auto), lens: props.lensCount, inspection: props.inspection, mg: props.mg, selected: picked, consult }
-          : { files: [...namesOf(props.cardFiles, src?.card ?? []), ...namesOf(props.reportFiles ?? [], src?.report ?? [])], prior: priorNames(src ? src.prior : props.prior.auto), lens: props.lensCount, inspection: props.inspection, mg: props.mg, biz: bizNo(src?.biz ?? []), selected: picked, consult, frame: running.own ? undefined : (props.outlineRun.frame ?? undefined) },
+          ? { files: planFiles, added: addedFiles, request: running.own && sentRequest, prior: priorNames(src ? src.prior : props.prior.auto), lens: props.lensCount, inspection: props.inspection, mg: props.mg, selected: picked, selectNote: props.selectNote, consult }
+          : { files: [...namesOf(props.cardFiles, src?.card ?? []), ...namesOf(props.reportFiles ?? [], src?.report ?? [])], prior: priorNames(src ? src.prior : props.prior.auto), lens: props.lensCount, inspection: props.inspection, mg: props.mg, biz: bizNo(src?.biz ?? []), selected: picked, selectNote: props.selectNote, consult, frame: running.own ? undefined : (props.outlineRun.frame ?? undefined) },
       isUnit,
     );
 

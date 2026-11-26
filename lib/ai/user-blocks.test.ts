@@ -38,3 +38,14 @@ test("그림은 요청 글 앞에 오고 표지 개수는 그대로", () => {
   assert.equal((b[0] as { type: string }).type, "image");
   assert.equal(marks(b), 0);
 });
+
+test("블록 요청(2026-11-26 — 근거 = 요청 글·머리·블록 = 끝부분): 선별 덩이 3개여도 시스템 1 + 덩이 2 + 근거 1 = 표지 4개, 같은 근거의 연속 두 블록은 끝부분 앞까지 바이트까지 같음", () => {
+  const one = userBlocks({ shared: ["A", "B", "C"], prompt: "근거", cache, tail: "\n\n1번 블록 머리·JSON" });
+  const two = userBlocks({ shared: ["A", "B", "C"], prompt: "근거", cache, tail: "\n\n2번 블록 머리·JSON" });
+  assert.equal(marks(one) + 1, 4);
+  assert.deepEqual(one.map(text), ["A", "B", "C", "근거", "\n\n1번 블록 머리·JSON"]);
+  assert.equal("cache_control" in one[3]!, true, "근거 끝에 표지");
+  assert.equal("cache_control" in one[4]!, false, "머리·블록은 표지 없음");
+  assert.deepEqual(two.slice(0, 4), one.slice(0, 4), "표지까지 같음");
+  assert.notDeepEqual(two[4], one[4]);
+});

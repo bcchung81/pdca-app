@@ -34,7 +34,7 @@ import { cardOutline } from "../ai/writer.ts";
 import { canonicalJson } from "../cards/fixed.ts";
 import type { LooseJson } from "../loose-json.ts";
 import { type PromptSet, fillFrom } from "../prompts/template.ts";
-import { type BlockEditOutput, type BlockRoom, applyBlockEdit, blockEditPrompt, blockRoom, verifyBlockEdit } from "./block-edit.ts";
+import { type BlockEditOutput, type BlockEvidence, type BlockPrompt, type BlockRoom, applyBlockEdit, blockEditPrompt, blockRoom, verifyBlockEdit } from "./block-edit.ts";
 import { blockShapeCode } from "./block-shape.ts";
 import { type Block, type BlockOutput, blockTexts, isGridTable } from "./blocks.ts";
 import { mgSpecHeight } from "./business-layout.ts";
@@ -795,8 +795,8 @@ export type FillCall = { ok: true; output: BlockEditOutput; usage: Usage; model:
 export interface MgFillDeps {
   /** report-block-mg 묶음(lib/prompts/sets.ts reportBlockPromptsMg().prompts) */
   prompts: PromptSet;
-  /** 블록 하나 AI 호출(서버: 호출 기록 + lib/ai/run.ts callReportBlock edit·경영관리, 연기 시험: callReportBlock만). 던지면 그 블록만 실패 */
-  call: (prompt: string, target: FillTarget) => Promise<FillCall>;
+  /** 블록 하나 AI 호출(서버: 호출 기록 + lib/ai/run.ts callReportBlock edit·경영관리, 연기 시험: callReportBlock만). 던지면 그 블록만 실패. prompt.cached는 보강 한 번 동안 바이트까지 같음(캐시 구간) */
+  call: (prompt: BlockPrompt, target: FillTarget) => Promise<FillCall>;
   /** 집필 호출을 시작한 시각(ms) — 기한 셈의 기준(주요사업 자동 고치기와 같음) */
   t0: number;
   /** 1차(집필) 호출 ms — 첫 보강 블록의 시간 어림(그 뒤는 직전 블록 호출 ms) */
@@ -808,8 +808,8 @@ export interface MgFillDeps {
   /** 호출 한도에 걸렸을 때 기다리기(시험용 — 없으면 setTimeout) */
   sleep?: (ms: number) => Promise<void>;
   /**
-   * 블록 요청 글 맨 앞(「이번 요청」 바로 앞)에 붙일 절 — 평가구분 지표 초안의 지표 작성 지침(lib/evals/guide.ts guideFillLead, 2026-11-25).
-   * 없으면 블록 고치기 요청 글 그대로(경영관리 보강 — 바이트 불변)
+   * 블록 요청 글 맨 앞(근거 절 앞 — 캐시 구간 첫머리, 2026-11-26)에 붙일 절 — 평가구분 지표 초안의 지표 작성 지침(lib/evals/guide.ts guideFillLead, 2026-11-25).
+   * 없으면 블록 고치기 요청 글 그대로(경영관리 보강)
    */
   lead?: string;
 }
@@ -1056,7 +1056,7 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let waits: number = MG_FILL.limitWaits;
   // 블록 하나 호출 — 호출 한도(stop)면 기한 안에서 1분 창이 지나길 기다렸다 같은 블록을 다시 부름(보강 한 번에 limitWaits번까지). ms = 마지막 시도의 호출 시간(기다린 시간 제외 — 다음 블록 어림용)
-  const callBlock = async (prompt: string, t: FillTarget): Promise<{ got: FillCall; ms: number }> => {
+  const callBlock = async (prompt: BlockPrompt, t: FillTarget): Promise<{ got: FillCall; ms: number }> => {
     for (;;) {
       const t1 = now();
       let got: FillCall;
@@ -1076,10 +1076,10 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
   // 원문 대조 글·근거 글은 블록 고치기(edit-actions.ts quoteHay·runDraftBlockEdit)와 같음
   const hay = evidenceKey(input.card, input.known, input.quoteOnly);
   const found = (q: string) => quoteFoundIn(hay, q);
-  const evidence = { card: outline, extra: input.promptKnown ?? input.known };
+  const evidence: BlockEvidence = { card: outline, extra: input.promptKnown ?? input.known };
   const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
-  // 평가구분 지표 작성 지침(deps.lead)은 요청 글 맨 앞에 — 없으면 그대로
-  const withLead = (prompt: string) => (deps.lead ? `${deps.lead}\n\n${prompt}` : prompt);
+  // 평가구분 지표 작성 지침(deps.lead)은 캐시 구간 맨 앞(근거 절 앞)에 — 보강 한 번 동안 cached가 바이트까지 같음. 없으면 그대로
+  const withLead = (prompt: BlockPrompt): BlockPrompt => (deps.lead ? { ...prompt, cached: `${deps.lead}\n\n${prompt.cached}` } : prompt);
   const unit = input.subject === "unit";
   const first = mgFillReasons(spec, input.card, input.plan, input.refs, input.volume, unit);
   const rounds: FillRound[] = [];

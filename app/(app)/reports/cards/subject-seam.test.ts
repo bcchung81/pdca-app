@@ -357,7 +357,7 @@ test("지표 열쇠: 카드 전용 액션·조회는 카드 표를 읽지 않음
   assert.deepEqual(await actions.setReportSectionBp(UNIT_KEY, true), { ok: false, message: "지표 초안에는 BP(우수사례) 표시가 없습니다." });
   const direct = await actions.runReportSectionDraft(UNIT_KEY);
   assert.equal(direct.ok, false);
-  assert.equal(await actions.getReportSelectPreview(UNIT_KEY), null);
+  assert.deepEqual(await actions.getReportSelectPreview(UNIT_KEY), { selected: null });
   assert.equal(await cardLoad.loadCard(g.__seam.db as never, UNIT_KEY), null);
   assert.deepEqual(log, [], "DB를 부르지 않음");
 });

@@ -89,8 +89,40 @@ export function selectTrackOn(env: string | undefined, track: string, purpose: B
 /** 이 평가단위 트랙이 기준류를 원문 그대로 두는지(TrackSpec.selectRules = raw — 경영관리: 규칙 문서 없이 사례류만 고름) */
 export const rawRules = (unit: string): boolean => trackSpecOfUnit(unit).selectRules === "raw";
 
-/** DB 선별 결과(card_knowledge_select)에서 대응표 rejected를 뺀 뒤 이보다 적으면 통째로 넣기 — 주요사업 59장 Jev 선별 실측 하위 10% 경계(1~4건만 고른 카드는 근거가 거의 사라짐) */
+/**
+ * DB 선별 결과(card_knowledge_select)에서 대응표 rejected를 뺀 뒤 이보다 적으면 닮은 순으로 채우고(fillSelectionKeys), 채워도 모자라면 통째로 넣기 —
+ * 주요사업 59장 Jev 선별 실측 하위 10% 경계(1~4건만 고른 카드는 근거가 거의 사라짐)
+ */
 export const SELECT_MIN_KEYS = 5;
+
+/**
+ * 선별 방식이 켜졌는데 통째로 넣은 사유(진행 줄·호출 기록 표시용 — 사실대로만): digest-missing = 이 트랙 규칙 문서가 없음 · digest-stale = 규칙 문서가 지금 원문과 다름(낡음) ·
+ * few-keys = 고른 키가 SELECT_MIN_KEYS개 미만이고 닮은 순으로도 못 채움 · digest-gap = 이 평가단위 층의 기준류 자리를 규칙 문서가 다 못 대신함(digestCovers). 문자열 유니온(열거형 아님)
+ */
+export type SelectMiss = "digest-missing" | "digest-stale" | "few-keys" | "digest-gap";
+
+/** 진행 줄에 넘기는 선별 표시(lib/ai/progress.ts SELECT_MISS_LABEL이 글로 바꿈): filled = 고른 키가 모자라 채우기 길을 탔을 때 닮은 순으로 더한 수(0 = 과제 연결만으로 참), miss = 통째로 넣은 사유. 둘 다 아니면 없음 */
+export type SelectNote = { filled: number } | { miss: SelectMiss };
+
+/** 묶음 → 진행 줄 선별 표시(채움·통째로 넣은 사유가 없으면 undefined — 예전 진행 줄 그대로) */
+export function selectNoteOf(kb: KnowledgeBundle): SelectNote | undefined {
+  if (kb.select?.filled) return { filled: kb.select.filled.length };
+  return kb.selectMiss ? { miss: kb.selectMiss } : undefined;
+}
+
+/** mode 글 → 앞 mode + 선별 표시(selectTag의 거꾸로 — 관리 화면 「AI 사용량」 글). 표지가 없으면 note 없이 그대로 */
+export function splitSelectTag(mode: string): { base: string; note?: SelectNote } {
+  const m = /\+(?:selfill(\d+)|whole:(digest-missing|digest-stale|few-keys|digest-gap))$/.exec(mode);
+  if (!m) return { base: mode };
+  return { base: mode.slice(0, m.index), note: m[1] ? { filled: Number(m[1]) } : { miss: m[2] as SelectMiss } };
+}
+
+/** 호출 기록 mode 칸(ai_requests.mode)에 붙일 표지 — 채움 `+selfill<N>`, 통째로 넣은 사유 `+whole:<사유>`, 둘 다 아니면 빈 글(예전 mode 그대로) */
+export function selectTag(kb: KnowledgeBundle): string {
+  const note = selectNoteOf(kb);
+  if (!note) return "";
+  return "filled" in note ? `+selfill${note.filled}` : `+whole:${note.miss}`;
+}
 
 /**
  * 규칙 문서 조각이 지금 원문과 맞는지 — 조각마다 meta.sources(원문 조각 key·글 해시, rules-digest.ts chunkHash)가 모두 지금 조각과 같아야 함.
@@ -149,6 +181,24 @@ export function digestCovers(chunks: BundleChunk[], unit: string, purpose: Bundl
     else if (layer) shared = true;
   }
   return (!shared || sel.digest.track.trim() !== "") && (!own || sel.digest.unit.trim() !== "");
+}
+
+/**
+ * 선별 키가 min(SELECT_MIN_KEYS)개 미만일 때 더할 키(2026-11-26 — 주요사업 6장이 Jev p ≥ 0.2 조각 1~4건뿐이라 공통 지식을 통째로(다른 카드의 약 2.7배) 넣었음).
+ * 셈 = 이 묶음(b — 요청 종류 범위로 줄인 뒤) 층에 든 사례류 중 (keys ∪ 과제 연결) — applySelection이 원문으로 넣는 것과 같은 집합. 모자란 만큼 「닮은 순」(b.list.similar —
+ * 카드 글과의 글자 겹침 순위, 요청 때 계산) 사례류를 앞에서부터 더함(대응표 rejected는 더하지 않음). 이미 min 이상이면 빈 배열, 닮은 순까지 더해도 min 미만이면 null(통째로 넣기 그대로)
+ */
+export function fillSelectionKeys(b: KnowledgeBundle, keys: string[], roles: Map<string, ChunkRole>, rejected: ReadonlySet<string> = new Set(), min = SELECT_MIN_KEYS): string[] | null {
+  const selectable = new Set(b.layers.flatMap((l) => l.refs.map((r) => r.key)).filter((k) => isSelectable(roles.get(k)) && !rejected.has(k)));
+  const have = new Set([...keys, ...b.list.relevant].filter((k) => selectable.has(k)));
+  const fill: string[] = [];
+  for (const k of b.list.similar) {
+    if (have.size >= min) break;
+    if (!selectable.has(k) || have.has(k)) continue;
+    have.add(k);
+    fill.push(k);
+  }
+  return have.size >= min ? fill : null;
 }
 
 /** 조각 키 → 성격(묶음에 든 조각만 있으면 됨) */

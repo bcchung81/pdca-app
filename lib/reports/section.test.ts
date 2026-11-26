@@ -1508,3 +1508,16 @@ test("numberTokens: 표준·규격 번호(영문 약칭 바로 뒤 4~5자리)는
   assert.deepEqual(numberTokens("2026년 37001건"), ["37001"]);
   assert.deepEqual(numberTokens("KPI 1200건"), ["1200"]);
 });
+
+test("첨부 자료 표(2026-11-26): 요청 글에는 HTML 표를 편 글(「칸 | 칸」)로 넣고, 숫자·인용 대조는 원문 기준 + 편 글도 찾음", { skip: NO_SEED_CARDS }, () => {
+  const ctx = sectionContext(card, group("주요사업1"));
+  const raw = "<table><tr><th>구분</th><th>실적</th></tr><tr><td>준공검사 구간</td><td>누적 1,240km</td></tr></table>";
+  const p = sectionPrompt(P, card, ctx, 2026, [{ name: "결과.hwpx", text: raw }]);
+  assert.match(p, /<attachment>\n구분 \| 실적 \|\n준공검사 구간 \| 누적 1,240km \|/);
+  assert.doesNotMatch(p, /<t[rdh]>|<\/?table>/, "표 태그는 요청 글에 없음");
+  const ev = draftEvidence([{ name: "결과.hwpx", text: raw }], [], [], { kpi: [], monthly: [] } as unknown as Parameters<typeof draftEvidence>[3]);
+  assert.equal(ev.known, raw, "숫자 근거 글은 원문 그대로");
+  const { hayKey } = evidenceOf(card, ev.known, ev.quoteOnly);
+  assert.ok(quoteFoundIn(hayKey, "준공검사 구간 | 누적 1,240km"), "편 글 구절도 찾음(evidenceKey)");
+  assert.ok(!quoteFoundIn(sourceKey(raw), "준공검사 구간 | 누적 1,240km"), "원문만으로는 못 찾는 구절");
+});

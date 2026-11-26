@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { reportBlockPrompts, reportBlockPromptsMg } from "../prompts/sets.ts";
-import { type BlockEditRequest, SHAPE_OPTIONS_MAX, blockEditPrompt, blockShapesPrompt, blockShapesSchema, checkBlock, cleanShapeOptions, readBlockShapesRequest, verifyBlockEdit } from "./block-edit.ts";
+import { type BlockEditRequest, SHAPE_OPTIONS_MAX, blockEditPrompt, blockShapesPrompt, blockShapesSchema, checkBlock, cleanShapeOptions, promptText, readBlockShapesRequest, verifyBlockEdit } from "./block-edit.ts";
 import { CONTENT_FIELDS, MG_ONLY_SHAPES, draftHeight, shapeAllowed, shapeDelta, shapeMenu, shapeRules, withContent } from "./block-shape.ts";
 import type { Block, BlockOutput } from "./blocks.ts";
 import { OWN_KINDS } from "./diagram-hints.ts";
@@ -291,7 +291,7 @@ test("shapeDelta: 경영관리는 높이 어림(mgSpecHeight)과 배정 쪽 × 2
 // 요청 글·스키마·프롬프트 규칙
 
 test("blockShapesPrompt: 자리표시가 안 남고, 지금 모양·안 수·바꿀 수 있는 모양(한 줄 글자 수)·쓸 수 없는 모양이 들어감. 주요사업은 수치 띠를 안 적고 표 모양 4종은 적음", () => {
-  const text = blockShapesPrompt(reportBlockPrompts().prompts, spec, { blockIndex: 1, request: "", want: null }, { card: "카드 글", extra: "" }, BIZ);
+  const text = promptText(blockShapesPrompt(reportBlockPrompts().prompts, spec, { blockIndex: 1, request: "", want: null }, { card: "카드 글", extra: "" }, BIZ));
   assert.doesNotMatch(text, /\{\{/);
   assert.match(text, /이번 요청 — 다른 모양으로/);
   assert.match(text, /지금 모양\(cards:plain 칸 도식\)과 다른 모양 2~3안/);
@@ -304,7 +304,7 @@ test("blockShapesPrompt: 자리표시가 안 남고, 지금 모양·안 수·바
 });
 
 test("blockShapesPrompt(경영관리): 표 모양 4종이 바꿀 수 있는 모양에 들어가고(로드맵 표는 안 들어감), 고른 모양은 첫 안으로", () => {
-  const text = blockShapesPrompt(reportBlockPromptsMg().prompts, mgSpec, { blockIndex: 1, request: "추진실적을 오른쪽에", want: "table:result" }, { card: "", extra: "" }, MG);
+  const text = promptText(blockShapesPrompt(reportBlockPromptsMg().prompts, mgSpec, { blockIndex: 1, request: "추진실적을 오른쪽에", want: "table:result" }, { card: "", extra: "" }, MG));
   assert.doesNotMatch(text, /\{\{/);
   for (const code of ["table:result", "table:bars", "table:chevron", "table:ladder", ...MG_ONLY_SHAPES]) assert.ok(text.includes(code), code);
   for (const code of BIZ_ONLY_SHAPES) assert.ok(!text.includes(code), `경영관리 요청 글에 ${code} 없음`);
@@ -315,11 +315,11 @@ test("blockShapesPrompt(경영관리): 표 모양 4종이 바꿀 수 있는 모�
 
 test("blockEditPrompt: 규칙을 주면 고치기 요청에 「모양 바꾸기」 줄(바꿀 수 있는·쓸 수 없는 모양), 없으면 「모양을 바꾸지 않음」", () => {
   const req: BlockEditRequest = { blockIndex: 1, kind: "edit", request: "단계도로 바꿔 줘", quote: "" };
-  const withRules = blockEditPrompt(reportBlockPrompts().prompts, spec, req, { card: "", extra: "" }, BIZ);
+  const withRules = promptText(blockEditPrompt(reportBlockPrompts().prompts, spec, req, { card: "", extra: "" }, BIZ));
   assert.match(withRules, /모양 바꾸기\(요청이 모양을 말할 때만 — 아니면 지금 모양 그대로\): 바꿀 수 있는 모양 .*steps:row/);
   assert.match(withRules, /table:result/);
   assert.doesNotMatch(withRules, /stats 핵심 수치 띠/);
-  const without = blockEditPrompt(reportBlockPrompts().prompts, spec, req, { card: "", extra: "" });
+  const without = promptText(blockEditPrompt(reportBlockPrompts().prompts, spec, req, { card: "", extra: "" }));
   assert.match(without, /없음 — 이 요청은 모양을 바꾸지 않음/);
 });
 

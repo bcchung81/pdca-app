@@ -21,7 +21,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
 });
-const { cardSelectPreview, loadCardBundle, reportSelectPreview, setSelectionSource } = await import("./context.ts");
+const { cardSelectInfo, cardSelectPreview, loadCardBundle, reportSelectPreview, setSelectionSource } = await import("./context.ts");
 const { loadLens } = await import("../reports/lens-queries.ts");
 
 type Op = [string, unknown[]];
@@ -153,30 +153,66 @@ test("규칙 문서가 없거나 기준류 자리를 다 못 대신하면 통째
   assert.equal((await loadCardBundle(db([...SYN_CHUNKS, DIGESTS[0]]), CARD, "card")).select, undefined, "평가단위 규칙 문서 없음(③에 편람·Pool이 있음)");
 });
 
-test("경평 진행 줄 미리 보기(reportSelectPreview): report가 켜지고 선별이 실제로 적용되면 고른 수, 아니면 null", async () => {
+test("경평 진행 줄 미리 보기(reportSelectPreview): report가 켜지고 선별이 실제로 적용되면 고른 수(+ 채운 수), 통째로 넣으면 null + 사유, 꺼졌으면 null만", async () => {
   const card = { id: CARD.id, evalUnitId: CARD.evalUnitId, data: CARD.data };
   withEnv("report,chat");
-  assert.equal(await reportSelectPreview(db([...SYN_CHUNKS, ...DIGESTS]), card), SEL.length + LINKED.length);
-  assert.equal(await reportSelectPreview(db([...SYN_CHUNKS, ...DIGESTS], [], { select: [] }), card), null, "선별 행 없음 → 통째로 넣기");
+  assert.deepEqual(await reportSelectPreview(db([...SYN_CHUNKS, ...DIGESTS]), card), { selected: SEL.length + LINKED.length });
+  assert.deepEqual(await reportSelectPreview(db([...SYN_CHUNKS, ...DIGESTS], [], { select: [] }), card), { selected: SELECT_MIN_KEYS, note: { filled: SELECT_MIN_KEYS - LINKED.length } }, "선별 행 없음 → 과제 연결 + 닮은 순으로 채움");
   clearChunkCache();
-  assert.equal(await reportSelectPreview(db(SYN_CHUNKS), card), null, "규칙 문서 없음");
+  assert.deepEqual(await reportSelectPreview(db(SYN_CHUNKS), card), { selected: null, note: { miss: "digest-missing" } }, "규칙 문서 없음");
   for (const env of [undefined, "", "chat", "card"]) {
     withEnv(env);
-    assert.equal(await reportSelectPreview(db([...SYN_CHUNKS, ...DIGESTS]), card), null, String(env));
+    assert.deepEqual(await reportSelectPreview(db([...SYN_CHUNKS, ...DIGESTS]), card), { selected: null }, String(env));
   }
 });
 
-test("DB 출처 선별 결과 표: 대응표 rejected 조각은 표에 있어도 빼고, 남은 수가 SELECT_MIN_KEYS 미만(0개 포함)이면 통째로 넣기", async () => {
+test("DB 출처 선별 결과 표: 대응표 rejected 조각은 표에 있어도 빼고, 남은 수가 SELECT_MIN_KEYS 미만이면 과제 연결 → 닮은 순으로 채우고, 채워도 모자라면 통째로 넣기(사유 few-keys)", async () => {
   withEnv("report");
   const chunks = [...SYN_CHUNKS, ...DIGESTS];
-  const picked = async (o: { select?: string[]; rejected?: string[] }) => (await loadCardBundle(db(chunks, [], o), CARD, "report")).select?.picked.map((r) => r.key);
+  const bundle = async (o: { select?: string[]; rejected?: string[] }) => loadCardBundle(db(chunks, [], o), CARD, "report");
+  const picked = async (o: { select?: string[]; rejected?: string[] }) => (await bundle(o)).select?.picked.map((r) => r.key);
   assert.equal(SELECT_MIN_KEYS, 5);
   const extra = [...SEL, "plan-2607/eval25/BZ-1/e1/p01"];
   assert.deepEqual(await picked({ select: extra, rejected: ["att3-2604/qa/BZ-1/2"] }), [...extra.filter((k) => k !== "att3-2604/qa/BZ-1/2"), ...LINKED], "rejected는 빼고 순위 순");
-  assert.equal(await picked({ select: SEL, rejected: ["rpt25-biz/BZ-1/a"] }), undefined, "rejected를 빼면 4개 → 통째로 넣기");
-  assert.equal(await picked({ select: SEL.slice(0, 4) }), undefined, "4개 → 통째로 넣기");
-  assert.equal(await picked({ select: [] }), undefined, "선별 행 0개 → 통째로 넣기");
-  assert.deepEqual(await picked({ select: SEL }), [...SEL, ...LINKED], "5개면 선별");
+  const four = await bundle({ select: SEL.slice(0, 4) });
+  assert.deepEqual(four.select?.picked.map((r) => r.key), [...SEL.slice(0, 4), ...LINKED], "4개 + 과제 연결 1개 = 5개 → 채울 것 없이 선별");
+  assert.deepEqual(four.select?.filled, [], "채우기 길은 탔지만 닮은 순으로 더한 것 없음 — 빈 목록(표시는 「과제 연결로 채움」)");
+  assert.equal((await bundle({ select: SEL })).select?.filled, undefined, "5건 이상이면 칸 없음");
+  const none = await bundle({ select: [] });
+  const sim = buildBundle(SYN_CHUNKS, CARD, LINKED, null, "report").list.similar;
+  assert.deepEqual(none.select?.picked.map((r) => r.key).slice(0, LINKED.length), LINKED, "선별 행 0개 → 과제 연결 먼저");
+  assert.equal(none.select?.picked.length, SELECT_MIN_KEYS, "닮은 순으로 꼭 SELECT_MIN_KEYS개까지만 채움");
+  assert.deepEqual(none.select?.filled, none.select?.picked.slice(LINKED.length).map((r) => r.key));
+  assert.ok(none.select?.filled?.every((k, i, xs) => i === 0 || sim.indexOf(xs[i - 1]) < sim.indexOf(k)), "채운 키는 닮은 순(list.similar) 순서");
+  assert.equal(none.selectMiss, undefined);
+  // 사례류를 거의 다 rejected로 막으면(채울 후보 없음) 통째로 넣기 + 사유
+  const selectable = none.select!.all.filter((r) => none.select!.picked.some((p) => p.key === r.key) || none.select!.unpicked.some((u) => u.key === r.key)).map((r) => r.key);
+  const blocked = await bundle({ select: [], rejected: selectable.filter((k) => !LINKED.includes(k)) });
+  assert.equal(blocked.select, undefined, "채워도 모자람 → 통째로 넣기");
+  assert.equal(blocked.selectMiss, "few-keys", "rejected 조각은 채우기에도 안 씀");
+});
+
+test("통째로 넣은 사유(selectMiss): 규칙 문서 없음·낡음·기준류 자리 못 대신함 — 설정이 꺼졌거나 트랙이 꺼진 것은 사유가 아님(칸 없음), 평가 관점용 loadCardSelection은 채우지 않음", async () => {
+  withEnv("report");
+  const miss = async (chunks: BundleChunk[], o: { select?: string[] } = {}) => {
+    clearChunkCache();
+    return (await loadCardBundle(db(chunks, [], o), CARD, "report")).selectMiss;
+  };
+  assert.equal(await miss(SYN_CHUNKS), "digest-missing");
+  const changed = SYN_CHUNKS.map((c) => (c.chunk_key === "plan-2607/handbook26/BZ-1/k1" ? { ...c, text: `${c.text} 고침` } : c));
+  assert.equal(await miss([...changed, ...DIGESTS]), "digest-stale");
+  assert.equal(await miss([...SYN_CHUNKS, DIGESTS[0]]), "digest-gap", "평가단위 규칙 문서 없음(③에 편람·Pool이 있음)");
+  assert.equal(await miss([...SYN_CHUNKS, ...DIGESTS]), undefined, "선별됨");
+  withEnv("주요사업", "KNOWLEDGE_SELECT_TRACKS");
+  withEnv("경영관리", "KNOWLEDGE_SELECT_TRACKS");
+  assert.equal(await miss(SYN_CHUNKS), undefined, "트랙이 꺼짐 — 사유 아님");
+  withEnv(undefined, "KNOWLEDGE_SELECT_TRACKS");
+  withEnv("chat");
+  assert.equal(await miss(SYN_CHUNKS), undefined, "용도가 꺼짐 — 사유 아님");
+  withEnv("report");
+  clearChunkCache();
+  const { loadCardSelection } = await import("./context.ts");
+  assert.equal(await loadCardSelection(db([...SYN_CHUNKS, ...DIGESTS], [], { select: [] }), CARD, "report"), null, "묶음 없이 부르면 채우지 않음(평가 관점은 검색 순 그대로)");
 });
 
 test("DB 출처 규칙 문서가 낡으면 통째로 넣기: 원문 해시가 다름 · 원문 조각이 사라짐 · sources 기록 없음", async () => {
@@ -227,7 +263,7 @@ const bothDb = (o: { mgSelect?: string[] } = {}) =>
     task_map: [],
   });
 
-test("경영관리 DB 출처(raw): 규칙 문서 없이 고른 키만 — 기준류(서술·편람) 원문은 층에 남고 규칙 문서 글은 빔, 5건 미만이면 통째로 넣기", async () => {
+test("경영관리 DB 출처(raw): 규칙 문서 없이 고른 키만 — 기준류(서술·편람) 원문은 층에 남고 규칙 문서 글은 빔, 5건 미만이면 닮은 순으로 채움", async () => {
   withEnv("card");
   withEnv("경영관리", "KNOWLEDGE_SELECT_TRACKS");
   const b = await loadCardBundle(bothDb(), MG_CARD, "card", "writer");
@@ -237,7 +273,9 @@ test("경영관리 DB 출처(raw): 규칙 문서 없이 고른 키만 — 기준
   assert.deepEqual(b.layers.map((l) => [l.id, l.refs.map((r) => r.key)]), [["institution", ["mg/plan/inst"]], ["common", []], ["business", ["mg/handbook/MG-3", "mg/core/MG-3"]]]);
   assert.deepEqual(b.select.unpicked, [], "사례류는 모두 고름");
   clearChunkCache();
-  assert.equal((await loadCardBundle(bothDb({ mgSelect: MG_SEL.slice(0, 4) }), MG_CARD, "card", "writer")).select, undefined, "4건 → 통째로 넣기");
+  const four = await loadCardBundle(bothDb({ mgSelect: MG_SEL.slice(0, 4) }), MG_CARD, "card", "writer");
+  assert.deepEqual(four.select?.picked.map((r) => r.key).slice(0, 4), MG_SEL.slice(0, 4), "4건 → 고른 키를 앞에 두고 닮은 순으로 채움");
+  assert.equal(four.select?.picked.length, SELECT_MIN_KEYS);
 });
 
 test("경영관리 작성지원 실적 반영 선별(raw): 자가진단 체크리스트는 점검표가 없을 때만 원문으로 남고, 점검표가 있으면 빠짐", async () => {
@@ -279,7 +317,7 @@ test("운영 설정(report,chat + 주요사업): 경영관리 카드에 선별 �
   assert.deepEqual(mg, [false, false, false, false]);
   clearChunkCache();
   assert.deepEqual(await cardSelectPreview(bothDb(), MG_CARD), {});
-  assert.equal(await reportSelectPreview(bothDb(), MG_CARD), null);
+  assert.deepEqual(await reportSelectPreview(bothDb(), MG_CARD), { selected: null });
 });
 
 test("목표 설정(report,card + 주요사업,경영관리:card): 주요사업은 넷 다, 경영관리는 과제원장 AI만 선별하고 경평은 통째로 넣기 — 진행 줄 미리 보기도 같은 판정", async () => {
@@ -297,8 +335,8 @@ test("목표 설정(report,card + 주요사업,경영관리:card): 주요사업�
   clearChunkCache();
   const n = MG_SEL.length;
   assert.deepEqual(await cardSelectPreview(bothDb(), MG_CARD), { writer: n, chat: n, comment: n });
-  assert.equal(await reportSelectPreview(bothDb(), MG_CARD), null, "경영관리 경평은 통째로 넣기");
-  assert.equal(await reportSelectPreview(bothDb(), CARD), SEL.length + LINKED.length);
+  assert.deepEqual(await reportSelectPreview(bothDb(), MG_CARD), { selected: null }, "경영관리 경평은 통째로 넣기(트랙 설정 — 사유 아님)");
+  assert.deepEqual(await reportSelectPreview(bothDb(), CARD), { selected: SEL.length + LINKED.length });
 });
 
 test("진행 줄 미리 보기(cardSelectPreview): 트랙 설정이 기능마다 다르면(경영관리:chat) 켜진 기능만 고른 수", async () => {
@@ -324,7 +362,8 @@ test("꽂은 출처가 undefined(그 출처가 모르는 카드)를 주면 기�
   assert.equal((await loadCardBundle(bothDb(), CARD, "report")).select, undefined, "넘어간 DB 출처는 트랙 설정을 따름");
   withEnv("", "KNOWLEDGE_SELECT_TRACKS");
   clearChunkCache();
-  assert.equal((await loadCardBundle(db([...SYN_CHUNKS, ...DIGESTS], [], { select: SEL.slice(0, 4) }), CARD, "report")).select, undefined, "넘어간 DB 출처는 최소 개수를 따름");
+  assert.deepEqual((await loadCardBundle(db([...SYN_CHUNKS, ...DIGESTS], [], { select: SEL.slice(0, 4) }), CARD, "report")).select?.filled, [], "넘어간 DB 출처는 최소 개수를 따름(4개 + 과제 연결 = 5개)");
+  assert.equal((await loadCardBundle(db([...SYN_CHUNKS, ...DIGESTS], [], { select: [] }), CARD, "report")).select?.picked.length, SELECT_MIN_KEYS, "모자라면 DB 출처처럼 채움");
   setSelectionSource(async () => null);
   clearChunkCache();
   assert.equal((await loadCardBundle(bothDb(), CARD, "report")).select, undefined, "null이면 DB를 보지 않고 통째로 넣기");
@@ -381,4 +420,20 @@ test("작성지원 선별(주요사업, writerBundleOpts): 지표 기준류(중�
   }
   const ins = keysOf(await loadCardBundle(db(chunks), CARD, "card", "writer", writerBundleOpts(writerScope("improve", true, BIZ_TRACK))));
   assert.ok(!ins.business.includes("plan-2607/handbook26/BZ-1/k1") && ins.business.includes("pool25-biz/BZ-1/1"), "점검표가 있으면 편람은 없음(shape가 먼저), Pool은 원문");
+});
+
+test("과제원장 AI 진행 줄 미리 보기(cardSelectInfo): 고른 수는 cardSelectPreview와 같고, 채움·통째로 넣은 사유가 있는 기능만 notes — 없으면 빈 값", async () => {
+  const card = { id: CARD.id, evalUnitId: CARD.evalUnitId, data: CARD.data };
+  withEnv("card");
+  const full = await cardSelectInfo(db([...SYN_CHUNKS, ...DIGESTS]), card);
+  assert.deepEqual(full, { selected: await cardSelectPreview(db([...SYN_CHUNKS, ...DIGESTS]), card), notes: {} }, "5건 이상 고른 카드는 표시 없음");
+  clearChunkCache();
+  const filled = await cardSelectInfo(db([...SYN_CHUNKS, ...DIGESTS], [], { select: [] }), card);
+  const note = { filled: SELECT_MIN_KEYS - LINKED.length };
+  assert.deepEqual(filled, { selected: { writer: SELECT_MIN_KEYS, chat: SELECT_MIN_KEYS, comment: SELECT_MIN_KEYS }, notes: { writer: note, chat: note, comment: note } });
+  clearChunkCache();
+  const miss = { miss: "digest-missing" } as const;
+  assert.deepEqual(await cardSelectInfo(db(SYN_CHUNKS), card), { selected: {}, notes: { writer: miss, chat: miss, comment: miss } }, "통째로 넣으면 고른 수 없이 사유만");
+  withEnv(undefined);
+  assert.deepEqual(await cardSelectInfo(db(SYN_CHUNKS), card), { selected: {}, notes: {} }, "꺼져 있으면 아무것도 없음");
 });

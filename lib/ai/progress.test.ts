@@ -255,6 +255,8 @@ test("지표 진행 줄(unit — 2026-11-24 W2b): 지표 요청이 실제로 넣
     assert.equal(s.title, draftProgress(kind, o).title);
   }
   assert.ok(!draftProgress("outline", { files: [], prior: [], lens: 0 }, true).sources.some((x) => x.label.startsWith("자료 파일") || x.label.startsWith("평가 기준")), "없는 재료는 줄 없음");
+  // 요청 때 절 나누기·표 평탄화(lib/evals/file-sections.ts·materials.ts evModelText — 2026-11-26)를 사실대로 한 구절
+  assert.match(draftProgress("outline", { files: ["a.hwpx"], prior: [], lens: 0 }, true).sources.find((x) => x.label === "자료 파일 1건")!.detail, / · 다른 지표를 다룬 절은 빼고\(맞는 절이 없으면 통째\) 표는 칸 줄로 펴서 넣음$/);
   // 카드 경로: 인자를 빼거나 false면 예전 그대로
   assert.deepEqual(draftProgress("plan", o, false), draftProgress("plan", o));
   assert.equal(draftProgress("plan", o).sources[0].label, "카드");
@@ -276,4 +278,27 @@ test("1차 초안 저장 뒤 진행 줄(2026-11-25 ⑤ — 서버 단계 first_s
   assert.equal(firstSavedProgress(remoteDraftProgress("draft")).title, FIRST_SAVED_TITLE.fix, "다른 화면에서 시작한 작업도");
   assert.equal(FIRST_SAVED_LOCK.fix, "고치는 중에는 직접 고치기를 잠시 막습니다 — 끝나면 고친 판으로 바뀝니다");
   assert.equal(FIRST_SAVED_LOCK.fill, "분량을 채우는 중에는 직접 고치기를 잠시 막습니다 — 끝나면 채운 판으로 바뀝니다");
+});
+
+test("선별 표시(selectNote): 채움·통째로 넣은 사유를 「공통 지식」 설명 끝에 사실대로 붙이고, 없으면 예전 글 그대로", () => {
+  const knowledgeOf = (s: { sources: Array<{ label: string; detail: string }> }) => s.sources.find((x) => x.label.startsWith("공통 지식"))!;
+  for (const kind of ["outline", "plan"] as const) {
+    const base = knowledgeOf(draftProgress(kind, { files: [], prior: [], lens: 0, selected: 5 }));
+    const filled = knowledgeOf(draftProgress(kind, { files: [], prior: [], lens: 0, selected: 5, selectNote: { filled: 2 } }));
+    assert.equal(filled.label, base.label);
+    assert.ok(filled.detail.startsWith(base.detail) && /2건은 .*닮은 순으로 채운 것/.test(filled.detail.slice(base.detail.length)), kind);
+    const whole = knowledgeOf(draftProgress(kind, { files: [], prior: [], lens: 0, selectNote: { miss: "digest-stale" } }));
+    assert.equal(whole.label, "공통 지식 전체");
+    assert.match(whole.detail, /선별 방식이 켜져 있지만 이 과제는 공통 지식을 통째로 넣음 — 공통 규칙 문서가 지금 원문과 다름\(낡음\)$/);
+    assert.deepEqual(draftProgress(kind, { files: [], prior: [], lens: 0, selected: 5, selectNote: undefined }), draftProgress(kind, { files: [], prior: [], lens: 0, selected: 5 }), "표시가 없으면 바이트까지 같음");
+  }
+  assert.match(knowledgeOf(blockShapesProgress({ blockNo: 1, want: null, selectNote: { miss: "few-keys" } })).detail, /통째로 넣음 — 이 과제에 고른 자료가 기준 건수 미만/);
+  assert.match(knowledgeOf(assistProgress("chat", { files: [], selected: 5, selectNote: { filled: 3 } })).detail, /3건은 .*닮은 순으로 채운 것$/);
+  assert.match(knowledgeOf(assistProgress("improve", { files: [], selectNote: { miss: "digest-missing" } })).detail, /통째로 넣음 — 공통 규칙 문서 없음$/);
+  assert.deepEqual(assistProgress("improve", { files: [], selected: 4 }), assistProgress("improve", { files: [], selected: 4, selectNote: undefined }));
+});
+
+test("선별 표시 filled 0: 과제 연결만으로 기준 건수를 채운 경우도 그 사실을 적음", () => {
+  const d = draftProgress("plan", { files: [], prior: [], lens: 0, selected: 5, selectNote: { filled: 0 } }).sources.find((x) => x.label === "공통 지식")!.detail;
+  assert.match(d, / · 이 과제에 고른 자료가 적어 과제 연결을 더해 기준 건수를 채움$/);
 });

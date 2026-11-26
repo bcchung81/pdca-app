@@ -2,7 +2,10 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EvalLedgerRow } from "../../../../lib/evals/match.ts";
+import { evFileViews } from "../../../../lib/evals/file-sections.ts";
+import type { EvalKind } from "../../../../lib/evals/kinds.ts";
 import { evBuildWithout } from "../../../../lib/evals/known.ts";
+import { evModelText } from "../../../../lib/evals/materials.ts";
 import { evalLens } from "../../../../lib/evals/lens.ts";
 import type { UnitSettingsView } from "../../../../lib/evals/settings.ts";
 import type { LensRef } from "../../../../lib/reports/lens.ts";
@@ -11,6 +14,31 @@ import type { UnitKnownBuild } from "../../../../lib/reports/draft-recount-queri
 import type { ReportSectionSpec } from "../../../../lib/reports/section.ts";
 import type { DraftRow, EditRow } from "../../reports/cards/[uid]/load.ts";
 import type { StoredMatch } from "../settings/match-model.ts";
+import type { EvalMaterialItem } from "../../../../components/evals/file-row";
+import { loadEvSiblings } from "../prepare-unit.ts";
+
+/**
+ * 재료 목록·재료 크기에 보이는 「보내는 글」 글자 수(파일 id → 글자 수): 요청과 같은 정리(절 나누기 lib/evals/file-sections.ts + 표 평탄화 — materials.ts evModelText).
+ * 이 지표·공통 파일 중 읽은 것만 글을 읽음(화면을 그릴 때마다 한 번). 못 읽으면 null — 화면은 저장된 글자 수(parsed_chars) 그대로
+ */
+export async function loadSentChars(supabase: SupabaseClient, unit: UnitSettingsView, kind: EvalKind, year: number, items: readonly EvalMaterialItem[]): Promise<Map<string, number> | null> {
+  const mine = items.filter((m) => (m.unitId === null || m.unitId === unit.id) && !m.aiExcluded && m.chars !== null);
+  if (!mine.length) return new Map();
+  try {
+    const [{ data, error }, sibs] = await Promise.all([supabase.from("eval_materials").select("id, parsed_text").in("id", mine.map((m) => m.id)), loadEvSiblings(supabase, kind, year)]);
+    if (error) throw new Error(error.message);
+    const text = new Map((data ?? []).map((r) => [String(r.id), typeof r.parsed_text === "string" ? r.parsed_text : null]));
+    const files = mine.flatMap((m) => {
+      const t = text.get(m.id);
+      return t == null ? [] : [{ id: m.id, text: t, unitId: m.unitId, evalNo: m.evalNo ?? 0 }];
+    });
+    const views = evFileViews(files, unit, sibs);
+    return new Map(files.map((f) => [f.id, evModelText(f, views.get(f.id)).length]));
+  } catch (e) {
+    console.error("loadSentChars", unit.id, e);
+    return null;
+  }
+}
 
 /** 이 지표 × 연도의 초안 행(eval_unit_drafts — 카드 초안 행과 같은 칸 + 확정 칸) */
 export interface UnitDraftRow extends DraftRow {

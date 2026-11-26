@@ -9,7 +9,8 @@ import { type Composition, limitText } from "./composition.ts";
 import { type MgDraftContext, MG_VOLUME_BAND, mgCardAsOf, mgFindingParts, mgMarkers, mgMaterialsPrompt, mgPlanPrompt, mgVolumePrompt, mgVolumeWarning, recheckMgSection, verifyMgDraft } from "./mg-draft.ts";
 import { mgSpecHeight } from "./business-layout.ts";
 import { MG_BULLET_CHARS, PAGE_MM, blockCosts, mgBulletLines, tableShapeCosts } from "./fit.ts";
-import { quoteFoundIn, sourceKey } from "./section.ts";
+import { evidenceKey, knownNumbers, numberFinder, quoteFoundIn, sourceKey } from "./section.ts";
+import { flattenHtmlTables } from "../knowledge/rich-text.ts";
 import { MGMT_TRACK } from "../tracks/index.ts";
 import { MG_LIMITS, type MgPriorSection } from "./mg-outline.ts";
 import { sectionHtml } from "./section-html.ts";
@@ -510,4 +511,17 @@ test("평가구분 지표 갈래(ctx.subject unit·spec.ev — 2026-11-24 W2b): 
   assert.ok(m.warnings.some((w) => w.startsWith("올해 실적:") && w.includes("이 과제 카드 전용 자료·연결 확정한 보고서 추가자료")));
   assert.deepEqual(heads(recheckMgSection(m.spec, card, "첨부 글", 2026).warnings), heads(m.warnings));
   assert.match(mgVolumeWarning(320, 1, undefined, true) ?? "", /^분량: 어림 320mm\(약 1\.3쪽\) — 배정 1쪽\(지표 설정 쪽 수\) 대비 \+25% — /);
+});
+
+test("요청 글 첨부(2026-11-26): HTML 표는 편 글(「칸 | 칸」)로 넣고 표 태그는 안 넣음 — 숫자 대조·인용 대조는 원문 + 편 글로 그대로 찾음", () => {
+  const p = reportDraftPromptsMg().prompts;
+  const raw = "결과 표\n<table><tr><th>구분</th><th>실적</th></tr><tr><td>직무교육 과정</td><td>누적 1,240명</td></tr></table>\n끝";
+  const text = mgMaterialsPrompt(p, card, ctx, 2026, [3], [{ name: "a.hwp", text: raw, relation: "card" }]);
+  assert.match(text, /구분 \| 실적 \|\n직무교육 과정 \| 누적 1,240명 \|/);
+  assert.doesNotMatch(text, /<t[rdh]>|<\/?table>/);
+  assert.ok(!quoteFoundIn(sourceKey(raw), "직무교육 과정 | 누적 1,240명"), "원문만으로는 칸 사이 태그 때문에 못 찾는 구절");
+  assert.ok(quoteFoundIn(evidenceKey(card, raw), "직무교육 과정 | 누적 1,240명"), "편 글 구절을 인용해도 찾음(evidenceKey는 원문 + 편 글)");
+  assert.ok(numberFinder(raw)("1,240"), "숫자 대조는 원문 그대로");
+  assert.deepEqual([...knownNumbers(card, raw)].sort(), [...knownNumbers(card, flattenHtmlTables(raw))].sort(), "원문과 편 글의 아는 숫자가 같음");
+  assert.equal(mgMaterialsPrompt(p, card, ctx, 2026, [3], [{ name: "a.hwp", text: "표 없는 글", relation: "card" }]).includes("표 없는 글"), true, "표가 없으면 글 그대로");
 });

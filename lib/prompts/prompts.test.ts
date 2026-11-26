@@ -268,6 +268,7 @@ test("경평 초안 추진성과 고치기(2026-10-13): 주요사업 report-bloc
   // 같은 날 사용자 결정 ②(끼운 inputs.md '25 지적 줄 「원문 용어 그대로」)로 판 바뀜(@50683393 → @3fc18d79), 편람 수정본 판 규칙(공용 _shared/knowledge.md·knowledge-mg.md #rules)으로 @0a6e3727
   // 2026-11-20 외부 컨설팅 의견 카드별 참조(끼운 inputs.md 「입력」·「근거 쓰는 법」의 「외부 컨설팅 의견(이 카드)」 두 줄)로 판 바뀜(@0a6e3727 → @78a6f885)
   // 2026-11-20 K1 체크리스트 판 표지(끼운 _shared/knowledge-mg.md #rules 「'26 자가진단 체크리스트는 '26 편람 최초 기준」 한 줄)로 판 바뀜(@78a6f885 → @91d88e7f)
+  // 2026-11-26 블록 요청 캐시 재배치(근거 절을 앞으로 — 머리 설명·추진성과 「앞의 근거」 — lib/reports/block-edit.ts BlockPrompt)로 판 바뀜(@91d88e7f 그대로 — ③ 중복 빼기 되돌림(2026-11-26): 중복 빼기 안내 절 뺌)
   assert.equal(mg.prompts.version, "report-block-mg@91d88e7f");
   for (const k of ["fill", "fill.hollow", "fill.short", "fill.room", "fill.room.cell", "fill.room.bullet", "fill.room.line", "fill.keep", "fill.none", "fill.repeat", "fill.repeat.item", "fill.sentence", "fill.sentence.item", "fill.missing", "fill.missing.item", "fill.missing.quote", "fill.missing.none", "fill.refs", "fill.refs.item", "fill.avoid", "fill.conflict", "fill.conflict.item"]) {
     assert.ok(mg.prompts.request[k], `report-block-mg/request.md @${k}`);
@@ -300,7 +301,8 @@ test("경평 초안 추진성과 고치기(2026-10-13): 주요사업 report-bloc
   // 2026-11-19 컨설팅 의견 일반화 규칙 B2~B6(공용 style.md#style 「값과 목표」 — 목표 하향·유지·값의 성격·0건 실적, 「문체 보강」의 겹친 구절 걷음, inputs.md 전년 절 「향후 계획」의 올해 결과)로
   // report-block@a75a8296 → 2946a690 (report-draft@27e71d1a → bccc659d, report-outline@72668873 → 40cbdea8)
   // 같은 날 사용자 결정 ②(inputs.md '25 지적 줄 「원문 용어 그대로」)로 report-block@2946a690 → 47764a57 (report-draft → fa903d84, report-outline → 90c398df), 편람 수정본 판 규칙(_shared #rules)으로 27c2f50e
-  assert.equal(bp.version, "report-block@27c2f50e", "주요사업 블록 고치기 판은 분량 채움 보강으로는 안 바뀌고, 끼운 report-draft 조각(inputs·style·blocks)이 바뀌면 바뀜(2026-11-10 inputs.md 국정과제 한 구절)");
+  // 2026-11-26 블록 요청 캐시 재배치(근거 절을 앞으로 — 머리 설명·추진성과 「앞의 근거」 — lib/reports/block-edit.ts BlockPrompt)로 판 바뀜(@27c2f50e → @3935e1a9 — ③ 중복 빼기 되돌림(2026-11-26): 중복 빼기 안내 절 뺌)
+  assert.equal(bp.version, "report-block@3935e1a9", "주요사업 블록 고치기 판은 분량 채움 보강으로는 안 바뀌고, 끼운 report-draft 조각(inputs·style·blocks)이 바뀌면 바뀜(2026-11-10 inputs.md 국정과제 한 구절)");
 });
 
 test("상자 채움(2026-10-15 후속 5): 두 트랙 문체 「판면」에 나란한 칸 줄 수 맞춤(±1줄)·불릿 1~3개 + 근거 없으면 긴 칸을 줄여 맞춤 짝, 주요사업 집필 판면 예산·고치기 요청 절", () => {
@@ -430,6 +432,7 @@ test("수치 띠(2026-10-15 후속 6 → 2026-10-28): 주요사업 집필 요청
   // 같은 날 사용자 결정 ②(끼운 inputs.md '25 지적 줄 「원문 용어 그대로」)로 판 바뀜(@50683393 → @3fc18d79), 편람 수정본 판 규칙(공용 _shared/knowledge.md·knowledge-mg.md #rules)으로 @0a6e3727
   // 2026-11-20 외부 컨설팅 의견 카드별 참조(끼운 inputs.md 「외부 컨설팅 의견(이 카드)」 두 줄)로 판 바뀜(@0a6e3727 → @78a6f885)
   // 2026-11-20 K1 체크리스트 판 표지(끼운 _shared/knowledge-mg.md #rules 「'26 자가진단 체크리스트는 '26 편람 최초 기준」 한 줄)로 판 바뀜(@78a6f885 → @91d88e7f)
+  // 2026-11-26 블록 요청 캐시 재배치(근거 절을 앞으로 — 머리 설명·추진성과 「앞의 근거」 — lib/reports/block-edit.ts BlockPrompt)로 판 바뀜(@91d88e7f 그대로 — ③ 중복 빼기 되돌림(2026-11-26): 중복 빼기 안내 절 뺌)
   assert.equal(reportBlockPromptsMg().prompts.version, "report-block-mg@91d88e7f");
 });
 
@@ -549,7 +552,7 @@ test("평가구분 지표 초안(-ev, 2026-11-23): 경영관리 절 전부 + 평
   assert.deepEqual(placeholders(dr.request["guide.fill"]), ["indicatorGuide"]);
   assert.match(dr.request["guide.indicator"], /^「지표 작성 지침」[^\n]*주 작성 지시[^\n]*평가구분 공통 지침과 다르면 이 지침이 앞섭니다/);
   assert.match(dr.request["guide.fill"], /^「지표 작성 지침」[^\n]*블록 모양·라벨·칸 수·글 한도와 승인된 구성안의 짜임은 그대로 지킵니다/);
-  const vars = { kindGuide: "공통 지침", indicatorGuide: "지표 지침", count: 2, no: 1, title: "더미 사업", pages: 2, height: 400, themes: 4, indicator: "더미 지표", rest: "", evals: "2" };
+  const vars = { kindGuide: "공통 지침", indicatorGuide: "지표 지침", count: 2, no: 1, title: "더미 사업", pages: 2, height: 400, themes: 4, indicator: "더미 지표", rest: "", evals: "2", n: 1, name: "더미 파일", relation: "더미 표지", part: "더미 몫" };
   for (const k of EV_REQUEST_SECTIONS) assert.doesNotMatch(fillFrom(dr, "request", k, vars), /\{\{\w+\}\}/, k);
   for (const phrase of ["근거 아님", "실적 아님", "평가 대상 계획", "올해 값으로 쓰지 않음", "사실·숫자 근거 아님"]) assert.ok(EV_REQUEST_SECTIONS.some((k) => k.startsWith("files.note.") && dr.request[k].includes(phrase)), `자료 표지 「${phrase}」`);
   // 새 폴더 글(편집자 메모 아래 절 글, 끼움 줄 제외)에 기관 이름·평가구분 이름·과제번호 없음 — 이름은 요청 머리·지침 자리로만
@@ -562,8 +565,10 @@ test("평가구분 지표 초안(-ev, 2026-11-23): 경영관리 절 전부 + 평
   // 새 판(평가구분 폴더 또는 끼운 경영관리·공용 조각을 고치면 바뀜 — 기존 판 고정 시험은 그대로). 2026-11-25 지표 작성 지침 문구·자리(guide.*·inputs·role·stories·구성안 system)·성과 대주제 닫기(close.themes)·공통 파일 몫(items.group.common·shared, mode.project)으로 바뀜
   // 2026-11-25 밤 재료 있는 평가내용을 비우지 않음(report-draft-ev/inputs.md 「올해 실적」·request.md items.group.shared, report-outline-ev items.tail·system·schema coverage.state)으로 세 판 바뀜(@974bcbf6 → @89cc3577, 구성안 @bf9f3d44 → @e65fba65, 블록 고치기 @083770a1 → @61f265e9 — 경영관리 판 그대로)
   // 같은 날 경영관리 절 files.relation.described·biz-described를 같이 둠(평가구분 요청 글은 이 절을 쓰지 않아 그대로 — 자료 표지는 files.note.*)으로 집필 판만 바뀜(@89cc3577 → @de99a4c8)
-  assert.equal(dr.version, "report-draft-ev@de99a4c8");
+  // 2026-11-26 요청 때 절 나누기 표지(files.trimmed·files.item.part·files.part.* — lib/evals/file-sections.ts)로 집필 판 바뀜(@de99a4c8 → @51dedbc8)
+  assert.equal(dr.version, "report-draft-ev@51dedbc8");
   // 2026-11-25 저녁 구성안 평가내용별 분량 묶음(report-outline-ev/request.md#volume.tail — 영역·평가내용 쪽 목표의 약 80%, lib/evals/engine.ts evPlanTrim)으로 판 바뀜(@7dcacf7b → @bf9f3d44 — 경영관리 report-outline-mg 그대로)
   assert.equal(reportOutlinePromptsEv().prompts.version, "report-outline-ev@e65fba65");
+  // 2026-11-26 블록 요청 캐시 재배치(근거 절을 앞으로 — 머리 설명·추진성과 「앞의 근거」 — lib/reports/block-edit.ts BlockPrompt)로 판 바뀜(@61f265e9 그대로 — ③ 중복 빼기 되돌림(2026-11-26): 중복 빼기 안내 절 뺌)
   assert.equal(reportBlockPromptsEv().prompts.version, "report-block-ev@61f265e9");
 });

@@ -121,10 +121,11 @@ export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: strin
 /**
  * 근거 고르기 재료: 이 지표 자료 파일 → 「카드 전용 자료」 자리(cardFiles), 평가구분 공통 파일 → 「보고서 추가자료」 자리(reportFiles).
  * 요청에 보내는 근거 id는 두 갈래 모두 eval_materials.id(서버 prepare가 이 지표 + 공통만 받음 — 다른 지표 파일은 거절).
- * 「AI에 보내지 않음」 파일은 고를 수 없고 이유를 읽기 실패 자리(parseError)로 보임(서버도 뺌)
+ * 「AI에 보내지 않음」 파일은 고를 수 없고 이유를 읽기 실패 자리(parseError)로 보임(서버도 뺌).
+ * 글자 수는 sent(요청 때 보내는 글 — 절 나누기 + 표 평탄화, load.ts loadSentChars)가 있으면 그 값, 없으면 저장된 글자 수
  */
-export function sourceFilesOfUnit(items: readonly EvalMaterialItem[], unitId: string): { cardFiles: SourceFile[]; reportFiles: SourceFile[] } {
-  const of = (m: EvalMaterialItem): SourceFile => ({ id: m.id, fileName: m.fileName, bytes: m.bytes, url: m.url, createdAt: m.createdAt, attachable: !m.aiExcluded && m.parseStatus !== "failed", parseError: m.aiExcluded ? AI_EXCLUDED_REASON : m.parseError, chars: m.chars, ...(m.aiExcluded ? { aiExcluded: true } : {}) });
+export function sourceFilesOfUnit(items: readonly EvalMaterialItem[], unitId: string, sent?: ReadonlyMap<string, number> | null): { cardFiles: SourceFile[]; reportFiles: SourceFile[] } {
+  const of = (m: EvalMaterialItem): SourceFile => ({ id: m.id, fileName: m.fileName, bytes: m.bytes, url: m.url, createdAt: m.createdAt, attachable: !m.aiExcluded && m.parseStatus !== "failed", parseError: m.aiExcluded ? AI_EXCLUDED_REASON : m.parseError, chars: sent?.get(m.id) ?? m.chars, ...(m.aiExcluded ? { aiExcluded: true } : {}) });
   return { cardFiles: items.filter((m) => m.unitId === unitId).map(of), reportFiles: items.filter((m) => m.unitId === null).map(of) };
 }
 

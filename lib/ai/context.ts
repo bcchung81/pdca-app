@@ -7,7 +7,9 @@ import { MGMT_COMMON_NARRATIVE_KEYS } from "../knowledge/common-narrative.ts";
 import { digestChunks, digestTarget } from "../knowledge/rules-digest.ts";
 import { CONSULT_UNIT_TYPE } from "../knowledge/usage.ts";
 import { whereWithNote } from "../knowledge/revision-note.ts";
-import { type CardSelection, SELECT_FEATURES, SELECT_MIN_KEYS, type SelectFeature, applySelection, digestCovers, digestFresh, digestScopeFresh, rolesOf, selectOn, selectTrackOn } from "../knowledge/select.ts";
+import { type CardSelection, SELECT_FEATURES, SELECT_MIN_KEYS, type SelectFeature, type SelectMiss, type SelectNote, applySelection, digestCovers, digestFresh, digestScopeFresh, fillSelectionKeys, rolesOf, selectNoteOf, selectOn, selectTrackOn } from "../knowledge/select.ts";
+import type { ReportSelectPreview } from "./progress.ts";
+import type { ChunkRole } from "../knowledge/chunk-role.ts";
 import { type BizLedgerCard, bizTaskId } from "../inspections/biz-links.ts";
 import { mgCardAsOf } from "../reports/mg-draft.ts";
 import { DEFAULT_TRACK, type TrackId, type TrackSpec, trackSpecOfUnit } from "../tracks/index.ts";
@@ -80,8 +82,13 @@ export async function loadCardBundle(
   const built = buildBundle([...chunks, ...consult], card, linked, task?.plan_task_key ?? null, purpose);
   const b = opts.shape ? opts.shape(built) : built;
   if (opts.select === false) return b;
-  const sel = await loadCardSelection(supabase, card, purpose, { chunks }, feature);
-  return sel ? applySelection(b, sel, rolesOf(chunks), opts.keepRules) : b;
+  // 고른 키가 모자라면 이 묶음(요청 종류 범위로 줄인 뒤)의 과제 연결·닮은 순으로 채움(fillSelectionKeys). 통째로 넣으면 사유를 묶음에 남김(요청 글에는 안 씀)
+  const roles = rolesOf(chunks);
+  const r = await resolveCardSelection(supabase, card, purpose, { chunks, fill: { bundle: b, roles } }, feature);
+  if (!r.sel) return r.miss ? { ...b, selectMiss: r.miss } : b;
+  const out = applySelection(b, r.sel, roles, opts.keepRules);
+  // 채우기 길을 탔으면(고른 키가 SELECT_MIN_KEYS 미만) 닮은 순으로 더한 키가 없어도(과제 연결만으로 참) 빈 목록으로 남김 — 진행 줄·호출 기록에 그 사실을 보이려고
+  return r.filled && out.select ? { ...out, select: { ...out.select, filled: r.filled } } : out;
 }
 
 /**
@@ -90,26 +97,39 @@ export async function loadCardBundle(
  * 트랙 설정(KNOWLEDGE_SELECT_TRACKS — 예: 경영관리:chat)이 기능마다 다를 수 있어 트랙 설정 판정이 같은 기능끼리 한 번씩 셈(판정이 같으면 묶음도 같음)
  */
 export async function cardSelectPreview(supabase: SupabaseClient, card: { id: string; evalUnitId: string; data: LooseJson }): Promise<Partial<Record<SelectFeature, number>>> {
-  const on = SELECT_FEATURES.filter((f) => selectOn(process.env.KNOWLEDGE_SELECT, "card", f));
-  const track = trackSpecOfUnit(card.evalUnitId).id;
-  const counted = new Map<boolean, number | undefined>();
-  const out: Partial<Record<SelectFeature, number>> = {};
-  for (const f of on) {
-    const gate = selectTrackOn(process.env.KNOWLEDGE_SELECT_TRACKS, track, "card", f);
-    if (!counted.has(gate)) counted.set(gate, (await loadCardBundle(supabase, card, "card", f)).select?.picked.length);
-    const n = counted.get(gate);
-    if (n !== undefined) out[f] = n;
-  }
-  return out;
+  return (await cardSelectInfo(supabase, card)).selected;
 }
 
 /**
- * 경평 초안 진행 줄용(구성안·집필·바로 만들기·다른 모양으로 — 모두 loadCardBundle(…, "report")): 이 카드에 선별 방식이 실제로 적용되면 고른 원문 수, 아니면 null(통째로 넣기).
- * 요청 때와 같은 loadCardBundle로 셈(꺼져 있으면 아무것도 읽지 않음)
+ * cardSelectPreview + 기능마다 진행 줄 선별 표시(selectNoteOf — 닮은 순으로 채운 수·통째로 넣은 사유, 없으면 키 없음). 같은 loadCardBundle로 셈(2026-11-26)
  */
-export async function reportSelectPreview(supabase: SupabaseClient, card: { id: string; evalUnitId: string; data: LooseJson }): Promise<number | null> {
-  if (!selectOn(process.env.KNOWLEDGE_SELECT, "report")) return null;
-  return (await loadCardBundle(supabase, card, "report")).select?.picked.length ?? null;
+export async function cardSelectInfo(supabase: SupabaseClient, card: { id: string; evalUnitId: string; data: LooseJson }): Promise<{ selected: Partial<Record<SelectFeature, number>>; notes: Partial<Record<SelectFeature, SelectNote>> }> {
+  const on = SELECT_FEATURES.filter((f) => selectOn(process.env.KNOWLEDGE_SELECT, "card", f));
+  const track = trackSpecOfUnit(card.evalUnitId).id;
+  const counted = new Map<boolean, KnowledgeBundle>();
+  const selected: Partial<Record<SelectFeature, number>> = {};
+  const notes: Partial<Record<SelectFeature, SelectNote>> = {};
+  for (const f of on) {
+    const gate = selectTrackOn(process.env.KNOWLEDGE_SELECT_TRACKS, track, "card", f);
+    if (!counted.has(gate)) counted.set(gate, await loadCardBundle(supabase, card, "card", f));
+    const kb = counted.get(gate)!;
+    const n = kb.select?.picked.length;
+    if (n !== undefined) selected[f] = n;
+    const note = selectNoteOf(kb);
+    if (note) notes[f] = note;
+  }
+  return { selected, notes };
+}
+
+/**
+ * 경평 초안 진행 줄용(구성안·집필·바로 만들기·다른 모양으로 — 모두 loadCardBundle(…, "report")): 이 카드에 선별 방식이 실제로 적용되면 고른 원문 수, 아니면 null(통째로 넣기)
+ * + 닮은 순으로 채운 수·통째로 넣은 사유(selectNoteOf — 없으면 칸 없음). 요청 때와 같은 loadCardBundle로 셈(꺼져 있으면 아무것도 읽지 않음)
+ */
+export async function reportSelectPreview(supabase: SupabaseClient, card: { id: string; evalUnitId: string; data: LooseJson }): Promise<ReportSelectPreview> {
+  if (!selectOn(process.env.KNOWLEDGE_SELECT, "report")) return { selected: null };
+  const kb = await loadCardBundle(supabase, card, "report");
+  const note = selectNoteOf(kb);
+  return { selected: kb.select?.picked.length ?? null, ...(note ? { note } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -135,22 +155,35 @@ export function setSelectionSource(src: SelectionSource | null): void {
  * 이 카드의 선별 결과 행(card_knowledge_select, 순위 순)에서 과제 대응표 rejected 조각을 뺀 키. 로그인 사용자 권한(RLS — 카드를 읽을 수 있는 사람).
  * 읽기 오류는 행 없음과 같게(loadScopeKeys와 같은 결 — 통째로 넣기로 돌아감)
  */
-async function loadSelectKeys(supabase: SupabaseClient, cardId: string): Promise<string[]> {
+async function loadSelectKeys(supabase: SupabaseClient, cardId: string): Promise<{ keys: string[]; rejected: Set<string> }> {
   const [{ data: rows }, { data: rejected }] = await Promise.all([
     supabase.from("card_knowledge_select").select("chunk_key, rank").eq("card_id", cardId).order("rank"),
     supabase.from("card_knowledge_scope").select("chunk_key").eq("card_id", cardId).eq("status", "rejected"),
   ]);
   const off = new Set(((rejected ?? []) as Array<{ chunk_key: string }>).map((r) => r.chunk_key));
-  return ((rows ?? []) as Array<{ chunk_key: string; rank: number }>)
+  const keys = ((rows ?? []) as Array<{ chunk_key: string; rank: number }>)
     .toSorted((a, b) => a.rank - b.rank || a.chunk_key.localeCompare(b.chunk_key))
     .map((r) => r.chunk_key)
     .filter((k) => !off.has(k));
+  return { keys, rejected: off };
 }
+
+/** 선별 결과 + 채운 키(닮은 순 — fillSelectionKeys) 또는 통째로 넣은 사유. sel이 null이고 miss도 없으면 선별이 꺼진 요청(사유 아님) */
+export interface SelectionResult {
+  sel: CardSelection | null;
+  filled?: string[];
+  miss?: SelectMiss;
+}
+
+/** 키가 모자랄 때 채울 묶음(요청 종류 범위로 줄인 뒤 — loadCardBundle)과 조각 성격. 안 주면 채우지 않음(예전처럼 통째로) */
+type SelectionFill = { bundle: KnowledgeBundle; roles: Map<string, ChunkRole> };
 
 /**
  * 기본 출처(DB): 고른 키 = 선별 결과 표(card_knowledge_select, 순위 순 — 대응표 rejected는 뺌), 규칙 문서 = 같은 트랙의 rules_digest 조각(트랙 공통은 사업 없음, 평가단위는 사업 = unit).
- * 대응표 auto·confirmed는 applySelection이 늘 넣음. 다음이면 null(통째로 넣기): 이 트랙의 이 용도·기능이 KNOWLEDGE_SELECT_TRACKS에 없음(selectTrackOn) ·
- * 규칙 문서가 없거나 낡음(freshDigest) · 고른 키가 SELECT_MIN_KEYS개 미만. 기준류를 원문 그대로 두는 트랙(TrackSpec.selectRules = raw — 경영관리)은 규칙 문서를 보지 않고 고른 키만 봄
+ * 대응표 auto·confirmed는 applySelection이 늘 넣음. 이 트랙의 이 용도·기능이 KNOWLEDGE_SELECT_TRACKS에 없으면(selectTrackOn) null(선별 꺼짐), 다음이면 통째로 넣은 사유:
+ * 규칙 문서가 없거나 낡음(freshDigest) · 고른 키가 SELECT_MIN_KEYS개 미만이고 fill(과제 연결·닮은 순)로도 못 채움(fill이 없으면 채우지 않음).
+ * 기준류를 원문 그대로 두는 트랙(TrackSpec.selectRules = raw — 경영관리)은 규칙 문서를 보지 않고 고른 키만 봄.
+ * 채우면 키 = 고른 키 → 과제 연결 → 채운 키 순(applySelection이 그 순서로 넣음)
  */
 async function dbSelection(
   supabase: SupabaseClient,
@@ -159,40 +192,44 @@ async function dbSelection(
   unit: string,
   purpose: BundlePurpose,
   feature?: SelectFeature,
-): Promise<CardSelection | null> {
+  fill?: SelectionFill,
+): Promise<SelectionResult> {
   const spec = trackSpecOfUnit(card.evalUnitId);
-  if (!selectTrackOn(process.env.KNOWLEDGE_SELECT_TRACKS, spec.id, purpose, feature)) return null;
+  if (!selectTrackOn(process.env.KNOWLEDGE_SELECT_TRACKS, spec.id, purpose, feature)) return { sel: null };
   const digest = spec.selectRules === "raw" ? { track: "", unit: "" } : freshDigest(chunks, spec.id, unit);
-  if (!digest) return null;
-  const keys = await loadSelectKeys(supabase, card.id);
-  return keys.length >= SELECT_MIN_KEYS ? { keys, digest } : null;
+  if (typeof digest === "string") return { sel: null, miss: digest };
+  const { keys, rejected } = await loadSelectKeys(supabase, card.id);
+  if (keys.length >= SELECT_MIN_KEYS) return { sel: { keys, digest } };
+  const filled = fill ? fillSelectionKeys(fill.bundle, keys, fill.roles, rejected) : null;
+  return filled ? { sel: { keys: [...new Set([...keys, ...fill!.bundle.list.relevant, ...filled])], digest }, filled } : { sel: null, miss: "few-keys" };
 }
 
 /**
- * 같은 트랙의 공통 규칙 문서 글(트랙 공통·평가단위) — 하나도 없거나 낡으면 null: meta.sources가 지금 원문과 다르거나 원문 조각이 사라짐(digestFresh) ·
+ * 같은 트랙의 공통 규칙 문서 글(트랙 공통·평가단위) — 하나도 없으면 "digest-missing", 낡으면 "digest-stale": meta.sources가 지금 원문과 다르거나 원문 조각이 사라짐(digestFresh) ·
  * 범위에 새 기준류 조각이 들어왔거나 빠짐(digestScopeFresh)
  */
-function freshDigest(chunks: BundleChunk[], track: TrackId, unit: string): CardSelection["digest"] | null {
+function freshDigest(chunks: BundleChunk[], track: TrackId, unit: string): CardSelection["digest"] | "digest-missing" | "digest-stale" {
   const digestsOf = (business: string | null) =>
     chunks.filter((c) => c.unit_type === RULES_DIGEST_UNIT && c.track === track && c.business === business).sort((a, b) => a.seq - b.seq || a.chunk_key.localeCompare(b.chunk_key));
   const own = { track: digestsOf(null), unit: digestsOf(unit) };
   const text = (xs: BundleChunk[]) => xs.map((c) => String(c.text ?? "")).join("\n\n");
   const digest = { track: text(own.track), unit: text(own.unit) };
-  if (!digest.track.trim() && !digest.unit.trim()) return null;
-  if (!digestFresh([...own.track, ...own.unit], chunks)) return null;
+  if (!digest.track.trim() && !digest.unit.trim()) return "digest-missing";
+  if (!digestFresh([...own.track, ...own.unit], chunks)) return "digest-stale";
   // 범위에 새 기준류 조각이 들어왔거나 빠졌는지도 봄 — 계산이 안 되는 범위(모르는 평가단위·층 불일치)는 낡음으로
   try {
-    if (!digestScopeFresh(own.track, digestChunks(chunks, digestTarget(track === "경영관리" ? "track-mg" : "track-biz")))) return null;
-    if (!digestScopeFresh(own.unit, own.unit.length ? digestChunks(chunks, digestTarget(unit)) : [])) return null;
+    if (!digestScopeFresh(own.track, digestChunks(chunks, digestTarget(track === "경영관리" ? "track-mg" : "track-biz")))) return "digest-stale";
+    if (!digestScopeFresh(own.unit, own.unit.length ? digestChunks(chunks, digestTarget(unit)) : [])) return "digest-stale";
   } catch {
-    return null;
+    return "digest-stale";
   }
   return digest;
 }
 
 /**
  * 이 요청을 선별 방식으로 할 때의 선별 결과(아니면 null — 통째로 넣기). 용도(또는 card 용도의 그 기능)가 KNOWLEDGE_SELECT에 들고, 출처(꽂힌 것 우선 — 그 출처가 모르는 카드(undefined)면 DB)가
- * 결과를 주고, 규칙 문서가 이 평가단위의 기준류 자리를 모두 대신할 때만(digestCovers — 반쪽 선별 안 함). pre = 이미 읽은 조각(다시 읽지 않게)
+ * 결과를 주고, 규칙 문서가 이 평가단위의 기준류 자리를 모두 대신할 때만(digestCovers — 반쪽 선별 안 함). pre = 이미 읽은 조각(다시 읽지 않게).
+ * 키가 모자라도 채우지 않음(채우기는 묶음이 있는 loadCardBundle만 — 평가 관점 고르기(lens-queries.ts)는 예전처럼 null이면 검색 순)
  */
 export async function loadCardSelection(
   supabase: SupabaseClient,
@@ -201,12 +238,27 @@ export async function loadCardSelection(
   pre: { chunks?: BundleChunk[] } = {},
   feature?: SelectFeature,
 ): Promise<CardSelection | null> {
-  if (!selectOn(process.env.KNOWLEDGE_SELECT, purpose, feature)) return null;
+  return (await resolveCardSelection(supabase, card, purpose, pre, feature)).sel;
+}
+
+/**
+ * loadCardSelection + 채운 키·통째로 넣은 사유. pre.fill을 주면 DB 출처의 키가 모자랄 때 그 묶음으로 채움. 꽂은 실험 출처는 사유를 남기지 않음(그 출처 규칙 그대로)
+ */
+export async function resolveCardSelection(
+  supabase: SupabaseClient,
+  card: { id: string; evalUnitId: string; knowledgeUnit?: string },
+  purpose: BundlePurpose,
+  pre: { chunks?: BundleChunk[]; fill?: SelectionFill } = {},
+  feature?: SelectFeature,
+): Promise<SelectionResult> {
+  if (!selectOn(process.env.KNOWLEDGE_SELECT, purpose, feature)) return { sel: null };
   const unit = card.knowledgeUnit ?? card.evalUnitId;
   const chunks = pre.chunks ?? (await loadBundleChunks(supabase, trackSpecOfUnit(card.evalUnitId)));
   const plugged = selectionSource ? await selectionSource({ id: card.id, evalUnitId: card.evalUnitId, unit }, { purpose, feature }) : undefined;
-  const sel = plugged !== undefined ? plugged : await dbSelection(supabase, chunks, card, unit, purpose, feature);
-  return sel && digestCovers(chunks, unit, purpose, sel) ? sel : null;
+  if (plugged !== undefined) return { sel: plugged && digestCovers(chunks, unit, purpose, plugged) ? plugged : null };
+  const r = await dbSelection(supabase, chunks, card, unit, purpose, feature, pre.fill);
+  if (!r.sel) return r;
+  return digestCovers(chunks, unit, purpose, r.sel) ? r : { sel: null, miss: "digest-gap" };
 }
 
 /**

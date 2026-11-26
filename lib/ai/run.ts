@@ -21,7 +21,7 @@ import type { PriorPick } from "../reports/prior.ts";
 import { assistPrompts, assistPromptsMg, chatPrompts, chatPromptsMg, commentPrompts, commentPromptsMg, describePrompts, inspectPrompts, inspectPromptsMg, matchPrompts, reportDraftPrompts, reportDraftPromptsMg, reportOutlinePrompts, reportOutlinePromptsMg, reportBlockPrompts, reportBlockPromptsMg, reportUnitPromptsMg } from "../prompts/sets.ts";
 import { type PromptSet, fillFrom } from "../prompts/template.ts";
 import { type YearActuals, yearActuals } from "../reports/actuals.ts";
-import type { BlockAskOutput, BlockEditOutput, BlockShapesOutput, ResultEditOutput } from "../reports/block-edit.ts";
+import type { BlockAskOutput, BlockEditOutput, BlockPrompt, BlockShapesOutput, ResultEditOutput } from "../reports/block-edit.ts";
 import { type Composition, type CompositionOutput, planBlockCap, planLimitIssues, planPrompt, planUnderIssues, withFixedStory } from "../reports/composition.ts";
 import { type FrameInput, framePrompt } from "../reports/framework-pick.ts";
 import type { Story } from "../reports/blocks.ts";
@@ -435,15 +435,16 @@ export interface ReportSectionInput {
 /**
  * 경평 초안 블록 고치기·질문(드래그 「AI 수정 요청」·「질문」 — lib/reports/block-edit.ts). 블록 하나라 초안보다 짧음(근거는 요청 글에 글로 넣음, 첨부 PDF 원본은 안 붙임)
  */
-export async function callReportBlock(input: { kind: "edit"; prompt: string; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }): Promise<{ output: BlockEditOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
-export async function callReportBlock(input: { kind: "ask"; prompt: string; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }): Promise<{ output: BlockAskOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
-export async function callReportBlock(input: { kind: "shapes"; prompt: string; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }): Promise<{ output: BlockShapesOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
-export async function callReportBlock(input: { kind: "result"; prompt: string; kb?: KnowledgeBundle }): Promise<{ output: ResultEditOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
-export async function callReportBlock(input: { kind: "edit" | "ask" | "shapes" | "result"; prompt: string; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }) {
+export async function callReportBlock(input: { kind: "edit"; prompt: BlockPrompt; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }): Promise<{ output: BlockEditOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
+export async function callReportBlock(input: { kind: "ask"; prompt: BlockPrompt; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }): Promise<{ output: BlockAskOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
+export async function callReportBlock(input: { kind: "shapes"; prompt: BlockPrompt; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }): Promise<{ output: BlockShapesOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
+export async function callReportBlock(input: { kind: "result"; prompt: BlockPrompt; kb?: KnowledgeBundle }): Promise<{ output: ResultEditOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
+export async function callReportBlock(input: { kind: "edit" | "ask" | "shapes" | "result"; prompt: BlockPrompt; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }) {
+  // 요청 글은 근거(cached — 요청 글 표지)와 이번 요청 머리·블록(tail — 표지 없음) 두 조각(2026-11-26): 같은 초안·같은 보강의 연속 호출이 시스템 + 공통 지식 + 근거를 캐시로 읽음(lib/reports/block-edit.ts BlockPrompt)
   // 추진성과 상자 고치기(result — 2026-10-13)는 주요사업만(경영관리 초안은 상자가 없음) — 같은 기능 키 report_block, 시스템 글도 블록 고치기와 같음
   if (input.kind === "result") {
     const { prompts, schema } = reportBlockPrompts();
-    const r = await reportStructured("report_block", fillFrom(prompts, "system", "system", {}), schema.result, [], () => input.prompt, input.kb);
+    const r = await reportStructured("report_block", fillFrom(prompts, "system", "system", {}), schema.result, [], () => input.prompt.cached, input.kb, { tail: input.prompt.tail });
     return { ...r, promptVersion: prompts.version };
   }
   // 경영관리 초안은 report-block-mg(역할·입력이 경영관리용 — 공통 지식 절도 knowledge-mg). 「다른 모양으로」(shapes)도 같은 기능 키 report_block(호출 한도·effort·상한 그대로)
@@ -453,16 +454,16 @@ export async function callReportBlock(input: { kind: "edit" | "ask" | "shapes" |
   const kbp = input.mg ? (input.sets?.draft ?? reportDraftPromptsMg()).prompts : undefined;
   const r =
     input.kind === "edit"
-      ? await reportStructured("report_block", system, schema.edit, [], () => input.prompt, input.kb, { kbp })
+      ? await reportStructured("report_block", system, schema.edit, [], () => input.prompt.cached, input.kb, { kbp, tail: input.prompt.tail })
       : input.kind === "shapes"
-        ? await reportStructured("report_block", system, schema.shapes, [], () => input.prompt, input.kb, { kbp })
-        : await reportStructured("report_block", system, schema.ask, [], () => input.prompt, input.kb, { kbp });
+        ? await reportStructured("report_block", system, schema.shapes, [], () => input.prompt.cached, input.kb, { kbp, tail: input.prompt.tail })
+        : await reportStructured("report_block", system, schema.ask, [], () => input.prompt.cached, input.kb, { kbp, tail: input.prompt.tail });
   return { ...r, promptVersion: prompts.version };
 }
 
 /**
  * 경평 초안 구조화 호출 공용(API·CLI 같은 글 — PDF 원본은 보내지 않음, 참고자료 설계 D2). kb가 있으면 공통 지식 ①~③을 요청 앞에 따로(캐시: 블록 고치기·질문 1시간, 나머지 5분 —
- * 앞부분을 이어 쓰는 것은 시스템 글과 답 스키마가 같은 집필 → 자동 고치기뿐 — 구성안·집필·블록 고치기끼리는 둘 다 달라 각자 새로 씀), 목록표를 요청 글 첫머리에. 넘치면 자르지 않고 BudgetError
+ * 앞부분을 이어 쓰는 것은 시스템 글과 답 스키마가 같은 집필 → 자동 고치기, 같은 초안·같은 보강의 연속 블록 요청(근거까지 — tail, 2026-11-26) — 구성안·집필·블록 고치기끼리는 둘 다 달라 각자 새로 씀), 목록표를 요청 글 첫머리에. 넘치면 자르지 않고 BudgetError
  */
 async function reportStructured<T extends z.ZodType>(
   feature: AiFeature,

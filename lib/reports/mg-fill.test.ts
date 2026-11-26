@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { evFillVolume } from "../evals/engine.ts";
-import { blockEditPrompt, blockRoom } from "./block-edit.ts";
+import { type BlockPrompt, blockEditPrompt, blockRoom, promptText } from "./block-edit.ts";
 import type { Block, BlockOutput } from "./blocks.ts";
 import { mgSpecHeight } from "./business-layout.ts";
 import { DRAFT_CONFLICT_MSG } from "./draft-store.ts";
@@ -206,7 +206,7 @@ test("몫 모으기(2026-10-29 저녁): 남은 분량을 줄 수 적은 블록�
   assert.ok(zero.length > 0, JSON.stringify(rt.map((t) => [t.index, t.why, t.share])));
   const text = fillRequestText(P, zero[0], blockRoom(rep, zero[0].index, 0));
   assert.match(text, /지금 높이 안에서/);
-  const prompt = blockEditPrompt(P, rep, { blockIndex: zero[0].index, kind: "edit", request: text, quote: "" }, { card: "", extra: "" }, undefined, 0);
+  const prompt = promptText(blockEditPrompt(P, rep, { blockIndex: zero[0].index, kind: "edit", request: text, quote: "" }, { card: "", extra: "" }, undefined, 0));
   assert.match(prompt, /판면 여유 0mm로는 한 줄도 더 못 늘림/);
   assert.doesNotMatch(prompt, /넘침/);
 });
@@ -267,8 +267,8 @@ test("여유 mm: 보강은 blockRoom에 블록 몫을 줘 그만큼 줄을 늘�
   assert.ok(share.max > share.now && share.max <= human.max, "몫만큼만 늘림");
   assert.equal(blockRoom(spec, 0, 0.5)!.max, share.now, "몫이 한 줄보다 작으면 늘리지 않음");
   const req = { blockIndex: 0, kind: "edit" as const, request: "요청", quote: "" };
-  assert.equal(blockEditPrompt(P, spec, req, { card: "", extra: "" }), blockEditPrompt(P, spec, req, { card: "", extra: "" }, undefined, undefined), "몫을 안 주면 같은 글");
-  assert.match(blockEditPrompt(P, spec, req, { card: "", extra: "" }, undefined, 12), /판면 여유 12mm/);
+  assert.deepEqual(blockEditPrompt(P, spec, req, { card: "", extra: "" }), blockEditPrompt(P, spec, req, { card: "", extra: "" }, undefined, undefined), "몫을 안 주면 같은 글");
+  assert.match(blockEditPrompt(P, spec, req, { card: "", extra: "" }, undefined, 12).tail, /판면 여유 12mm/);
 });
 
 // ---------------------------------------------------------------------------
@@ -277,13 +277,14 @@ test("여유 mm: 보강은 blockRoom에 블록 몫을 줘 그만큼 줄을 늘�
 const usage = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
 /** 모든 라운드의 블록 결과(라운드 순) */
 const res = (run: MgFillRun) => run.rounds.flatMap((r) => r.results);
-const okCall = (block: (b: Block) => Block, seen: string[] = []) => async (prompt: string, t: FillTarget): Promise<FillCall> => {
-  seen.push(prompt);
+const okCall = (block: (b: Block) => Block, seen: string[] = [], raw: BlockPrompt[] = []) => async (prompt: BlockPrompt, t: FillTarget): Promise<FillCall> => {
+  seen.push(promptText(prompt));
+  raw.push(prompt);
   return { ok: true, output: { block: out(block(baseSpec.blocks![t.index])), reply: "보탰습니다" }, usage, model: "fake" };
 };
 const baseRows: Array<[MgPart, Block]> = [[A, bullets("추진내용", ["교육 체계 개편 추진"])], [B, bullets("추진성과", ["운영 개선"])]];
 const baseSpec = mgSpec(baseRows, 2);
-const deps = (call: (p: string, t: FillTarget) => Promise<FillCall>, o: Partial<{ t0: number; firstMs: number; deadlineMs: number; now: () => number; sleep: (ms: number) => Promise<void> }> = {}) => ({ prompts: P, call, t0: 0, firstMs: 0, deadlineMs: Infinity, now: () => 0, sleep: async () => {}, ...o });
+const deps = (call: (p: BlockPrompt, t: FillTarget) => Promise<FillCall>, o: Partial<{ t0: number; firstMs: number; deadlineMs: number; now: () => number; sleep: (ms: number) => Promise<void> }> = {}) => ({ prompts: P, call, t0: 0, firstMs: 0, deadlineMs: Infinity, now: () => 0, sleep: async () => {}, ...o });
 
 test("다시 쓰기: 받은 블록은 그 블록만 바뀌고(사람이 고친 블록 표시 없음) 높이가 늘며, 요청 글은 블록 고치기 edit 절 + fill 조각", async () => {
   const seen: string[] = [];
@@ -309,11 +310,27 @@ test("다시 쓰기 앞 절(lead — 평가구분 지표 작성 지침, 2026-11-
   await runMgFill(baseSpec, input, { ...deps(okCall(grow, led)), lead });
   assert.ok(plain.length > 0 && plain.length === led.length);
   led.forEach((s, i) => assert.equal(s, `${lead}\n\n${plain[i]}`, `${i}번 요청`));
-  assert.ok(plain.every((s) => s.startsWith("「이번 요청 — 블록 고치기」") && !s.includes("지표 작성 지침")), "lead 없으면 블록 고치기 요청 글 그대로");
+  // 2026-11-26 캐시 재배치: 블록 요청 글은 근거 절이 앞(「근거 — 카드」), 이번 요청 머리·블록이 뒤 — lead는 그 앞(캐시 구간 첫머리)
+  assert.ok(plain.every((s) => s.startsWith("「근거 — 카드」") && s.includes("\n\n「이번 요청 — 블록 고치기」") && !s.includes("지표 작성 지침")), "lead 없으면 블록 고치기 요청 글 그대로");
   // 빈 글 lead도 붙이지 않음
   const empty: string[] = [];
   await runMgFill(baseSpec, input, { ...deps(okCall(grow, empty)), lead: "" });
   assert.deepEqual(empty, plain);
+});
+
+// 2026-11-26 블록 요청 캐시 재배치(근거를 캐시 구간으로)
+const growDistinct = (b: Block) => ({ ...b, items: [...b.items, b.label === "추진내용" ? "직무교육 120명 수료로 현장 역량을 높임" : "참여 기관 23곳으로 늘려 협업 범위를 넓힘"] });
+
+test("캐시 구간(2026-11-26): 보강 한 번의 블록 요청은 cached(지표 작성 지침 + 근거 절)가 바이트까지 같고 블록마다 tail(이번 요청 머리 → 지금 블록)만 다름", async () => {
+  const raw: BlockPrompt[] = [];
+  const lead = "「지표 작성 지침」 — 더미";
+  await runMgFill(baseSpec, { ...input, known: "근거 글 — 참여 기관 23곳" }, { ...deps(okCall(growDistinct, [], raw)), lead });
+  assert.ok(raw.length >= 2, `블록 요청 ${raw.length}번`);
+  assert.ok(raw.every((p) => p.cached === raw[0].cached), "연속 호출의 캐시 접두가 같음");
+  assert.ok(new Set(raw.map((p) => p.tail)).size > 1, "블록마다 끝부분이 다름");
+  assert.ok(raw[0].cached.startsWith(`${lead}\n\n「근거 — 카드」`), "지침 → 근거 순");
+  assert.match(raw[0].cached, /근거 글 — 참여 기관 23곳/);
+  assert.ok(raw.every((p) => p.tail.startsWith("「이번 요청 — 블록 고치기」") && p.tail.includes("「지금 블록(JSON)」") && !p.tail.includes("「근거 — ")));
 });
 
 test("다시 쓰기: 근거 밖 숫자·종류 바꾸기·칸 수 바꾸기·바꾸지 않음·호출 실패는 받지 않고 1차 글 유지(다음 블록은 계속)", async () => {
@@ -430,7 +447,7 @@ const EXTRA = ["현장 의견을 모아 교육 과정의 순서와 실습 비중
 const EXTRA_ODD = ["신규 입사자 안내 자료를 만들어 첫 주 적응을 도움", "외부 강사 풀을 넓혀 전문 과목 강의를 늘림", "온라인 강좌 신청 절차를 줄여 접수를 쉽게 함", "분기마다 수강 기록을 모아 부서장에게 알림"];
 function growCall(spec: ReportSectionSpec, grow: (i: number) => boolean, clock?: { t: number; step: number }) {
   const n = new Map<number, number>();
-  return async (_p: string, t: FillTarget): Promise<FillCall> => {
+  return async (_p: BlockPrompt, t: FillTarget): Promise<FillCall> => {
     if (clock) clock.t += clock.step;
     const b = spec.blocks![t.index];
     if (!grow(t.index)) return { ok: true, output: { block: out(b), reply: "" }, usage, model: "fake" };
@@ -527,7 +544,7 @@ test("블록 몫(blockRoom share): 보강은 「지금 줄 + 4줄」 상한 없�
   const t: FillTarget = { index: 0, why: "short", boxes: [], part: { share: 200, short: 120 }, share: 120, facts: [], refFacts: [], repeats: [], sentences: [], conflicts: [] };
   assert.match(fillRequestText(P, t, big), new RegExp(`약 120mm — 불릿 줄 합 약 ${big.max - big.now}줄 더`));
   const req = { blockIndex: 0, kind: "edit" as const, request: "요청", quote: "" };
-  assert.match(blockEditPrompt(P, many, req, { card: "", extra: "" }), new RegExp(`최대 ${human.now + 4}줄까지`));
+  assert.match(blockEditPrompt(P, many, req, { card: "", extra: "" }).tail, new RegExp(`최대 ${human.now + 4}줄까지`));
 });
 
 /** 반복 수치 시험 초안: 120명이 0·1·2번(절 둘)에, 1·3번이 「추진성과」 */
@@ -812,7 +829,7 @@ test("반복 정리 라운드: 보강 라운드 뒤 반복이 남고 시간이 �
   const h = mgSpecHeight(mgSpec(rows));
   const spec = mgSpec(rows, h / 0.95 / PAGE_MM.height);
   const calls = new Map<number, number>();
-  const call = async (_p: string, t: FillTarget): Promise<FillCall> => {
+  const call = async (_p: BlockPrompt, t: FillTarget): Promise<FillCall> => {
     const n = (calls.get(t.index) ?? 0) + 1;
     calls.set(t.index, n);
     const b = spec.blocks![t.index];
@@ -955,8 +972,8 @@ const SAT_ROWS = [cell("만족도", ["81점", "86점", "91점"]), cell("참여�
 const SAT = block({ kind: "table", variant: "bars", label: "추진내용", items: ["구분", "’24년", "’25년", "’26년"], cells: SAT_ROWS });
 const CARDS = block({ kind: "cards", variant: "plain", label: "추진내용", cells: [cell("개편", ["교육 과정을 현장 요구에 맞춰 다시 짬"]), cell("운영", ["운영 방식을 부서 의견으로 다시 정함"])] });
 /** 빠진 블록 요청(why missing)에는 모양대로 채운 블록, 그 밖은 그대로(받지 않음) */
-const reviveCall = (fill: (shape: string) => Block | null, seen: Array<{ prompt: string; t: FillTarget }> = []) => async (prompt: string, t: FillTarget): Promise<FillCall> => {
-  seen.push({ prompt, t });
+const reviveCall = (fill: (shape: string) => Block | null, seen: Array<{ prompt: string; t: FillTarget }> = []) => async (prompt: BlockPrompt, t: FillTarget): Promise<FillCall> => {
+  seen.push({ prompt: promptText(prompt), t });
   const b = t.missing ? fill(t.missing.shape) : null;
   return b ? { ok: true, output: { block: out(b), reply: "" }, usage, model: "fake" } : { ok: false, stop: false, message: "부르지 않을 블록" };
 };

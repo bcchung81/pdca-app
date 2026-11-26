@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { CHAT_LIMITS, cleanHistory, inspectionBrief } from "../../../lib/ai/chat.ts";
-import { cardSelectPreview, loadCardBundle, loadCardConsult } from "../../../lib/ai/context.ts";
+import { cardSelectInfo, loadCardBundle, loadCardConsult } from "../../../lib/ai/context.ts";
+import { type SelectNote, selectNoteOf, selectTag } from "../../../lib/knowledge/select.ts";
 import { bundleRefs } from "../../../lib/knowledge/bundle.ts";
 import { selectOn } from "../../../lib/knowledge/select.ts";
 import { writerBundleOpts, writerScope } from "../../../lib/knowledge/mode-profile.ts";
@@ -219,7 +220,8 @@ export async function runCardAssist(_prev: AssistState, formData: FormData): Pro
   // KNOWLEDGE_SELECT에 card·writer가 있으면 범위를 줄인 뒤 선별 방식(실적 반영은 선별 안 씀) — 평가 실행기(scripts/eval/writer-run.ts)와 같은 함수
   const { kb, inspection } = await loadWriterKnowledge(supabase, { id: card.id, evalUnitId: card.eval_unit_id, data: working }, mode, ins);
   // 남용 방지·호출 기록: 같은 카드 대화 중복 막기 + 진행 중 호출도 세는 1분 5회·동시 실행 제한(lib/ai/request-log.ts — 다른 AI 기능과 합산)
-  const job = await startAiJob({ userId: me.id, cardId: card.id, kind: "assist", mode });
+  // 호출 기록 mode 끝 표지: 선별을 닮은 순으로 채웠거나 선별이 켜졌는데 통째로 넣었을 때만(selectTag — 그 밖에는 빈 글이라 예전 mode 그대로, 경평 draft-prepare.ts와 같은 표지)
+  const job = await startAiJob({ userId: me.id, cardId: card.id, kind: "assist", mode: `${mode}${selectTag(kb)}` });
   if (!job.ok) return { status: "error", message: job.message };
   const ai = job.reqs[0];
   // 결과 차례(요청 말풍선 포함 — 다른 PC·닫은 탭에서도 이 결과로 대화를 다시 채움, lib/ai/assist-thread.ts mergeServerTurns)
@@ -295,7 +297,7 @@ export async function runCardChat(uid: string, question: string, history: unknow
     inspection: inspectionBrief(ins),
   };
   // 남용 방지·호출 기록: 같은 카드 대화 중복 막기 + AI 작성지원·코멘트·점검과 합산(lib/ai/request-log.ts)
-  const job = await startAiJob({ userId: me.id, cardId: card.id, kind: "chat", mode: req.history.length ? `turn:${Math.floor(req.history.length / 2) + 1}` : "turn:1" });
+  const job = await startAiJob({ userId: me.id, cardId: card.id, kind: "chat", mode: `${req.history.length ? `turn:${Math.floor(req.history.length / 2) + 1}` : "turn:1"}${selectTag(kb)}` });
   if (!job.ok) return { ok: false, message: job.message };
   const ai = job.reqs[0];
   const names = loaded.files.map((f) => f.name);
@@ -342,6 +344,8 @@ export async function clearCardAiResults(uid: string): Promise<{ ok: boolean; me
  */
 export interface AssistPreview {
   selected: Partial<Record<WriterMode | "chat", number>>;
+  /** 진행 줄 선별 표시(닮은 순으로 채운 수·통째로 넣은 사유 — lib/knowledge/select.ts selectNoteOf). 하나도 없으면 칸 없음 */
+  notes?: Partial<Record<WriterMode | "chat", SelectNote>>;
   inspection: boolean;
   track?: TrackId;
 }
@@ -358,16 +362,20 @@ export async function getCardSelectPreview(uid: string): Promise<AssistPreview> 
   if (!card) return { selected: {}, inspection: false };
   const c = { id: card.id, evalUnitId: card.eval_unit_id, data: card.data };
   const track = trackSpecOfUnit(card.eval_unit_id);
-  const [base, ins] = await Promise.all([cardSelectPreview(supabase, c), latestInspection(supabase, card.id)]);
-  const selected: AssistPreview["selected"] = base.chat === undefined ? {} : { chat: base.chat };
+  const [base, ins] = await Promise.all([cardSelectInfo(supabase, c), latestInspection(supabase, card.id)]);
+  const selected: AssistPreview["selected"] = base.selected.chat === undefined ? {} : { chat: base.selected.chat };
+  const notes: NonNullable<AssistPreview["notes"]> = base.notes.chat ? { chat: base.notes.chat } : {};
   if (selectOn(process.env.KNOWLEDGE_SELECT, "card", "writer")) {
     const modes = (Object.keys(WRITER_MODES) as WriterMode[]).filter((m) => writerScope(m, ins !== null, track).select);
-    const picked = await Promise.all(modes.map((m) => loadCardBundle(supabase, c, "card", "writer", writerBundleOpts(writerScope(m, ins !== null, track))).then((kb) => kb.select?.picked.length)));
+    const kbs = await Promise.all(modes.map((m) => loadCardBundle(supabase, c, "card", "writer", writerBundleOpts(writerScope(m, ins !== null, track)))));
     modes.forEach((m, i) => {
-      if (picked[i] !== undefined) selected[m] = picked[i];
+      const n = kbs[i].select?.picked.length;
+      if (n !== undefined) selected[m] = n;
+      const note = selectNoteOf(kbs[i]);
+      if (note) notes[m] = note;
     });
   }
-  return { selected, inspection: ins !== null, track: track.id };
+  return { selected, ...(Object.keys(notes).length ? { notes } : {}), inspection: ins !== null, track: track.id };
 }
 
 /**
@@ -430,7 +438,7 @@ export async function runCardComments(uid: string, payload: string): Promise<Com
   // 근거: 공통 지식 규칙 범위 전부 + 이 카드의 카드 전용 자료 전부(참고자료 설계 1·2단계 — 「첨부 기준으로 수치 고쳐 줘」 같은 코멘트도 근거로 처리). 작성지원 창에서 뺀 자료(exclude)만 뺌
   const [kb, loaded] = await Promise.all([loadCardBundle(supabase, { id: card.id, evalUnitId: card.eval_unit_id, data: working }, "card", "comment"), loadCardFiles(supabase, card.id, readExcludeIds(raw.exclude))]);
   // 남용 방지·호출 기록: 같은 카드 코멘트 묶음 중복 막기 + AI 작성지원과 합산(lib/ai/request-log.ts)
-  const job = await startAiJob({ userId: me.id, cardId: card.id, kind: "comment", mode });
+  const job = await startAiJob({ userId: me.id, cardId: card.id, kind: "comment", mode: `${mode}${selectTag(kb)}` });
   if (!job.ok) return { ok: false, message: job.message };
   const ai = job.reqs[0];
   launchAiJob(job, async () => {

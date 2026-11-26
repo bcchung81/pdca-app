@@ -30,7 +30,7 @@ const { pickBizLinks } = await import("../inspections/biz-links.ts");
 const { yearActuals } = await import("../reports/actuals.ts");
 const { cleanLine, sectionContext, sectionHints, sectionPrompt } = await import("../reports/section.ts");
 const { planPrompt } = await import("../reports/composition.ts");
-const { blockEditPrompt, blockShapesPrompt, resultEditPrompt } = await import("../reports/block-edit.ts");
+const { blockEditPrompt, blockShapesPrompt, promptText, resultEditPrompt } = await import("../reports/block-edit.ts");
 const { shapeRules } = await import("../reports/block-shape.ts");
 const { mgMaterialsPrompt, mgPlanPrompt, mgVolumePrompt } = await import("../reports/mg-draft.ts");
 const { MG_LIMITS, mgBundlePrompt, mgClosePrompt, mgHintOptions, mgOutcomePrompt } = await import("../reports/mg-outline.ts");
@@ -258,11 +258,11 @@ function requests(w: World): Record<string, string> {
     out[`과제 매칭 ${track}`] = matchPrompt(sets.matchPrompts().prompts, track === "주요사업" ? "BZ-1" : "MG-3", card);
     const evidence = { card: `${cardOutline(card)}\n${inspectionCardText(card)}`, extra: `근거 글${w.x}` };
     const bp = (track === "주요사업" ? sets.reportBlockPrompts() : sets.reportBlockPromptsMg()).prompts;
-    out[`블록 고치기 ${track}`] = blockEditPrompt(bp, spec(card), { blockIndex: 0, kind: "edit", request: "고쳐 주세요", quote: "" }, evidence);
-    out[`블록 질문 ${track}`] = blockEditPrompt(bp, spec(card), { blockIndex: 0, kind: "ask", request: "물음", quote: "" }, evidence);
-    out[`다른 모양 ${track}`] = blockShapesPrompt(bp, spec(card), { blockIndex: 0, request: "", want: null } as never, evidence, shapeRules(track === "경영관리", null));
+    out[`블록 고치기 ${track}`] = promptText(blockEditPrompt(bp, spec(card), { blockIndex: 0, kind: "edit", request: "고쳐 주세요", quote: "" }, evidence));
+    out[`블록 질문 ${track}`] = promptText(blockEditPrompt(bp, spec(card), { blockIndex: 0, kind: "ask", request: "물음", quote: "" }, evidence));
+    out[`다른 모양 ${track}`] = promptText(blockShapesPrompt(bp, spec(card), { blockIndex: 0, request: "", want: null } as never, evidence, shapeRules(track === "경영관리", null)));
   }
-  out["추진성과 고치기 주요사업"] = resultEditPrompt(sets.reportBlockPrompts().prompts, spec(w.biz), { blockIndex: -1, kind: "edit", request: "고쳐 주세요", quote: "" }, { card: cardOutline(w.biz), extra: "" });
+  out["추진성과 고치기 주요사업"] = promptText(resultEditPrompt(sets.reportBlockPrompts().prompts, spec(w.biz), { blockIndex: -1, kind: "edit", request: "고쳐 주세요", quote: "" }, { card: cardOutline(w.biz), extra: "" }));
   // 월간 점검
   const subs = [w.biz, ...w.bizSiblings].map((c) => String(c.targetBusiness));
   out["월간 점검 주요사업"] = inspectionPrompt(sets.inspectPrompts().prompts, w.biz, [], { period: "2026-10", today: TODAY, preMonth: false, business: { id: "BZ-1", name2026: "주요사업", name2025: "주요사업" }, subBusinesses: subs, hasPeerCases: false });

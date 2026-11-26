@@ -498,8 +498,9 @@ export function sectionPrompt(
     lines.push("", r("files.head", { count: files.length }));
     files.forEach((f, i) => {
       lines.push("", r("files.item", { n: i + 1, name: dataText(f.name), relation: r(`files.relation.${fileRelationKey(f)}` as (typeof REQUEST_SECTIONS)[number]) }));
-      // 첨부 글은 봉투에 넣음(글은 그대로 — 봉투 이름의 여닫는 태그만 무력화, lib/ai/envelope.ts)
-      lines.push(dataEnvelope("attachment", f.text));
+      // 첨부 글은 HTML 표를 편 글(flattenHtmlTables — 작성지원 filesBlock과 같게, 2026-11-26)로 봉투에 넣음(봉투 이름의 여닫는 태그만 무력화, lib/ai/envelope.ts).
+      // 숫자 대조(knownNumbers)는 원문 그대로, 인용 대조 열쇠(evidenceKey)는 원문 + 편 글이라 모델이 편 글을 인용해도 찾음
+      lines.push(dataEnvelope("attachment", flattenHtmlTables(f.text)));
     });
   }
   return lines.join("\n");

@@ -1,6 +1,6 @@
 "use client";
 
-import { FIRST_SAVED_LOCK, draftExpect, draftProgress, rangeText } from "../../lib/ai/progress.ts";
+import { FIRST_SAVED_LOCK, type ReportSelectPreview, draftExpect, draftProgress, rangeText } from "../../lib/ai/progress.ts";
 import { firstSavedRunning, jobOfKey } from "../../lib/ai/jobs.ts";
 import { useAiJobs } from "../workspace/ai-jobs";
 import type { FrameChoice } from "../../lib/reports/framework-pick.ts";
@@ -168,10 +168,10 @@ export function DraftWorkspace(
   // 「다른 짜임 여러 안」 대화 창(짜임 고르기에서 시작 — 요청 칸·구성안 패널·경영관리 절 모두 여기 하나)
   const [alts, setAlts] = useState<AltsRequest | null>(null);
   // 진행 줄의 「공통 지식」: 이 카드에 선별 방식이 적용되면 고른 원문 수(서버가 요청 때와 같은 묶음으로 셈, null이면 통째로 넣기) — 요청 칸(DraftCompose)과 여러 안이 같은 값을 씀. 요청을 보낼 수 없으면 안 물음
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selectPreview, setSelectPreview] = useState<ReportSelectPreview>({ selected: null });
   useEffect(() => {
     if (!props.canWrite) return;
-    void getReportSelectPreview(props.uid).then(setSelected);
+    void getReportSelectPreview(props.uid).then(setSelectPreview);
   }, [props.uid, props.canWrite]);
   /** 여러 안 진행 줄 — 실제로 넣는 근거(서버 prepareDraft와 같음: 고른 첨부·전년 절, 구성안에서 시작하면 구성안에 저장된 근거, 선별 방식이면 고른 원문 수) */
   const altProgress = (n: number, src: { card: string[]; report: string[]; prior?: string[] } | null | undefined) =>
@@ -185,7 +185,8 @@ export function DraftWorkspace(
       inspection: props.inspection ?? null,
       mg: props.mg,
       alts: n,
-      selected: selected ?? undefined,
+      selected: selectPreview.selected ?? undefined,
+      selectNote: selectPreview.note,
     }, isUnit);
   /** 여러 안 시작(누른 처리기에서 — 서버 호출은 startAlts가 한 번) */
   const openAlts = (cands: FrameChoice[], request: string, o: { sources?: { card: string[]; report: string[]; prior?: string[]; biz?: string[] }; part?: string; confirm: string | null }) =>
@@ -634,7 +635,8 @@ export function DraftWorkspace(
               <DraftCompose
                 uid={props.uid}
                 canWrite={props.canWrite}
-                selected={selected}
+                selected={selectPreview.selected}
+                selectNote={selectPreview.note}
                 hasSpec={props.hasSpec}
                 hasOutline={Boolean(outline)}
                 draftFromOutline={props.thread.turns.some((t) => t.kind === "draft" && t.plan)}

@@ -584,3 +584,20 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `lib/admin/usage-href.test.ts`(AI 사용량 탭, 2026-11-24) | 「기능별·사용자별·최근 AI 호출」 탭(`?view=`)이 월 이동·더 보기·거르기·행 링크에서 이어지지 않던 회귀 — 기본 탭·값 이어받기·행 링크는 최근 호출 탭으로 |
 | `lib/reports/section.test.ts`(표준 번호, D2 2026-11-24) | ISO37001·ISO 37301 같은 표준·규격 번호가 「없는 숫자」로 잡히던 오탐 — 영문 약칭 바로 뒤 4~5자리(단위·연도·쉼표 없음)만 셈 밖, 5G·AI 3건·2026년 37001건·KPI 1200건은 그대로 |
 | `lib/ai/models.test.ts`(평가구분 구성안 effort, 2026-11-24) | 기관장평가 CE-5 구성안이 high에서 출력 13.2만 토큰·877초로 690초·900초 제한을 넘던 것 — 평가구분 입력(`engine` 있음)만 medium, 카드 구성안·집필·고치기는 high 그대로, 환경변수 `CLAUDE_EFFORT_HEAVY`가 앞섬 |
+
+## 맥락 전달 방식 개선(2026-11-26 — 표 평탄화·블록 근거 캐시·평가구분 절 나누기·선별 채우기)이 더한 시험
+
+| 시험 | 막는 회귀 |
+|---|---|
+| `lib/evals/file-sections.test.ts` | 평가구분 요청 때 절 나누기: 다른 지표 절이 자료 블록에 섞임, 이 지표 절이 없는 파일·한 머리가 두 지표에 맞는 파일이 잘림(통째여야 함), 목차 줄이 장을 삼킴(같은 이름 머리가 뒤에 다시 나오면 앞 것은 절을 열지 않음), 사업 방식 지표 파일의 평가내용 몫 번호가 어긋남, 자료 블록 표 평탄화 누락·「뺀 절」 표지·같은 첨부 번호·「자료 필요」 판정 변화 |
+| `lib/evals/plan-check.test.ts` 「다른 사업의 숫자 — 나눈 몫」 | 평가내용 번호 0 파일을 평가내용 몫으로 나눈 뒤에도 「다른 사업의 숫자」가 몫 단위로 잡지 못함 |
+| `lib/ai/user-blocks.test.ts`(블록 요청) | 블록 요청(근거 = 요청 글 표지, 머리·블록 = 끝부분)이 표지 4개를 넘음, 같은 근거의 연속 호출이 끝부분 앞까지 바이트까지 같지 않음 |
+| `lib/reports/block-edit.test.ts`(두 조각) | 블록 요청이 cached(근거)·tail(머리·블록) 두 조각이 아님, 종류(고치기·질문·모양·추진성과)가 달라도 cached가 같지 않음, 근거 표 평탄화 누락, 원문 대조가 편 글 구절을 못 찾음, 안내가 봉투 안에 들어감 |
+| `lib/reports/mg-fill.test.ts`(보강 캐시) | 보강 한 번의 cached(지표 작성 지침 + 근거)가 블록마다 달라짐 |
+| `lib/reports/section.test.ts`·`mg-draft.test.ts`(첨부 표 편 글) | 경평 구성안·집필 첨부가 HTML 표 그대로 들어감, 숫자 대조(known)가 원문이 아닌 편 글로 바뀜, 아는 숫자 집합이 원문과 편 글에서 달라짐 |
+| `lib/reports/mg-outline.test.ts` 「unlinkedConflicts 편 글」 | 경영관리 구성안 첨부별 대조가 원문만 봐서 편 글 구절을 그 첨부에서 못 찾음 |
+| `lib/knowledge/select.test.ts` 「fillSelectionKeys」·「selectNoteOf·selectTag·splitSelectTag」 | 선별 키가 `SELECT_MIN_KEYS` 미만이면 통째로 돌아감(과제 연결 → 닮은 순 사례류로 정확히 5건까지 채워야 함), 채움·통째 사유 표지(`+selfill<N>`·`+whole:<사유>`)가 없거나 표지를 떼지 못함 |
+| `lib/ai/context-select.test.ts` 「모자란 키 채우기」·「통째로 넣은 사유」·`cardSelectInfo` | 키 부족 카드가 통째로 넣기로 감, 규칙 문서 없음·낡음·키 부족·기준류 자리 빔 사유가 묶음에 안 남음, 과제원장 미리보기의 기능별 표시 누락 |
+| `lib/ai/progress.test.ts`(선별 표시·지표 자료 규칙) | 채운 선별·통째 사유가 진행 줄에 안 보이거나 표시가 없을 때 진행 줄이 바뀜, 지표 진행 줄 「자료 파일」에 절 빼기·표 펴기 규칙 문구 누락 |
+| `app/(app)/cards/select-tag-static.test.ts` | 과제원장 AI 세 요청(작성지원·질문·코멘트)의 호출 기록 mode 끝이 `selectTag(kb)`가 아님, kb를 시작 행보다 늦게 읽음 |
+| `scripts/eval/ctx-store-core.test.ts`·`ctx-size-core.test.ts`·`num-recount-core.test.ts`·`ctx-unit-metrics-core.test.ts`·`ctx-judge-core.test.ts`(평가 도구) | 비교 실행기의 프로세스 안 저장소 질의 풀이·버전 조건 저장, 요청 크기 봉투별 부분·캐시 앞뒤·접두 해시, 숫자 근거 정의 D0·D1·D2 판정·계산값 인정, 지표 결정론 지표(경고 보기 수·분량 띠), 블라인드 쌍 계획·답 검사·순서 되돌림·모음 |

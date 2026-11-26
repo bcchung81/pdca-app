@@ -11,6 +11,7 @@ import { CHAT_LIMITS } from "./chat.ts";
 import { WRITER_MODES, type WriterMode } from "./writer.ts";
 import { DROP_LABEL, SOURCE_GROUPS, SOURCE_GROUP_IDS, type SourceGroup, type WriterScope, groupOf, writerScope } from "../knowledge/mode-profile.ts";
 import { DEFAULT_TRACK, type SelectRules, TRACK_SPECS, type TrackId, type TrackSpec } from "../tracks/index.ts";
+import type { SelectMiss, SelectNote } from "../knowledge/select.ts";
 
 /** 근거 하나(짧은 이름) + 펼쳤을 때 설명 */
 export interface ProgressSource {
@@ -76,6 +77,29 @@ const selectedScopeDetail = (picked: number, rules: SelectRules = "digest", rule
     ? `선별 방식 — 공통 규칙 문서(트랙 공통·이 사업의 조항·기준을 정리한 글) + ${indicators}이 과제에 고른 자료 ${picked}건(지적·실사·2025 보고서 절·사례 원문, 과제 연결 포함) + 나머지 지적·실사·보고서 절·사례는 제목 목록 · 그 밖의 범위(실적 근거 등)는 원문 그대로`
     : `선별 방식 — ${rulesKept ? "기준 자료(편람·관리계획 서술·자가진단 체크리스트)는 원문 그대로 + " : ""}이 과제에 고른 자료 ${picked}건(이 지표의 지적·2025 보고서 장과 고른 실사 원문, 과제 연결 포함) + 나머지 실사는 제목 목록 · 그 밖의 범위(핵심공통항목 등)는 원문 그대로`;
 
+/** 경평 초안 진행 줄 미리보기(서버 getReportSelectPreview): selected = 선별 방식이 적용되면 고른 원문 수(null이면 통째로 넣기), note = 닮은 순으로 채운 수·통째로 넣은 사유 */
+export interface ReportSelectPreview {
+  selected: number | null;
+  note?: SelectNote;
+}
+
+/** 선별 방식이 켜졌는데 통째로 넣은 사유(서버 lib/ai/context.ts loadCardBundle — KnowledgeBundle.selectMiss) → 글 */
+export const SELECT_MISS_LABEL: Record<SelectMiss, string> = {
+  "digest-missing": "공통 규칙 문서 없음",
+  "digest-stale": "공통 규칙 문서가 지금 원문과 다름(낡음)",
+  "few-keys": "이 과제에 고른 자료가 기준 건수 미만이고 닮은 순으로도 못 채움",
+  "digest-gap": "공통 규칙 문서가 이 사업 기준 자료를 다 대신하지 못함",
+};
+
+/** 공통 지식 설명 끝에 붙이는 선별 표시(lib/knowledge/select.ts selectNoteOf — 서버가 묶음에서 읽은 그대로). 없으면 빈 글(예전 문구 그대로) */
+export function selectNoteText(note: SelectNote | undefined): string {
+  if (!note) return "";
+  if ("filled" in note && note.filled === 0) return " · 이 과제에 고른 자료가 적어 과제 연결을 더해 기준 건수를 채움";
+  return "filled" in note
+    ? ` · 고른 자료 중 ${note.filled}건은 이 과제에 고른 자료가 적어 과제 연결 다음에 이 과제와 글이 닮은 순으로 채운 것`
+    : ` · 선별 방식이 켜져 있지만 이 과제는 공통 지식을 통째로 넣음 — ${SELECT_MISS_LABEL[note.miss]}`;
+}
+
 /**
  * 작성지원 선별 방식(digest)에서 규칙 문서로 바꾸지 않고 원문 그대로 두는 지표 기준(lib/knowledge/mode-profile.ts RAW_INDICATOR_RULES) — 이 요청 종류 범위에 드는 것만
  * (점검표가 대신하는 자료를 빼면 편람도 빠짐). 없으면 빈 글
@@ -127,13 +151,13 @@ function writerKnowledgeDetail(mode: WriterMode, inspection: boolean, track: Tra
  * inspection = 최종 점검표가 있음(서버 getCardSelectPreview — 작성지원 자료 범위와 「최근 점검표」 줄, 보완 점검은 늘 있음), track = 카드의 트랙(같은 미리보기 — 실적 반영 범위와
  * 선별 방식의 기준류 넣는 법 TrackSpec.selectRules가 트랙마다 다름, 없으면 기본 트랙). 경평 초안 진행 줄은 경영관리가 선별 대상이 아니라 digest 문구 그대로
  */
-export function assistProgress(mode: WriterMode | "chat", o: { files: string[]; history?: number; selected?: number; consult?: string[]; inspection?: boolean; track?: TrackId }): ProgressSpec {
+export function assistProgress(mode: WriterMode | "chat", o: { files: string[]; history?: number; selected?: number; selectNote?: SelectNote; consult?: string[]; inspection?: boolean; track?: TrackId }): ProgressSpec {
   const sources: ProgressSource[] = [{ label: "카드", detail: "편집기에 지금 보이는 카드(부서 담당자는 이달 작성본)" }];
   if (o.files.length) sources.push({ label: `첨부 ${o.files.length}건`, detail: o.files.join(" · ") });
   const inspection = mode === "followup" || Boolean(o.inspection);
   const track = o.track ? TRACK_SPECS[o.track] : DEFAULT_TRACK;
   const scope = mode === "chat" ? null : writerScope(mode, inspection, track);
-  sources.push({ label: "공통 지식", detail: mode === "chat" ? (o.selected === undefined ? KNOWLEDGE_SCOPE_DETAIL : selectedScopeDetail(o.selected, track.selectRules)) : writerKnowledgeDetail(mode, inspection, track, o.selected) });
+  sources.push({ label: "공통 지식", detail: `${mode === "chat" ? (o.selected === undefined ? KNOWLEDGE_SCOPE_DETAIL : selectedScopeDetail(o.selected, track.selectRules)) : writerKnowledgeDetail(mode, inspection, track, o.selected)}${selectNoteText(o.selectNote)}` });
   if (!scope || scope.groups.includes("consult")) sources.push(...consultSources(o.consult));
   if (mode === "followup") sources.push({ label: "최종 점검표", detail: "부서에 보낸·확인한 점검 중 점검월이 가장 늦은 1건의 미흡 항목(없으면 AI 없이 안내)" });
   else if (scope?.inspection) sources.push({ label: "최종 점검표", detail: "부서에 보낸·확인한 점검 중 점검월이 가장 늦은 1건의 요약(총평·미흡 항목 보완방안·★사례제안) — 판정·문장은 바꾸지 않고 씀" });
@@ -208,11 +232,11 @@ const DRAFT_TITLE: Record<DraftRunKind, string> = {
 };
 
 /** 경평 초안 진행 줄의 공통 지식 — selected가 없으면 예전 「공통 지식 전체」 그대로, 있으면 선별 방식 문구. 방법론은 선별 대상이 아니라(chunk-role method) 둘 다 원문 그대로 */
-function reportKnowledge(selected: number | undefined, tail = ""): ProgressSource {
+function reportKnowledge(selected: number | undefined, tail = "", note?: SelectNote): ProgressSource {
   const method = "경평 초안 작성 방법론(특강·강의 — 글 쓰는 방식의 참고)";
   return selected === undefined
-    ? { label: "공통 지식 전체", detail: `${KNOWLEDGE_SCOPE_DETAIL} · ${method}${tail}` }
-    : { label: "공통 지식", detail: `${selectedScopeDetail(selected)} · ${method}${tail}` };
+    ? { label: "공통 지식 전체", detail: `${KNOWLEDGE_SCOPE_DETAIL} · ${method}${tail}${selectNoteText(note)}` }
+    : { label: "공통 지식", detail: `${selectedScopeDetail(selected)} · ${method}${tail}${selectNoteText(note)}` };
 }
 
 /**
@@ -235,6 +259,8 @@ export function draftProgress(
     alts?: number;
     /** 선별 방식이 실제로 적용될 때 고른 원문 수(서버 getReportSelectPreview — 없으면 통째로 넣기) */
     selected?: number;
+    /** 닮은 순으로 채운 수 또는 통째로 넣은 사유(서버 getReportSelectPreview — 없으면 표시 없음) */
+    selectNote?: SelectNote;
     /** 참고로 넣는 주요사업 초안 과제번호(「3-나」 — 서버가 실제로 넣는 선택만, 경영관리) */
     biz?: string[];
     /** 구성안 뒤 추가된 첨부 이름(plan·revise) */
@@ -267,7 +293,7 @@ export function draftProgress(
   // 경영관리 집필 뒤 분량 채움 보강(서버 draft-write.ts writeMgDraft → lib/reports/mg-fill.ts runMgFill — 실제로 하는 단계만 적음: 사유가 없으면 이 단계 없이 끝남)
   if (o.mg && (kind === "plan" || kind === "revise"))
     sources.push({ label: "분량 보강", detail: `초안을 쓴 뒤 먼저 저장하고, 분량이 배정의 ${Math.round(MG_FILL.low * 100)}%보다 적거나 나란한 칸이 비거나 초안에 안 쓴 원장 성과·같은 수치 되풀이(반복 수치)가 있으면 보강할 수 있는 블록을 모두 하나씩 다시 쓰고, 아직 배정의 ${Math.round(MG_FILL.low * 100)}%에 못 미치면 한 번 더(최대 ${MG_FILL.rounds}회·${Math.round(MG_FILL.maxSec / 60)}분 안 — 블록 고치기와 같은 근거·검증, 받지 못한 블록은 1차 글 그대로)` });
-  sources.push(reportKnowledge(o.selected, " — 평가 근거·전년 절은 그중 이 과제에 맞게 고른 것"));
+  sources.push(reportKnowledge(o.selected, " — 평가 근거·전년 절은 그중 이 과제에 맞게 고른 것", o.selectNote));
   sources.push(...consultSources(o.consult));
   return { title: DRAFT_TITLE[kind], expect: draftExpect(kind, o.mg, Boolean(o.mg && o.biz?.length)), sources };
 }
@@ -279,7 +305,7 @@ export function draftProgress(
  */
 function unitDraftSources(kind: DraftRunKind, o: { files: string[]; lens: number; frame?: { pattern?: string; example?: string }; alts?: number; added?: string[]; request?: boolean }): ProgressSource[] {
   const sources: ProgressSource[] = [{ label: "지침", detail: "지표 작성 지침·평가구분 공통 지침(적혀 있을 때) — 쓰는 방식 지시로만 씀(근거 아님)" }];
-  if (o.files.length) sources.push({ label: `자료 파일 ${o.files.length}건`, detail: `${o.files.join(" · ")} — 평가구분 공통 파일 → 지표 파일(평가내용별) 순, 파일마다 붙은 표지(수치 근거·기준 문서·계획 등)대로 씀` });
+  if (o.files.length) sources.push({ label: `자료 파일 ${o.files.length}건`, detail: `${o.files.join(" · ")} — 평가구분 공통 파일 → 지표 파일(평가내용별) 순, 파일마다 붙은 표지(수치 근거·기준 문서·계획 등)대로 씀 · 다른 지표를 다룬 절은 빼고(맞는 절이 없으면 통째) 표는 칸 줄로 펴서 넣음` });
   sources.push(
     { label: "매칭 과제 원장", detail: "평가담당이 이 지표(평가내용)에 확정한 과제의 원장 글(추천만 된 과제·뺀 과제는 넣지 않음)" },
     { label: "올해 실적", detail: "확정 매칭 과제 원장의 계량지표·월별 실적·추진성과 칸에서 뽑은 올해 값과 작성일(값이 없으면 【확인】 자리표시)" },
@@ -336,7 +362,7 @@ export const BLOCK_SHAPES_EXPECT: ProgressExpect = { min: 40, max: 150 };
 
 /** 「다른 모양으로」 진행 줄 — 근거는 서버가 실제로 넣는 것(블록 고치기와 같음: 초안을 만들 때 고른 근거 + 지금 고른 새 첨부(added), 뺀 첨부·그 뒤 지운 첨부는 빠짐) */
 export function blockShapesProgress(
-  o: { blockNo: number; want: string | null; /** draftProgress와 같음 */ selected?: number; /** 초안 근거에 없던 지금 고른 첨부 이름 */ added?: string[] },
+  o: { blockNo: number; want: string | null; /** draftProgress와 같음 */ selected?: number; /** draftProgress와 같음 */ selectNote?: SelectNote; /** 초안 근거에 없던 지금 고른 첨부 이름 */ added?: string[] },
   /** 평가구분 지표 초안 — 서버 edit-actions.ts previewUnitBlockShapes(지표 재료 카드 = 확정 매칭 원장 글 + 고른 자료 파일 글, 공통 지식 없음). 없으면 카드 경로 그대로 */
   unit?: boolean,
 ): ProgressSpec {
@@ -361,7 +387,7 @@ export function blockShapesProgress(
       { label: "카드", detail: "확정 과제관리카드(원장)" },
       { label: "초안 근거", detail: "초안을 만들 때 고른 첨부·전년 보고서 절·실사 답변·원장의 올해 실적(그 뒤 지우거나 뺀 첨부는 빠짐)" },
       ...(o.added?.length ? [{ label: `새 자료 ${o.added.length}건`, detail: `초안 뒤 고른 첨부 — ${o.added.join(" · ")}` }] : []),
-      reportKnowledge(o.selected),
+      reportKnowledge(o.selected, "", o.selectNote),
     ],
   };
 }

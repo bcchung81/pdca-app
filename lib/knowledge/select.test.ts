@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { assistPrompts, assistPromptsMg, chatPrompts, chatPromptsMg, commentPromptsMg, reportDraftPrompts, reportDraftPromptsMg } from "../prompts/sets.ts";
 import { type BundleChunk, type KnowledgeBundle, RULES_DIGEST_UNIT, buildBundle, bundleRefs, layerOf, listText, relevantRefs, sharedTexts } from "./bundle.ts";
-import { chunkRole } from "./chunk-role.ts";
+import { SELECTABLE_ROLES, chunkRole } from "./chunk-role.ts";
 import { SYN_BIZ_CARD, SYN_BIZ_LINKED, SYN_CHUNKS, SYN_MG_CARD, SYN_MG_LINKED, SYN_PROMPTS } from "./fixtures/bundle-synthetic.ts";
 import { chunkHash } from "./rules-digest.ts";
-import { type CardSelection, SELECT_FEATURES, applySelection, digestCovers, digestFresh, digestScopeFresh, rawRules, rolesOf, selectFeatures, selectOn, selectPurposes, selectTrackOn, selectTracks } from "./select.ts";
+import { type CardSelection, SELECT_FEATURES, SELECT_MIN_KEYS, applySelection, digestCovers, digestFresh, digestScopeFresh, fillSelectionKeys, rawRules, rolesOf, selectFeatures, selectNoteOf, splitSelectTag, selectOn, selectPurposes, selectTag, selectTrackOn, selectTracks } from "./select.ts";
 
 const BASELINE = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures/bundle-baseline.json"), "utf8")) as Record<string, unknown>;
 const cases = (chunks: BundleChunk[]): Record<string, KnowledgeBundle> => ({
@@ -269,4 +269,50 @@ test("applySelection keepRaw: 술어가 참인 기준류만 원래 층에 원문
   assert.ok(!t.join("\n").includes("공통지표 편람") && !t.join("\n").includes("관리계획 서술 하나"));
   const mg = cases(SYN_CHUNKS)["mg-card"];
   assert.deepEqual(applySelection(mg, sel([]), roles, () => true), applySelection(mg, sel([]), roles), "raw는 이미 기준류를 원문으로 둠");
+});
+
+test("fillSelectionKeys: (고른 키 ∪ 과제 연결) 중 층에 든 사례류가 SELECT_MIN_KEYS개 미만이면 닮은 순(list.similar) 사례류로 그 수까지만 채움 — 이미 차면 빈 배열, 못 채우면 null", () => {
+  const b = cases(SYN_CHUNKS)["biz-report"];
+  const roles = rolesOf(SYN_CHUNKS);
+  const selectable = new Set(b.layers.flatMap((l) => l.refs).filter((r) => (SELECTABLE_ROLES as readonly string[]).includes(chunkRole(SYN_CHUNKS.find((c) => c.chunk_key === r.key)!))).map((r) => r.key));
+  const simSel = b.list.similar.filter((k) => selectable.has(k));
+  const linked = b.list.relevant.filter((k) => selectable.has(k));
+  assert.ok(simSel.length >= SELECT_MIN_KEYS, "합성 묶음은 닮은 순 사례류가 넉넉함");
+  // 이미 min 이상
+  const many = [...selectable].slice(0, SELECT_MIN_KEYS);
+  assert.deepEqual(fillSelectionKeys(b, many, roles), []);
+  // 0개: 과제 연결을 먼저 세고 모자란 만큼 닮은 순으로
+  const fill = fillSelectionKeys(b, [], roles)!;
+  assert.equal(fill.length, SELECT_MIN_KEYS - linked.length);
+  assert.deepEqual(fill, simSel.filter((k) => !linked.includes(k)).slice(0, fill.length), "닮은 순 순서 그대로, 과제 연결은 다시 안 넣음");
+  // 층에 없는 키·사례류가 아닌 키는 세지 않음
+  assert.deepEqual(fillSelectionKeys(b, ["없는/조각", "plan-2607/handbook26/BZ-1/k1"], roles), fill, "층 밖·기준류 키는 셈에 안 들어감");
+  // rejected는 채우지 않음
+  const rej = new Set([fill[0]]);
+  assert.ok(!fillSelectionKeys(b, [], roles, rej)!.includes(fill[0]));
+  // 후보가 모자라면 null
+  assert.equal(fillSelectionKeys(b, [], roles, new Set([...selectable].filter((k) => !linked.includes(k)))), null);
+  assert.equal(fillSelectionKeys(b, [], roles, new Set(), selectable.size + 1), null, "층 전체로도 min 미만");
+});
+
+test("selectNoteOf·selectTag: 채움은 { filled }·`+selfill<N>`, 통째로 넣은 사유는 { miss }·`+whole:<사유>`, 둘 다 없으면 undefined·빈 글(예전 mode 그대로)", () => {
+  const b = cases(SYN_CHUNKS)["biz-report"];
+  assert.equal(selectNoteOf(b), undefined);
+  assert.equal(selectTag(b), "");
+  const s = applySelection(b, sel(["rpt25-biz/BZ-1/b"]), rolesOf(SYN_CHUNKS));
+  assert.equal(selectTag(s), "", "선별만 됐으면 표지 없음");
+  assert.deepEqual(selectNoteOf({ ...s, select: { ...s.select!, filled: ["a", "b"] } }), { filled: 2 });
+  assert.equal(selectTag({ ...s, select: { ...s.select!, filled: ["a", "b"] } }), "+selfill2");
+  assert.equal(selectTag({ ...s, select: { ...s.select!, filled: [] } }), "+selfill0", "채우기 길만 탔으면(과제 연결로 참) 0");
+  assert.deepEqual(selectNoteOf({ ...b, selectMiss: "digest-stale" }), { miss: "digest-stale" });
+  assert.equal(selectTag({ ...b, selectMiss: "few-keys" }), "+whole:few-keys");
+});
+
+test("splitSelectTag: selectTag를 붙인 mode를 앞 mode와 선별 표시로 되돌림 — 표지 없는 mode·모르는 사유는 그대로", () => {
+  for (const base of ["improve", "turn:2", "edit:1,ask:2", "1p+3f+1prior+19lens", ""]) {
+    assert.deepEqual(splitSelectTag(base), { base }, base);
+    assert.deepEqual(splitSelectTag(`${base}+selfill3`), { base, note: { filled: 3 } });
+    for (const miss of ["digest-missing", "digest-stale", "few-keys", "digest-gap"] as const) assert.deepEqual(splitSelectTag(`${base}+whole:${miss}`), { base, note: { miss } });
+  }
+  assert.deepEqual(splitSelectTag("improve+whole:other"), { base: "improve+whole:other" });
 });

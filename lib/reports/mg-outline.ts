@@ -20,6 +20,7 @@ import { MG_COVERAGE_STATES, type MgCloseTheme, type MgCoverage, type MgCoverage
 import { MG_CARD_EVALS, type MgItem, isNewItem, mgItemTag, to26 } from "./mg-items.ts";
 import { type PdcaSkeleton, cleanStage, pdcaIssues } from "./mg-pdca.ts";
 import { cleanConflicts, sameConflict } from "./mg-consistency.ts";
+import { flattenHtmlTables } from "../knowledge/rich-text.ts";
 import { cleanLine, clipLine, quoteFoundIn, sourceKey } from "./section.ts";
 import { cleanChip, matchAxis } from "./split-axes.ts";
 import type { LooseJson } from "../loose-json.ts";
@@ -617,7 +618,12 @@ export function mgItemsPrompt(p: PromptSet, items: readonly MgItem[], ctx: { eva
  */
 export function unlinkedConflicts<T extends { keep: string }>(conflicts: T[], files: readonly OutlineFile[]): { conflicts: T[]; dropped: number; described: number } {
   if (!files.some(notNumberEvidence)) return { conflicts, dropped: 0, described: 0 };
-  const keys = files.map((f) => sourceKey(f.text ?? ""));
+  // 첨부마다 원문 + 편 글(요청 글은 첨부를 flattenHtmlTables로 편 글로 줌 — 편 글을 옮긴 구절도 그 첨부에서 찾게, section.ts evidenceKey와 같은 결)
+  const keys = files.map((f) => {
+    const text = f.text ?? "";
+    const flat = flattenHtmlTables(text);
+    return sourceKey(flat === text ? text : `${text}\n${flat}`);
+  });
   let described = 0;
   const kept = conflicts.filter((c) => {
     const at = files.map((_, i) => i).filter((i) => quoteFoundIn(keys[i], c.keep));

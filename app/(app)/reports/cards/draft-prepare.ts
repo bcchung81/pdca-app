@@ -8,6 +8,7 @@ import { missingSources } from "../../../../lib/reports/draft-sources.ts";
 import { CliFailedError } from "../../../../lib/ai/cli-result.ts";
 import { loadCardBundle } from "../../../../lib/ai/context.ts";
 import { type KnowledgeBundle, relevantRefs } from "../../../../lib/knowledge/bundle.ts";
+import { selectTag } from "../../../../lib/knowledge/select.ts";
 import { aiErrorMessage } from "../../../../lib/ai/run.ts";
 import { reportLockedFor } from "../../../../lib/reports/queries.ts";
 import { requireUser } from "../../../../lib/auth/dal.ts";
@@ -249,7 +250,8 @@ export async function prepareDraft(uid: string, sources?: DraftSources, opts: { 
   const { known, quoteOnly, past, current } = draftEvidence(files, prior, lens, actuals, relevantRefs(kb));
   // 도식 후보 중 이 과제만의 요소 — 초안이 하나도 안 쓰면 짜임 문제로 고치기
   const own = sectionHints(card.data, prior, files, lens, actuals, year).filter((h) => h.own);
-  const mode = `${ctx.module}p${files.length ? `+${files.length}f` : ""}${prior.length ? `+${prior.length}prior` : ""}${lens.length ? `+${lens.length}lens` : ""}`;
+  // 선별을 닮은 순으로 채웠거나 선별이 켜졌는데 통째로 넣었으면 그 표지(selectTag — 그 밖에는 빈 글이라 예전 mode 그대로)
+  const mode = `${ctx.module}p${files.length ? `+${files.length}f` : ""}${prior.length ? `+${prior.length}prior` : ""}${lens.length ? `+${lens.length}lens` : ""}${selectTag(kb)}`;
   return { ok: true, me, supabase, card, year, picked, files, skipped, ctx, prior, siblingsLayout, lens, actuals, known, quoteOnly, years: { past, current }, own, mode, kb, mg: null, mgSiblings: [], splitSiblings, base, biz: null };
 }
 
@@ -296,7 +298,7 @@ async function prepareMgDraft(x: Pick<Prepared, "me" | "supabase" | "card" | "ye
   const quoteOnly = biz ? [ev.quoteOnly, biz.quote].join("\n") : ev.quoteOnly;
   const promptKnown = biz ? [ev.known, numbers, biz.prompt].join("\n") : undefined;
   const ctx = sectionContext(card.data, [], null);
-  const mode = `mg${files.length ? `+${files.length}f` : ""}+${prior.length}prior${lens.length ? `+${lens.length}lens` : ""}${biz?.sources.length ? `+${biz.sources.length}biz` : ""}`;
+  const mode = `mg${files.length ? `+${files.length}f` : ""}+${prior.length}prior${lens.length ? `+${lens.length}lens` : ""}${biz?.sources.length ? `+${biz.sources.length}biz` : ""}${selectTag(kb)}`;
   return { ok: true, ...x, skipped, ctx, prior: [], siblingsLayout: [], lens, actuals, known, quoteOnly, own: [], mode, kb, mg, mgSiblings, splitSiblings: [], biz, ...(promptKnown ? { promptKnown } : {}) };
 }
 

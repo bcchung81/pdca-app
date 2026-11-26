@@ -13,7 +13,7 @@ import { cardOutline } from "../../lib/ai/writer.ts";
 import { reportBlockPrompts, reportDraftPrompts } from "../../lib/prompts/sets.ts";
 import { fillFrom } from "../../lib/prompts/template.ts";
 import { listText, sharedTexts } from "../../lib/knowledge/bundle.ts";
-import { RESULT_INDEX, applyBlockEdit, applyResultEdit, blockEditPrompt, readBlockEditRequest, resultBoxOf, resultEditPrompt, verifyBlockEdit, verifyResultEdit } from "../../lib/reports/block-edit.ts";
+import { type BlockPrompt, RESULT_INDEX, applyBlockEdit, applyResultEdit, blockEditPrompt, promptText, readBlockEditRequest, resultBoxOf, resultEditPrompt, verifyBlockEdit, verifyResultEdit } from "../../lib/reports/block-edit.ts";
 import { blockTexts } from "../../lib/reports/blocks.ts";
 import { loadCardBundle } from "../../lib/ai/context.ts";
 import { loadLens } from "../../lib/reports/lens-queries.ts";
@@ -54,10 +54,10 @@ const evidence = { card: cardText, extra: known };
 const sizes = () => {
   const kbp = reportDraftPrompts().prompts;
   const list = listText(kbp, kb).length;
-  return { version: reportBlockPrompts().prompts.version, system: fillFrom(reportBlockPrompts().prompts, "system", "system", {}).length, shared: sharedTexts(kbp, kb).reduce((n, t) => n + t.length, 0), request: list + 2 + prompt.length, prompt: prompt.length, card: cardText.length, extra: known.length };
+  return { version: reportBlockPrompts().prompts.version, system: fillFrom(reportBlockPrompts().prompts, "system", "system", {}).length, shared: sharedTexts(kbp, kb).reduce((n, t) => n + t.length, 0), request: list + 2 + promptText(prompt).length, prompt: promptText(prompt).length, card: cardText.length, extra: known.length };
 };
 const t0 = Date.now();
-let prompt: string;
+let prompt: BlockPrompt;
 if (req.blockIndex === RESULT_INDEX) {
   // 추진성과 상자(2026-10-13): 운영 runDraftBlockEdit의 runResultEdit과 같은 요청 글·검증
   const before = resultBoxOf(spec);

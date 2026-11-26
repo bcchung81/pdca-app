@@ -515,7 +515,7 @@ export function AiAssist(props: {
                 </div>
                 {t.status === "pending" && (
                   // 진행 줄: 경과 시간 · 넣은 근거(누르면 펼침). 질문의 「앞 대화」는 이 차례 전에 받은 답 수
-                  <AiProgress spec={assistProgress(progressMode(t.mode), { files: t.files ?? [], history: turns.slice(0, idx).filter((x) => x.status === "ok").length, selected: preview.selected[progressMode(t.mode)], inspection: preview.inspection, track: preview.track, consult })} startedAt={Date.parse(t.at)} />
+                  <AiProgress spec={assistProgress(progressMode(t.mode), { files: t.files ?? [], history: turns.slice(0, idx).filter((x) => x.status === "ok").length, selected: preview.selected[progressMode(t.mode)], selectNote: preview.notes?.[progressMode(t.mode)], inspection: preview.inspection, track: preview.track, consult })} startedAt={Date.parse(t.at)} />
                 )}
                 {t.status === "error" && (
                   <p role="alert" className="rounded-md border border-error-line bg-error-bg px-3 py-2 text-ui text-error-strong">

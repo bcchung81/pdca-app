@@ -1,5 +1,6 @@
-경평 초안 「블록 고치기」 요청 글입니다. 코드(lib/reports/block-edit.ts blockEditPrompt)가 edit 또는 ask 절 → block 절 → evidence 절 순서로 붙입니다.
-「다른 모양으로」(2026-10-12 — blockShapesPrompt)는 shapes 절 → block 절 → evidence 절. 추진성과 상자(2026-10-13 — resultEditPrompt)는 result 또는 resultAsk 절 → evidence 절(주요사업만 — 경영관리 report-block-mg에는 없음). 바꿀 수 있는 모양 목록(shapes)·쓸 수 없는 모양(blocked)은 코드가 트랙·근거 조건으로 셈(lib/reports/block-shape.ts — 경영관리 전용 표 모양은 주요사업이면 적지 않음).
+경평 초안 「블록 고치기」 요청 글입니다. 코드(lib/reports/block-edit.ts blockEditPrompt)가 evidence 절 → edit 또는 ask 절 → block 절 순서로 붙입니다(2026-11-26 — 근거가 앞: 같은 초안의 연속 요청이 근거까지 캐시로 읽음, 근거 끝에 캐시 표지).
+「다른 모양으로」(2026-10-12 — blockShapesPrompt)는 evidence 절 → shapes 절 → block 절. 추진성과 상자(2026-10-13 — resultEditPrompt)는 evidence 절 → result 또는 resultAsk 절(주요사업만 — 경영관리 report-block-mg에는 없음).
+바꿀 수 있는 모양 목록(shapes)·쓸 수 없는 모양(blocked)은 코드가 트랙·근거 조건으로 셈(lib/reports/block-shape.ts — 경영관리 전용 표 모양은 주요사업이면 적지 않음).
 
 <!-- @edit -->
 「이번 요청 — 블록 고치기」 소항목 「{{title}}」(이야기 틀 {{story}})의 {{n}}번 블록(전체 {{total}}개)을 담당자 요청대로 고칩니다.
@@ -32,7 +33,7 @@
 「이번 요청 — 추진성과 고치기」 소항목 「{{title}}」(이야기 틀 {{story}})의 끝 「추진성과」 상자를 담당자 요청대로 고칩니다. 블록이 아니라 소항목의 올해 결과·성과 수치를 모은 칸입니다.
 - 고치는 칸: 추진성과 줄(results — {{lines}}줄까지, 한 줄 약 {{perLine}}자 · 줄 수를 늘리지 않는 쪽으로) · 강조 띠(band — {{band}})
 - 3칸(resultCards)·막대(resultChart)는 고치지 않습니다(답에 넣지 않음 — 그대로 남음)
-- 수치는 근거에 있는 것만 씁니다. 이미 있는 【확인: …】 자리표시는 그 값이 아래 근거(카드·첨부 등)에 있으면 적힌 시점·값 그대로 바꿔 넣고, 없으면 지우지 않고 둡니다. 올해 값이 근거에 없으면 지어내지 않고 【확인: …】 자리표시로 둡니다
+- 수치는 근거에 있는 것만 씁니다. 이미 있는 【확인: …】 자리표시는 그 값이 앞의 근거(카드·첨부 등)에 있으면 적힌 시점·값 그대로 바꿔 넣고, 없으면 지우지 않고 둡니다. 올해 값이 근거에 없으면 지어내지 않고 【확인: …】 자리표시로 둡니다
 - 판면: 초안 어림 {{fitTotal}}mm / 예산 {{budget}}mm
 - 고른 글: {{quote}}
 - 요청: {{request}}

@@ -6,6 +6,8 @@ import { aiProvider } from "../../../../lib/ai/run.ts";
 import { estimateUsd, isCliModel } from "../../../../lib/ai/pricing.ts";
 import { tierOf } from "../../../../lib/ai/models.ts";
 import { medianMs, requestState } from "../../../../lib/ai/request-log.ts";
+import { SELECT_MISS_LABEL } from "../../../../lib/ai/progress.ts";
+import { splitSelectTag } from "../../../../lib/knowledge/select.ts";
 import { requireAtLeast } from "../../../../lib/auth/dal.ts";
 import { parseUsageView, usageHref } from "../../../../lib/admin/usage-href.ts";
 import { currentPeriod } from "../../../../lib/cards/view.ts";
@@ -97,8 +99,15 @@ const MODE_LABEL: Record<string, string> = {
   "1p": "1쪽 소항목",
 };
 const FEATURE_LABEL: Record<string, string> = { card_assist: "카드 작성지원", card_comment: "카드 코멘트", card_chat: "카드 작성지원 · 질문", inspection: "월간 점검 AI 초안", report_section: "보고서 과제별 초안", report_outline: "보고서 구성안", report_block: "보고서 블록 고치기", report_fix: "보고서 과제별 초안 · 자동 고치기", report_unit_mg: "보고서 지표 단위 부분 · 문장 채우기", material_describe: "첨부 그림 설명", prep_match: "과제 매칭(백그라운드)" };
+/** mode 끝의 선별 표지(lib/knowledge/select.ts selectTag — `+selfill<N>`·`+whole:<사유>`, 2026-11-26)는 떼고 뒤에 글로 붙임 */
+const modeText = (r: { feature: string; mode: string | null }) => {
+  const { base, note } = splitSelectTag(r.mode ?? "");
+  if (!note) return baseModeText(r);
+  const tail = "filled" in note ? (note.filled ? ` · 닮은 순 채움 ${note.filled}건` : " · 과제 연결로 채움") : ` · 통째로(${SELECT_MISS_LABEL[note.miss]})`;
+  return `${baseModeText({ ...r, mode: base })}${tail}`;
+};
 /** 코멘트 묶음의 mode는 "edit:2,ask:1"(종류별 개수) */
-const modeText = (r: { feature: string; mode: string | null }) =>
+const baseModeText = (r: { feature: string; mode: string | null }) =>
   r.feature === "card_comment"
     ? `코멘트 ${(r.mode ?? "").replace(/edit:(\d+)/, "수정 $1").replace(/ask:(\d+)/, "질문 $1").replace(",", " · ")}`
     : r.feature === "card_chat"

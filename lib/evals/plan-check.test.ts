@@ -5,6 +5,7 @@ import { headOnly } from "../reports/mg-draft.ts";
 import type { MgPart } from "../reports/mg-types.ts";
 import { warningLevel } from "../reports/warning-levels.ts";
 import { BIZ_ROW, MG_ROW, UNIT_C, UNIT_P, file } from "./fixtures/ev-dummy.ts";
+import { evFileViews, evViewFiles } from "./file-sections.ts";
 import { evKnown } from "./known.ts";
 import { endsDone, ledgerTargetDoneWarnings, otherItemNumberWarnings, planDoneWarnings, planTargetText } from "./plan-check.ts";
 import { confirmedLedgers, evCardJson } from "./unit-card.ts";
@@ -55,6 +56,19 @@ test("다른 사업의 숫자: 사업 방식에서 그 평가내용 재료엔 �
   assert.equal(warningLevel(w[0]), "info");
   // 평가 기준 방식 지표는 보지 않음
   assert.deepEqual(otherItemNumberWarnings(bad, UNIT_C, files, ledgers), []);
+});
+
+test("다른 사업의 숫자(2026-11-26 요청 때 절 나누기): 번호 0 지표 파일 하나에 사업 둘의 절이 함께 있으면 원본으로는 못 잡고, 평가내용 몫으로 나눈 가상 파일로는 잡음", () => {
+  const unit = { ...UNIT_P, itemNotes: { "1": { title: "가나다 사업 하나 운영" }, "2": { title: "라마바 사업 둘 지원" } } };
+  const text = ["# 지표 계획서", "공통 50회", "## 가나다 사업 하나 운영", "실적 120건", "## 라마바 사업 둘 지원", "실적 980건"].join("\n");
+  const files = [file({ id: "p0", unitId: unit.id, evalNo: 0, text })];
+  const bad = spec([[part(1, "가", "사업 하나 절"), ["실적 980건"]], [part(2, "가", "사업 둘 절"), ["실적 980건", "공통 50회"]]]);
+  assert.deepEqual(otherItemNumberWarnings(bad, unit, files, []), [], "원본(번호 0 한 벌)은 모두 지표 공통 묶음");
+  const views = evFileViews(files, unit, [unit]);
+  assert.equal(views.get("p0")?.split, true);
+  const w = otherItemNumberWarnings(bad, unit, evViewFiles(files, views), []);
+  assert.equal(w.length, 1);
+  assert.match(w[0], /^다른 사업의 숫자: 평가내용 1 「가\. 사업 하나 절」의 980\(평가내용 2 묶음에만 있음\) — /);
 });
 
 /** 계획서 더미(공개 저장소 — 실제 계획서 글 아님): 지난 실적 → 올해 목표 줄, 의견 수렴 칸(지난 실적)과 반영 칸(계획), 사업참여 실적 줄 */

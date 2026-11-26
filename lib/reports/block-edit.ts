@@ -10,6 +10,7 @@
 
 import { z } from "zod";
 import { dataEnvelope } from "../ai/envelope.ts";
+import { flattenHtmlTables } from "../knowledge/rich-text.ts";
 import { type Descriptions, type PromptSet, type PromptSpec, described, fillFrom } from "../prompts/template.ts";
 import { type Block, type BlockOutput, VARIANTS, blockOutSchema, blockSignature, blockTexts, cleanBlocks, isGridTable } from "./blocks.ts";
 import { type ShapeRules, MG_ONLY_SHAPES, blockShapeCode, blockShapeName, shapeAllowed, withContent } from "./block-shape.ts";
@@ -220,19 +221,40 @@ export function shapeMenuText(spec: ReportSectionSpec, index: number, rules: Sha
   return { shapes: ok.join(" · ") || "없음", blocked: no.join(" · ") || "없음" };
 }
 
-/** 근거 절의 카드 글·추가 근거를 자료 봉투에(글은 그대로, 봉투 이름 태그만 무력화 — lib/ai/envelope.ts, 2026-11-16 시큐어 코딩 2차 점검) */
-const evidenceVars = (e: { card: string; extra: string }) => ({ card: dataEnvelope("card", e.card), extra: e.extra ? dataEnvelope("attachment", e.extra) : "없음" });
+/**
+ * 블록 요청 글 두 조각(2026-11-26 캐시 재배치): cached = 근거 절(같은 초안·같은 보강에서 안 바뀌는 글 — API는 이 끝에 캐시 표지), tail = 이번 요청 머리 + 지금 블록(블록마다 바뀜 — 표지 없음).
+ * 예전에는 「머리 → 블록 → 근거」 한 글이라 근거가 블록마다 캐시 밖이었음. API(lib/ai/user-blocks.ts tail)·CLI(cached + 빈 줄 + tail로 이음 — promptText) 모두 같은 순서
+ */
+export interface BlockPrompt {
+  cached: string;
+  tail: string;
+}
+
+/** 모델이 읽는 한 글(CLI가 잇는 모양과 같음 — lib/ai/run.ts knowledgeStructured) */
+export const promptText = (p: BlockPrompt) => `${p.cached}\n\n${p.tail}`;
 
 /**
- * 블록 고치기·질문 요청 글 — 근거(카드 글·첨부 전체 글·전년 절·실사 답변)는 초안과 같이 자르지 않음(넘치면 lib/ai/budget.ts가 멈춤). rules가 없으면 모양 바꾸기 없음.
+ * 근거 절의 카드 글·추가 근거를 자료 봉투에(글은 그대로, 봉투 이름 태그만 무력화 — lib/ai/envelope.ts, 2026-11-16 시큐어 코딩 2차 점검).
+ * 추가 근거는 모델이 읽는 글만 HTML 표를 줄 표로 폄(flattenHtmlTables — 2026-11-26, 공통 지식·과제원장 첨부와 같은 정리). 원문 대조(evidenceKey)는 원문·편 글을 다 보고 숫자 대조(known)는 원문 그대로.
+ */
+const evidenceVars = (e: BlockEvidence) => ({ card: dataEnvelope("card", e.card), extra: e.extra ? dataEnvelope("attachment", flattenHtmlTables(e.extra)) : "없음" });
+
+/** 블록 요청의 근거: 카드 글 · 추가 근거(첨부·전년 절·실사 답변 등) */
+export interface BlockEvidence {
+  card: string;
+  extra: string;
+}
+
+/**
+ * 블록 고치기·질문 요청 글 — 근거 절이 앞(cached, 캐시 구간), 이번 요청 머리 → 지금 블록이 뒤(tail). 근거(카드 글·첨부 전체 글·전년 절·실사 답변)는 초안과 같이 자르지 않음(넘치면 lib/ai/budget.ts가 멈춤). rules가 없으면 모양 바꾸기 없음.
  * share = 글 한도의 여유를 이 블록 몫(mm)으로(경영관리 분량 채움 보강만 — blockRoom). 사람 요청은 주지 않음
  */
-export function blockEditPrompt(p: PromptSet, spec: ReportSectionSpec, req: BlockEditRequest, evidence: { card: string; extra: string }, rules?: ShapeRules, share?: number): string {
+export function blockEditPrompt(p: PromptSet, spec: ReportSectionSpec, req: BlockEditRequest, evidence: BlockEvidence, rules?: ShapeRules, share?: number): BlockPrompt {
   const blocks = spec.blocks ?? [];
   const b = blocks[req.blockIndex];
   const menu = rules ? shapeMenuText(spec, req.blockIndex, rules) : { shapes: "없음 — 이 요청은 모양을 바꾸지 않음", blocked: "없음" };
   const r = (key: string, vars: Record<string, string | number> = {}) => fillFrom(p, "request", key, vars);
-  return [r(req.kind, { ...headVars(spec, req.blockIndex, share), quote: req.quote || "(고른 글 없음 — 블록 전체)", request: req.request, ...menu }), "", r("block", { block: JSON.stringify(b) }), "", r("evidence", evidenceVars(evidence))].join("\n");
+  return { cached: r("evidence", evidenceVars(evidence)), tail: [r(req.kind, { ...headVars(spec, req.blockIndex, share), quote: req.quote || "(고른 글 없음 — 블록 전체)", request: req.request, ...menu }), "", r("block", { block: JSON.stringify(b) })].join("\n") };
 }
 
 /** 요청 글 머리 공통 값(소항목·블록 자리·판면·글 한도) */
@@ -350,12 +372,12 @@ export function readBlockShapesRequest(raw: unknown, spec: ReportSectionSpec, ru
   return a.ok ? { blockIndex, request, want: code } : `${a.why}.`;
 }
 
-/** 「다른 모양으로」 요청 글 — 고치기와 같은 근거·블록 JSON, 머리만 shapes 절 */
-export function blockShapesPrompt(p: PromptSet, spec: ReportSectionSpec, req: BlockShapesRequest, evidence: { card: string; extra: string }, rules: ShapeRules): string {
+/** 「다른 모양으로」 요청 글 — 고치기와 같은 근거(cached)·블록 JSON, 머리만 shapes 절 */
+export function blockShapesPrompt(p: PromptSet, spec: ReportSectionSpec, req: BlockShapesRequest, evidence: BlockEvidence, rules: ShapeRules): BlockPrompt {
   const b = (spec.blocks ?? [])[req.blockIndex];
   const wantName = req.want ? shapeName(req.want.split(":")[0], req.want.split(":")[1] ?? "") : "";
   const r = (key: string, vars: Record<string, string | number> = {}) => fillFrom(p, "request", key, vars);
-  return [
+  const tail = [
     r("shapes", {
       ...headVars(spec, req.blockIndex),
       ...shapeMenuText(spec, req.blockIndex, rules),
@@ -366,9 +388,8 @@ export function blockShapesPrompt(p: PromptSet, spec: ReportSectionSpec, req: Bl
     }),
     "",
     r("block", { block: JSON.stringify(b) }),
-    "",
-    r("evidence", evidenceVars(evidence)),
   ].join("\n");
+  return { cached: r("evidence", evidenceVars(evidence)), tail };
 }
 
 /** 정리한 안 하나 — out은 AI 답 그대로(적용할 때 서버가 같은 검증을 다시 돌림 — 화면이 보낸 블록을 믿지 않음) */
@@ -436,14 +457,15 @@ export function resultBoxOf(spec: ReportSectionSpec): ResultBox {
   return { results: [...(spec.results ?? [])], resultBand: spec.resultBand ?? "" };
 }
 
-/** 추진성과 고치기·질문 요청 글 — 머리는 result·resultAsk 절, 근거는 블록 고치기와 같은 evidence 절. 카드·막대는 보여 주되 고치지 않음 */
-export function resultEditPrompt(p: PromptSet, spec: ReportSectionSpec, req: BlockEditRequest, evidence: { card: string; extra: string }): string {
+/** 추진성과 고치기·질문 요청 글 — 머리는 result·resultAsk 절(tail), 근거는 블록 고치기와 같은 evidence 절(cached). 카드·막대는 보여 주되 고치지 않음 */
+export function resultEditPrompt(p: PromptSet, spec: ReportSectionSpec, req: BlockEditRequest, evidence: BlockEvidence): BlockPrompt {
   const fit = fitReport(spec);
   const extras = { chart: (spec.resultChart?.series.length ?? 0) >= 2, band: spec.resultBand || "" };
   const box = { results: spec.results ?? [], resultBand: spec.resultBand ?? "", resultCards: spec.resultCards ?? [], resultChart: spec.resultChart ?? null };
   const r = (key: string, vars: Record<string, string | number> = {}) => fillFrom(p, "request", key, vars);
-  return [
-    r(req.kind === "ask" ? "resultAsk" : "result", {
+  return {
+    cached: r("evidence", evidenceVars(evidence)),
+    tail: r(req.kind === "ask" ? "resultAsk" : "result", {
       title: spec.sub.title,
       story: spec.story || "—",
       fitTotal: fit.total,
@@ -455,9 +477,7 @@ export function resultEditPrompt(p: PromptSet, spec: ReportSectionSpec, req: Blo
       quote: req.quote || "(고른 글 없음 — 추진성과 전체)",
       request: req.request,
     }),
-    "",
-    r("evidence", evidenceVars(evidence)),
-  ].join("\n");
+  };
 }
 
 /**

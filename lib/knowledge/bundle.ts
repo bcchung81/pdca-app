@@ -16,6 +16,7 @@ import { BUSINESSES } from "./dictionaries.ts";
 import { whereWithNote } from "./revision-note.ts";
 import { trackSpecOfUnit } from "../tracks/index.ts";
 import { MGMT_INDICATORS } from "../tracks/mgmt-units.ts";
+import type { SelectMiss } from "./select.ts";
 import { CONSULT_UNIT_TYPE, REPORT_METHOD_USAGE } from "./usage.ts";
 import type { LooseJson } from "../loose-json.ts";
 
@@ -117,6 +118,8 @@ export interface BundleSelect {
   relevant: string[];
   /** 공통 규칙 문서 글: track = 트랙 공통(①② 기준류 대신), unit = 평가단위(③ 기준류 대신) */
   digest: { track: string; unit: string };
+  /** 고른 키가 SELECT_MIN_KEYS 미만이라 채우기 길을 탔을 때 닮은 순으로 더한 조각 키(lib/knowledge/select.ts fillSelectionKeys — picked에 들어 있음, 과제 연결만으로 찼으면 빈 목록). 그 길을 안 탔으면 칸 없음 */
+  filled?: string[];
 }
 
 export interface KnowledgeBundle {
@@ -125,6 +128,8 @@ export interface KnowledgeBundle {
   list: BundleList;
   /** 선별 방식일 때만 — 없으면 통째로 넣기(모든 함수 출력이 예전과 같음) */
   select?: BundleSelect;
+  /** 선별 방식이 켜졌는데 통째로 넣은 사유(lib/ai/context.ts loadCardBundle — 진행 줄·호출 기록 표시용, 요청 글에는 안 씀). 선별이 꺼졌거나 적용됐으면 칸 없음 */
+  selectMiss?: SelectMiss;
   /**
    * 이 카드에 대한 외부 컨설팅 의견(조각 meta.card_ids에 이 카드 id가 있는 것만 — 같은 지표 다른 카드 의견은 안 넣음, 2026-11-20 사용자 결정). 있을 때만 칸이 생김(없으면 예전 묶음과 같은 모양).
    * 공유 층이 아니라 요청 글의 목록표 뒤에 카드별 덩이로 붙음(listText) — 공유 층의 캐시·크기 보호는 그대로. 숫자·인용 대조(relevantRefs·bundleRefs)에는 안 들어감(근거 아님)

@@ -31,7 +31,7 @@ import { ReportCardPreview } from "../../reports/cards/[uid]/report-card-preview
 import { ReportToolbar } from "../../reports/cards/[uid]/report-card-toolbar";
 import { CONFIRMED_NOTE, sourceFilesOfUnit, unitMenuOf, unitPeekHrefs, unitPeekOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
 import { loadUnitChanges } from "../prepare-unit.ts";
-import { loadMatchedLedgers, loadUnitDraft, loadUnitEdits, loadUnitBuild, loadUnitLens } from "./load.ts";
+import { loadMatchedLedgers, loadSentChars, loadUnitDraft, loadUnitEdits, loadUnitBuild, loadUnitLens } from "./load.ts";
 
 export const metadata: Metadata = { title: "지표 초안 · 경평AI비서" };
 // 구성안·집필·고치기 AI 요청이 이 라우트의 서버 액션으로 돌므로 카드 초안 화면과 같은 한도(Vercel Pro 최대 800초)
@@ -87,10 +87,12 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const stored = { unknown: draft?.unknown_numbers, warnings: Array.isArray(draft?.warnings) ? draft.warnings.map(String) : [] };
   // 없는 숫자 다시 세기: 저장 경로와 같은 근거(근거 목록이 가리키는 자료·원장 + 만들 때와 같은 조립) — 던지지 않고 실패하면 막힘
   // 집필 뒤 재료가 바뀜 알림은 lib/evals/changed.ts(참고 등급 — 글은 안 바꿈, 못 읽으면 빈 목록)
-  const [recount, lens, changed] = await Promise.all([
+  const [recount, lens, changed, sent] = await Promise.all([
     spec ? loadUnitBuild(supabase, spec).then((build) => recountUnitStored(supabase, unitId, spec, EVAL_YEAR, stored, build)) : Promise.resolve(brokenSpec ? recountFailed(stored, brokenSpec) : null),
     loadUnitLens(supabase, unit, kind, EVAL_YEAR),
     loadUnitChanges(supabase, unitId, spec),
+    // 재료 목록·재료 크기의 글자 수 = 요청 때 보내는 글(절 나누기 + 표 평탄화). 못 읽으면 null(저장된 글자 수)
+    loadSentChars(supabase, unit, kind, EVAL_YEAR, materials.items),
   ]);
   const warnings: string[] = recount?.warnings ?? stored.warnings;
   const unknown: string[] = recount?.unknown ?? [];
@@ -105,8 +107,8 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const baseThread = threadOf({ uid: key, composition, outline, draft, spec, stale: false, edits, needs, warnings, comments: [], year: EVAL_YEAR, locked: false, staff: true, deptView: false, teamQs: "", report: null });
   const thread = confirmed ? { ...baseThread, status: CONFIRMED_NOTE } : baseThread;
 
-  const files = sourceFilesOfUnit(materials.items, unitId);
-  const sizes = materialSizes(materials.sizeRows, [unitId]);
+  const files = sourceFilesOfUnit(materials.items, unitId, sent);
+  const sizes = materialSizes(sent ? materials.items.map((m) => ({ eval_unit_id: m.unitId, parsed_chars: sent.get(m.id) ?? m.chars, ai_excluded: m.aiExcluded })) : materials.sizeRows, [unitId]);
   const meter = materialMeter(sizes[unitId], ledgers.reduce((n, l) => n + ledgerChars(l.data), 0));
   const volume = volumeLine(spec, unit.pages, fmt);
   const label = unit.officialNo ?? unit.id;

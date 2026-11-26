@@ -3,10 +3,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
-import { BLOCK_EDIT_LIMITS, type BlockEditRequest, RESULT_INDEX, RESULT_LIMITS, applyBlockEdit, applyResultEdit, blockAskSchema, blockEditPrompt, blockEditSchema, blockRoom, changedTexts, readBlockEditRequest, resultBoxOf, resultEditPrompt, resultEditSchema, resultUndoable, roomText, verifyBlockEdit, verifyResultEdit } from "./block-edit.ts";
+import { BLOCK_EDIT_LIMITS, type BlockEditRequest, RESULT_INDEX, RESULT_LIMITS, applyBlockEdit, applyResultEdit, blockAskSchema, blockEditPrompt, blockEditSchema, blockRoom, changedTexts, promptText, readBlockEditRequest, resultBoxOf, resultEditPrompt, resultEditSchema, resultUndoable, roomText, verifyBlockEdit, verifyResultEdit } from "./block-edit.ts";
 import { canonicalJson } from "../cards/fixed.ts";
 import { type Block, type BlockOutput } from "./blocks.ts";
-import type { ReportSectionSpec } from "./section.ts";
+import { type ReportSectionSpec, evidenceKey, quoteFoundIn } from "./section.ts";
 import { reportBlockPrompts } from "../prompts/sets.ts";
 
 const P = reportBlockPrompts().prompts;
@@ -78,7 +78,7 @@ test("readBlockEditRequest: 정상 요청은 그대로 정리해 돌려주고, q
 test("blockEditPrompt: edit·ask 모두 자리표시가 안 남고, 블록 JSON·요청·고른 글·「← 이 블록」 표지가 들어감", () => {
   for (const kind of ["edit", "ask"] as const) {
     const req: BlockEditRequest = { blockIndex: 1, kind, request: "표를 간단히 해 주세요", quote: "현장 확인" };
-    const text = blockEditPrompt(P, spec3, req, { card: "카드 글", extra: "첨부 글" });
+    const text = promptText(blockEditPrompt(P, spec3, req, { card: "카드 글", extra: "첨부 글" }));
     assert.doesNotMatch(text, /\{\{/, `${kind}에 자리표시가 남지 않음`);
     assert.match(text, /"kind":"compare"/, "고친 대상 블록 JSON이 들어감");
     assert.match(text, /표를 간단히 해 주세요/, "요청 글");
@@ -91,14 +91,14 @@ test("blockEditPrompt: edit·ask 모두 자리표시가 안 남고, 블록 JSON�
 
 test("blockEditPrompt: 고른 글이 비면 「(고른 글 없음 — 블록 전체)」", () => {
   const req: BlockEditRequest = { blockIndex: 0, kind: "edit", request: "요청", quote: "" };
-  const text = blockEditPrompt(P, spec3, req, { card: "", extra: "" });
+  const text = promptText(blockEditPrompt(P, spec3, req, { card: "", extra: "" }));
   assert.match(text, /\(고른 글 없음 — 블록 전체\)/);
 });
 
 test("blockEditPrompt: 근거(extra)는 초안과 같이 자르지 않음 — 6만 자 뒤 글도 들어감(참고자료 1단계)", () => {
   const req: BlockEditRequest = { blockIndex: 0, kind: "edit", request: "요청", quote: "" };
   const big = `${"가".repeat(80_000)}끝 숫자 1,234건`;
-  const text = blockEditPrompt(P, spec3, req, { card: "", extra: big });
+  const text = promptText(blockEditPrompt(P, spec3, req, { card: "", extra: big }));
   assert.ok(text.includes(big));
   assert.doesNotMatch(text, /이하 줄임/);
 });
@@ -298,7 +298,7 @@ test("roomText(null): 「한도 없음」을 포함", () => {
 test("blockEditPrompt 결과에 「글 한도」가 들어감(edit·ask 모두)", () => {
   for (const kind of ["edit", "ask"] as const) {
     const req: BlockEditRequest = { blockIndex: 0, kind, request: "요청", quote: "" };
-    const text = blockEditPrompt(P, spec3, req, { card: "", extra: "" });
+    const text = promptText(blockEditPrompt(P, spec3, req, { card: "", extra: "" }));
     assert.match(text, /글 한도/, kind);
   }
 });
@@ -342,18 +342,18 @@ test("readBlockEditRequest 추진성과(-1): 주요사업 v3이고 상자에 글
 test("resultEditPrompt: 고치기는 result 절·질문은 resultAsk 절 + 근거, 지금 추진성과 JSON(카드·막대 포함)·줄 상한·띠 유무를 적고 자리표시가 남지 않음", () => {
   const spec = { ...spec3, results: ["검사 소요시간 50% 절감", "【확인: ’26년 실적】"], resultBand: "50% 단축!", resultCards: [{ tag: "효율", headline: "소요시간", figure: "50%" }] };
   const req: BlockEditRequest = { blockIndex: -1, kind: "edit", request: "수치 표현을 다듬어 주세요", quote: "소요시간" };
-  const edit = resultEditPrompt(P, spec, req, { card: "카드 글", extra: "" });
+  const edit = promptText(resultEditPrompt(P, spec, req, { card: "카드 글", extra: "" }));
   assert.match(edit, /이번 요청 — 추진성과 고치기/);
   assert.ok(edit.includes(JSON.stringify(spec.results)), "추진성과 줄 JSON");
   assert.ok(edit.includes('"resultCards":[{"tag":"효율"'), "3칸도 보여 줌");
   assert.match(edit, new RegExp(`${RESULT_LIMITS.lines}줄까지`));
   assert.match(edit, /있음\(「50% 단축!」/);
   // 자리표시: 근거에 값이 있으면 바꿔 넣고 없으면 남김(2026-11-12 — 예전 「지우지 않음」만이라 첨부로 채울 수 없었음)
-  assert.match(edit, /【확인: …】 자리표시는 그 값이 아래 근거\(카드·첨부 등\)에 있으면 적힌 시점·값 그대로 바꿔 넣고, 없으면 지우지 않/);
+  assert.match(edit, /【확인: …】 자리표시는 그 값이 앞의 근거\(카드·첨부 등\)에 있으면 적힌 시점·값 그대로 바꿔 넣고, 없으면 지우지 않/);
   assert.match(edit, /수치 표현을 다듬어 주세요/);
   assert.match(edit, /카드 글/);
   assert.doesNotMatch(edit, /\{\{\w+\}\}/);
-  const ask = resultEditPrompt(P, { ...spec3 }, { ...req, kind: "ask", quote: "" }, { card: "카드 글", extra: "첨부" });
+  const ask = promptText(resultEditPrompt(P, { ...spec3 }, { ...req, kind: "ask", quote: "" }, { card: "카드 글", extra: "첨부" }));
   assert.match(ask, /이번 요청 — 질문/);
   assert.match(ask, /없음 — 새로 만들지 않음/, "띠가 없으면 없다고");
   assert.match(ask, /고른 글 없음/);
@@ -423,4 +423,35 @@ test("resultEditSchema: results·band·reply(한 값 enum·literal 없음), sche
   assert.equal(json.properties.reply.description, P.schema.reply);
   for (const v of Object.values(json.properties)) assert.ok(v.enum === undefined && v.const === undefined);
   assert.equal(RESULT_INDEX, -1);
+});
+
+// ---------------------------------------------------------------------------
+// 블록 요청 두 조각·근거 표 평탄화(2026-11-26 — 근거를 캐시 구간으로)
+
+test("블록 요청 두 조각(2026-11-26): cached = 근거 절, tail = 이번 요청 머리 → 지금 블록 — 같은 근거면 블록·요청 종류·글이 달라도 cached가 바이트까지 같음(고치기·질문·추진성과)", () => {
+  const ev = { card: "카드 글", extra: "첨부 글 12건" };
+  const a = blockEditPrompt(P, spec3, { blockIndex: 0, kind: "edit", request: "줄여 주세요", quote: "" }, ev);
+  const b = blockEditPrompt(P, spec3, { blockIndex: 1, kind: "ask", request: "근거가 있나요", quote: "현장 확인" }, ev);
+  const c = resultEditPrompt(P, { ...spec3, results: ["검사 소요시간 50% 절감"] }, { blockIndex: RESULT_INDEX, kind: "edit", request: "다듬어 주세요", quote: "" }, ev);
+  assert.equal(b.cached, a.cached);
+  assert.equal(c.cached, a.cached);
+  assert.ok(a.cached.startsWith("「근거 — 카드」"), "근거 절이 앞");
+  assert.match(a.cached, /첨부 글 12건/);
+  for (const p of [a, b]) {
+    assert.ok(p.tail.startsWith("「이번 요청 — "), "머리가 끝부분 첫머리");
+    assert.match(p.tail, /「지금 블록\(JSON\)」\n\{/, "블록 JSON이 끝부분 끝");
+    assert.ok(!p.tail.includes("「근거 — "), "근거는 끝부분에 없음");
+  }
+  assert.ok(c.tail.startsWith("「이번 요청 — 추진성과 고치기」") && !c.tail.includes("「근거 — "));
+  assert.equal(promptText(a), `${a.cached}\n\n${a.tail}`, "CLI가 잇는 한 글 = 근거 + 빈 줄 + 머리·블록");
+});
+
+test("근거 글 표 평탄화(2026-11-26): 모델이 읽는 추가 근거의 HTML 표는 「칸 | 칸」 줄로 — 편 글을 옮긴 인용도 원문 대조(evidenceKey — 원문 + 편 글)가 찾음", () => {
+  const extra = "<table><tr><td>운영 기관 수</td><td>총 23곳 참여</td></tr></table>";
+  const p = blockEditPrompt(P, spec3, { blockIndex: 0, kind: "edit", request: "요청", quote: "" }, { card: "", extra });
+  assert.ok(!p.cached.includes("<table"), "표 꼬리표가 모델 글에 없음");
+  assert.match(p.cached, /운영 기관 수 \| 총 23곳 참여/);
+  assert.ok(quoteFoundIn(evidenceKey({}, extra), "운영 기관 수 | 총 23곳 참여"), "편 글을 옮긴 인용도 원문 대조가 찾음");
+  const none = blockEditPrompt(P, spec3, { blockIndex: 0, kind: "edit", request: "요청", quote: "" }, { card: "", extra: "표 없는 글" });
+  assert.ok(!none.cached.includes("(안내"), "안내가 없으면 빈 글");
 });

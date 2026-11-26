@@ -6,7 +6,7 @@ import { type Composition, type OutlineFile, editOf } from "./composition.ts";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import type { MgPart } from "./mg-types.ts";
-import { MgOutlineOut, type MgOutlineOutput, type MgPriorSection, applyMgCompositionEdit, cleanMgComposition, defaultEvals, isMgMainStory, isMgStory, mgCloseRule, mgClosePrompt, mgCompositionIssues, mgDiagramPrompt, isDataBlock, mgBundleIssues, mgBundlePrompt, mgFindingOpenIssue, mgOutcomeIssues, mgOutcomePrompt, mgOverlapIssues, mgPartPrompt, mgPartRedo, mgSiblingOf, mgSiblingsPrompt, replaceMgPart, skeletonLines, toMgPriorSection, unclosedPartKeys } from "./mg-outline.ts";
+import { MgOutlineOut, type MgOutlineOutput, type MgPriorSection, unlinkedConflicts, applyMgCompositionEdit, cleanMgComposition, defaultEvals, isMgMainStory, isMgStory, mgCloseRule, mgClosePrompt, mgCompositionIssues, mgDiagramPrompt, isDataBlock, mgBundleIssues, mgBundlePrompt, mgFindingOpenIssue, mgOutcomeIssues, mgOutcomePrompt, mgOverlapIssues, mgPartPrompt, mgPartRedo, mgSiblingOf, mgSiblingsPrompt, replaceMgPart, skeletonLines, toMgPriorSection, unclosedPartKeys } from "./mg-outline.ts";
 import { reportDraftPromptsMg, reportOutlinePromptsMg } from "../prompts/sets.ts";
 import { fillFrom } from "../prompts/template.ts";
 import { patternOf } from "./framework-patterns.ts";
@@ -998,4 +998,18 @@ test("닫기 관례(평가구분 골격 — 계획 §4.7 ③): 전년 글 없이
   assert.equal(mgClosePrompt(op, titles, "더미 지표"), fillFrom(op, "request", "close.none", { indicator: "더미 지표" }));
   const marked = [sec(1, 1, "가", "가 절", ""), sec(1, 1, "나", "나 절", "")];
   assert.deepEqual(mgCloseRule(marked), { strict: false, majority: false, closed: 0, total: 2 }, "절 표지가 있으면 none이 아님(loose)");
+});
+
+test("unlinkedConflicts(2026-11-26 첨부 편 글): 숫자 근거가 아닌 첨부의 표를 편 글로 옮긴 쓸 값도 그 첨부에서 찾아 뺌 — 숫자 근거 첨부에도 있으면 그대로", () => {
+  const table = "<table><tr><td>직무교육 과정</td><td>연 85회 운영</td></tr></table>";
+  const files: OutlineFile[] = [
+    { name: "근거.hwp", text: "다른 글", relation: "card" },
+    { name: "다른 과제.hwp", text: table, relation: "same-report" },
+  ];
+  const c = [{ keep: "직무교육 과정 | 연 85회 운영", note: "x" }];
+  const r = unlinkedConflicts(c, files);
+  assert.equal(r.dropped, 1, "편 글 구절도 숫자 근거가 아닌 첨부에서 찾음");
+  const both = unlinkedConflicts(c, [{ ...files[0], text: table }, files[1]]);
+  assert.equal(both.dropped, 0, "숫자 근거 첨부에도 있으면 그대로");
+  assert.equal(unlinkedConflicts([{ keep: "어디에도 없는 구절", note: "" }], files).dropped, 0, "어느 첨부에도 없으면 그대로");
 });
