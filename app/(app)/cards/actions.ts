@@ -34,6 +34,7 @@ import { getCardTrack, getTrack } from "../../../lib/tracks/current.ts";
 import { CARD_TRACK_ONLY_MSG } from "../../../lib/tracks/views.ts";
 import { type TrackId, trackSpecOfUnit } from "../../../lib/tracks/index.ts";
 import { prepCardChanged } from "../../../lib/prep/triggers.ts";
+import { subjectOf } from "../../../lib/evals/subject.ts";
 import { RETURN_NOTE_MAX } from "../../../lib/cards/limits.ts";
 
 /** 저장 결과. rev = 원장 개정 번호(원장 저장), versionId = 열린 작성본 번호(작성본 저장) — 편집기가 다음 저장에 씀 */
@@ -384,6 +385,8 @@ export async function getCardSelectPreview(uid: string): Promise<AssistPreview> 
  */
 export async function getCardConsultTitles(uid: string): Promise<string[]> {
   await requireUser("/cards");
+  // 컨설팅 의견은 카드에만 — 경영관리·평가구분 지표 공용 초안 화면이 지표 열쇠(unit:…)로도 부르는데, uuid가 아닌 값을 cards.uid에 넣으면 DB가 400을 냄(2026-11-26 운영 로그)
+  if (subjectOf(uid)?.kind !== "card") return [];
   const supabase = await createClient();
   const { data: card } = await supabase.from("cards").select("id").eq("uid", uid).maybeSingle();
   return card ? (await loadCardConsult(supabase, card.id)).map((c) => c.title) : [];

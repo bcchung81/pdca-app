@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import * as nodeModule from "node:module";
 import { afterEach, test } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { type BundleChunk, RULES_DIGEST_UNIT, buildBundle } from "../knowledge/bundle.ts";
-import { clearChunkCache } from "../knowledge/chunk-cache.ts";
+import { type BundleChunk, RULES_DIGEST_UNIT, buildBundle, relevantRefs } from "../knowledge/bundle.ts";
+import { cachedChunks, clearChunkCache } from "../knowledge/chunk-cache.ts";
 import { chunkHash, digestChunks, digestTarget } from "../knowledge/rules-digest.ts";
 import { writerBundleOpts, writerScope } from "../knowledge/mode-profile.ts";
 import { SELECT_MIN_KEYS } from "../knowledge/select.ts";
@@ -21,12 +21,13 @@ registerHooks({
     return nextResolve(specifier, context);
   },
 });
-const { cardSelectInfo, cardSelectPreview, loadCardBundle, reportSelectPreview, setSelectionSource } = await import("./context.ts");
+const { cardSelectInfo, cardSelectPreview, loadBundleChunks, loadCardBundle, loadMethodChunks, reportSelectPreview, setSelectionSource } = await import("./context.ts");
 const { loadLens } = await import("../reports/lens-queries.ts");
 
 type Op = [string, unknown[]];
 type Row = Record<string, unknown>;
-const get = (r: Row, path: string): unknown => path.split(".").reduce<unknown>((v, k) => (v as Row | undefined)?.[k], r);
+/** 칸 경로 — "a.b"와 jsonb 글 꺼내기 "meta->>usage" 둘 다 */
+const get = (r: Row, path: string): unknown => path.split(/\.|->>/).reduce<unknown>((v, k) => (v as Row | undefined)?.[k], r);
 const likeRe = (pat: string) => new RegExp(`^${pat.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replace(/%/g, ".*")}$`);
 
 /** 표마다 행을 주면 eq·in·like로 거르고 range로 자르는 가짜 클라이언트. rpc는 found를 돌려줌 */
@@ -436,4 +437,33 @@ test("과제원장 AI 진행 줄 미리 보기(cardSelectInfo): 고른 수는 ca
   assert.deepEqual(await cardSelectInfo(db(SYN_CHUNKS), card), { selected: {}, notes: { writer: miss, chat: miss, comment: miss } }, "통째로 넣으면 고른 수 없이 사유만");
   withEnv(undefined);
   assert.deepEqual(await cardSelectInfo(db(SYN_CHUNKS), card), { selected: {}, notes: {} }, "꺼져 있으면 아무것도 없음");
+});
+
+// ---- 경평 초안 작성 방법론(2026-11-26): 올릴 때 트랙이 주요사업이라 트랙으로 읽는 조각(loadBundleChunks)으로는 경영관리 요청에 안 옴 → report 묶음만 따로 읽어 더함
+
+test("작성 방법론 로더(loadMethodChunks): 트랙과 상관없이 meta.usage = report_method 행만 읽어 따로 캐시하고, 트랙 조각 로더는 그대로(경영관리 트랙에 방법론 없음)", async () => {
+  const rows = await loadMethodChunks(bothDb());
+  assert.deepEqual(rows.map((c) => [c.chunk_key, c.track]), [["up-m/1", "주요사업"]], "주요사업으로 올린 방법론");
+  assert.deepEqual(cachedChunks<BundleChunk>("report_method")?.map((c) => c.chunk_key), ["up-m/1"], "열쇠 report_method");
+  assert.ok(!(await loadBundleChunks(bothDb(), MGMT_TRACK)).some((c) => c.chunk_key === "up-m/1"), "경영관리 트랙 조각에는 없음(card 용도·매칭·평가 관점은 그대로)");
+});
+
+test("작성 방법론: 경영관리 카드 경평 초안(report) 묶음 ①에 표지와 함께 들어가고(숫자 근거 아님), 과제원장(card) 묶음에는 안 들어감 — 주요사업 경평 초안 묶음은 예전과 같음", async () => {
+  withEnv(undefined);
+  const mgTrack = [...MG_CHUNKS, ...DIGESTS].filter((c) => (MGMT_TRACK.knowledgeTracks as readonly string[]).includes(c.track));
+  const method = SYN_CHUNKS.find((c) => c.chunk_key === "up-m/1")!;
+  const report = await loadCardBundle(bothDb(), MG_CARD, "report");
+  assert.deepEqual(report, buildBundle([...mgTrack, method], MG_CARD, MG_LINKED, null, "report"), "트랙 조각 + 방법론으로 만든 묶음과 같음");
+  const before = buildBundle(mgTrack, MG_CARD, MG_LINKED, null, "report");
+  assert.deepEqual(
+    report.layers.map((l) => [l.id, l.refs.map((r) => r.key)]),
+    before.layers.map((l) => [l.id, l.id === "institution" ? [...l.refs.map((r) => r.key), "up-m/1"] : l.refs.map((r) => r.key)]),
+    "바뀐 것은 ①의 방법론 하나뿐",
+  );
+  assert.match(report.layers[0].refs.find((r) => r.key === "up-m/1")?.where ?? "", /^※ 작성 방법론 자료 — .*사실·숫자·사례의 근거가 아님$/, "조각마다 방법론 표지");
+  assert.deepEqual(relevantRefs(report), relevantRefs(before), "숫자 근거(과제 연결 조각)는 같음");
+  clearChunkCache();
+  assert.deepEqual(await loadCardBundle(bothDb(), MG_CARD, "card"), buildBundle(mgTrack, MG_CARD, MG_LINKED, null, "card"), "과제원장 묶음은 트랙 조각 그대로");
+  clearChunkCache();
+  assert.deepEqual(await loadCardBundle(db(SYN_CHUNKS), CARD, "report"), buildBundle(SYN_CHUNKS, CARD, LINKED, null, "report"), "주요사업은 이미 트랙 조각에 있어 그대로(한 번만)");
 });

@@ -131,7 +131,7 @@ async function structuredApi<T extends z.ZodType>(opts: {
   maxTokens: number;
   /** 이 호출이 속한 기능 — 모델·effort는 lib/ai/models.ts의 등급 표가 정함 */
   feature: AiFeature;
-  /** 캐시 수명: 과제원장·경평 구성안·집필·자동 고치기는 5분, 경평 블록 고치기·질문만 1시간(1시간 쓰기는 입력 단가의 2배라 한 번만 부르는 호출은 손해 — 사람이 몇 분 간격으로 연달아 부르는 블록 고치기만 이득, 2026-10-12) */
+  /** 캐시 수명: 지금은 모든 기능이 5분(경평 블록 요청도 — 2026-10-12에 1시간으로 뒀다가 2026-11-26 운영 이력을 보고 5분으로: 분량 보강은 수십 초 간격으로 이어지고, 사람이 한 번 부르는 호출에는 1시간 쓰기(입력 단가의 2배)가 손해) */
   ttl?: "5m" | "1h";
   /** 요청 글 앞에 붙일 이미지·PDF(base64) — 첨부 그림 설명(4단계) 전용, API 경로에서만 */
   media?: { kind: "image" | "pdf"; mime: string; data: string };
@@ -462,7 +462,7 @@ export async function callReportBlock(input: { kind: "edit" | "ask" | "shapes" |
 }
 
 /**
- * 경평 초안 구조화 호출 공용(API·CLI 같은 글 — PDF 원본은 보내지 않음, 참고자료 설계 D2). kb가 있으면 공통 지식 ①~③을 요청 앞에 따로(캐시: 블록 고치기·질문 1시간, 나머지 5분 —
+ * 경평 초안 구조화 호출 공용(API·CLI 같은 글 — PDF 원본은 보내지 않음, 참고자료 설계 D2). kb가 있으면 공통 지식 ①~③을 요청 앞에 따로(캐시 5분 —
  * 앞부분을 이어 쓰는 것은 시스템 글과 답 스키마가 같은 집필 → 자동 고치기, 같은 초안·같은 보강의 연속 블록 요청(근거까지 — tail, 2026-11-26) — 구성안·집필·블록 고치기끼리는 둘 다 달라 각자 새로 씀), 목록표를 요청 글 첫머리에. 넘치면 자르지 않고 BudgetError
  */
 async function reportStructured<T extends z.ZodType>(
@@ -478,8 +478,9 @@ async function reportStructured<T extends z.ZodType>(
   const files = reportFiles(docs);
   const kbp = opts.kbp ?? reportDraftPrompts().prompts;
   const prompt = kb ? `${listText(kbp, kb)}\n\n${ask(files)}` : ask(files);
-  // 캐시 수명: 블록 고치기·질문(report_block)만 1시간 — 구성안·집필·자동 고치기는 한 번 부르고 끝나거나 1~3분 안에 이어져 5분으로 충분(2026-10-12)
-  const ttl = feature === "report_block" ? "1h" : "5m";
+  // 캐시 수명: 모두 5분. 블록 요청(report_block)은 2026-10-12부터 1시간이었으나 2026-11-26 운영 이력에서 분량 보강은 시작 간격이 중앙 19초·최대 42초로 5분 안에 이어지고
+  // 사람이 누른 호출은 혼자 부른 1건뿐이라, 1시간은 첫 쓰기 웃돈(1.25배 → 2배)만 더했음. 사람이 5분~1시간 간격으로 다시 누르는 비율이 32%를 넘으면 1시간이 쌈
+  const ttl = "5m";
   const r = await knowledgeStructured({ feature, system, shared: kb ? sharedTexts(kbp, kb) : [], prompt, schema, files, ttl, timeoutMs: opts.timeoutMs ?? 420_000, promptTail: opts.tail, cachePrompt: opts.cachePrompt, effort: opts.effort });
   return { output: r.output, model: r.model, provider: r.provider, usage: r.usage };
 }

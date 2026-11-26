@@ -601,3 +601,5 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `lib/ai/progress.test.ts`(선별 표시·지표 자료 규칙) | 채운 선별·통째 사유가 진행 줄에 안 보이거나 표시가 없을 때 진행 줄이 바뀜, 지표 진행 줄 「자료 파일」에 절 빼기·표 펴기 규칙 문구 누락 |
 | `app/(app)/cards/select-tag-static.test.ts` | 과제원장 AI 세 요청(작성지원·질문·코멘트)의 호출 기록 mode 끝이 `selectTag(kb)`가 아님, kb를 시작 행보다 늦게 읽음 |
 | `scripts/eval/ctx-store-core.test.ts`·`ctx-size-core.test.ts`·`num-recount-core.test.ts`·`ctx-unit-metrics-core.test.ts`·`ctx-judge-core.test.ts`(평가 도구) | 비교 실행기의 프로세스 안 저장소 질의 풀이·버전 조건 저장, 요청 크기 봉투별 부분·캐시 앞뒤·접두 해시, 숫자 근거 정의 D0·D1·D2 판정·계산값 인정, 지표 결정론 지표(경고 보기 수·분량 띠), 블라인드 쌍 계획·답 검사·순서 되돌림·모음 |
+| `lib/ai/context-select.test.ts`(작성 방법론 트랙, 2026-11-26) | 작성 방법론(트랙 주요사업으로 올라감)이 트랙으로 읽는 로더에 걸려 경영관리 경평 초안에 0자로 가던 것 — `loadMethodChunks`가 트랙 밖 방법론 행만 읽어 따로 캐시하고 트랙 조각 로더는 그대로, 경영관리 report 묶음 ①에 방법론 + 「근거 아님」 표지(바뀐 것은 그 하나), 숫자 근거(`relevantRefs`)·card 묶음·주요사업 report 묶음(한 번만)은 그대로 |
+| `app/(app)/reports/cards/subject-seam.snap.json`(갱신, 2026-11-26) | 경평 `prepareDraft`의 DB 읽기 기록에 방법론 조회(`from knowledge_chunks`) 1줄씩 — 준비 결과 값은 같음 |

@@ -27,7 +27,7 @@ const reviseNote = (r?: PlanRevise | null) => [r?.added.length ? `구성안 뒤 
 
 /**
  * 분량 채움 보강의 블록 하나 AI 호출(lib/reports/mg-fill.ts runMgFill이 차례로 부름): 호출 기록 → callReportBlock(edit·경영관리) → 기록 끝맺기.
- * 기록 키는 report_block, mode `fill+b{번호}` — 보강은 블록 고치기 호출(모델 기능 키 report_block — 등급·effort·출력 상한·1시간 캐시가 같음)을 그대로 쓰므로 키도 같게 두고
+ * 기록 키는 report_block, mode `fill+b{번호}` — 보강은 블록 고치기 호출(모델 기능 키 report_block — 등급·effort·출력 상한이 같음)을 그대로 쓰므로 키도 같게 두고
  * 사람 요청(`edit+b{번호}`)과는 mode 앞머리로 가름. 주요사업 자동 고치기는 모델 키 report_fix를 따로 두고 기록은 집필 한 행에 합치지만, 보강은 블록마다 따로 부르고
  * 호출 한도(1분 5회·동시 2건 — startAiRequest)를 블록마다 거치므로 블록마다 한 행(토큰·오류·소요 시간이 따로 남음 — 여러 안 기록과 같음). 한도에 걸리면 남은 블록은 멈춤(stop)
  */

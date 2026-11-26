@@ -5,7 +5,7 @@ import { BUNDLE_COLS, type BundleChunk, type BundlePurpose, type KnowledgeBundle
 import { cachedChunks, storeChunks } from "../knowledge/chunk-cache.ts";
 import { MGMT_COMMON_NARRATIVE_KEYS } from "../knowledge/common-narrative.ts";
 import { digestChunks, digestTarget } from "../knowledge/rules-digest.ts";
-import { CONSULT_UNIT_TYPE } from "../knowledge/usage.ts";
+import { CONSULT_UNIT_TYPE, REPORT_METHOD_USAGE } from "../knowledge/usage.ts";
 import { whereWithNote } from "../knowledge/revision-note.ts";
 import { type CardSelection, SELECT_FEATURES, SELECT_MIN_KEYS, type SelectFeature, type SelectMiss, type SelectNote, applySelection, digestCovers, digestFresh, digestScopeFresh, fillSelectionKeys, rolesOf, selectNoteOf, selectOn, selectTrackOn } from "../knowledge/select.ts";
 import type { ReportSelectPreview } from "./progress.ts";
@@ -48,6 +48,31 @@ export async function loadBundleChunks(supabase: SupabaseClient, track: TrackSpe
   return rows;
 }
 
+/** 작성 방법론 조각의 캐시 열쇠(트랙 id·"all"과 따로 — lib/knowledge/chunk-cache.ts) */
+const METHOD_CACHE_KEY = "report_method";
+
+/**
+ * 경평 초안 작성 방법론 조각(meta.usage = report_method) 전부 — 사업·트랙과 상관없이 모든 경평 초안에 같은 글(layerOf가 purpose report면 트랙 검사 전에 ①).
+ * 올릴 때 트랙이 주요사업이라(upload-scope.ts report-method) 트랙으로 읽는 loadBundleChunks로는 경영관리 요청에 안 와서 report 묶음만 이것을 더함(2026-11-26).
+ * 캐시는 loadBundleChunks와 같은 5분·같은 비우기(clearChunkCache), 열쇠만 따로. 올릴 때 크기 보호(40만 자)가 report 크기에 방법론을 넣어 재므로 한 번 읽기 상한(1천 행)에 닿지 않음
+ */
+export async function loadMethodChunks(supabase: SupabaseClient): Promise<BundleChunk[]> {
+  const hit = cachedChunks<BundleChunk>(METHOD_CACHE_KEY);
+  if (hit) return hit;
+  const { data, error } = await supabase.from("knowledge_chunks").select(BUNDLE_COLS).eq("meta->>usage", REPORT_METHOD_USAGE).order("chunk_key");
+  if (error) throw new Error(`작성 방법론 조각을 읽지 못했습니다(${error.message})`);
+  const rows = (data ?? []) as BundleChunk[];
+  storeChunks(METHOD_CACHE_KEY, rows);
+  return rows;
+}
+
+/** 트랙 조각 + 그 트랙 조각에 없는 방법론 조각(주요사업은 이미 다 있어 트랙 조각 그대로 — 바이트까지 예전과 같음) */
+function withMethod(chunks: BundleChunk[], method: BundleChunk[]): BundleChunk[] {
+  const have = new Set(chunks.map((c) => c.chunk_key));
+  const more = method.filter((c) => !have.has(c.chunk_key));
+  return more.length ? [...chunks, ...more] : chunks;
+}
+
 /**
  * 이 카드에 대한 외부 컨설팅 의견 조각(meta.card_ids에 이 카드 id) — 부르는 쪽 권한으로 매번 읽고 캐시하지 않음(로그인 사용자면 RLS가 성과관리팀 이상 또는 이 카드를
  * 읽을 수 있는 사람만 돌려줌 — private.can_read_consult). 묶음은 buildBundle이 card_ids로 한 번 더 거름. 의견은 경영관리 카드에만 있음(주요사업 카드는 0행)
@@ -72,12 +97,15 @@ export async function loadCardBundle(
   feature?: SelectFeature,
   opts: { shape?: (b: KnowledgeBundle) => KnowledgeBundle; select?: boolean; keepRules?: (ref: { unitType: string }, layer: LayerId) => boolean } = {},
 ): Promise<KnowledgeBundle> {
-  const [chunks, consult, linked, { data: task }] = await Promise.all([
+  const [trackChunks, method, consult, linked, { data: task }] = await Promise.all([
     loadBundleChunks(supabase, trackSpecOfUnit(card.evalUnitId)),
+    purpose === "report" ? loadMethodChunks(supabase) : Promise.resolve([]),
     loadCardConsult(supabase, card.id),
     loadScopeKeys(supabase, card.id),
     supabase.from("task_map").select("plan_task_key").eq("card_id", card.id).maybeSingle(),
   ]);
+  // 경평 초안은 작성 방법론을 트랙과 상관없이 더함(경영관리 카드도 — layerOf가 ①로 둠). card 용도는 트랙 조각 그대로
+  const chunks = withMethod(trackChunks, method);
   // 이 카드에 대한 외부 컨설팅 의견은 공유 조각(캐시)과 따로 읽어 더함 — buildBundle이 카드별 덩이(consult)로 둠
   const built = buildBundle([...chunks, ...consult], card, linked, task?.plan_task_key ?? null, purpose);
   const b = opts.shape ? opts.shape(built) : built;

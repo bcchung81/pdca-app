@@ -7,12 +7,15 @@
 //  - 질문: runCardChat(첫 질문 — 앞 대화 없음)
 //  - 경평 구성안: runReportOutline(카드 전용 자료·같은 보고서 추가자료 전부, 전년 절 자동) — 초안 행은 빈 채로
 //  - 경평 집필 첫 요청: approveReportOutline — 운영의 저장된 구성안을 저장소에 넣고(구성안이 없으면 건너뜀) 첫 집필 요청만(고치기 없음)
+//  - 경평 블록 고치기 한 번(1번 블록 — 운영 초안이 있을 때, 2026-11-26 XMETH): runDraftBlockEdit
+//  - 요청마다 hash = 붙잡은 요청 전체(JSON)의 sha256 앞 16자 — 전후 「바이트까지 같음」 판정(ctx-size-diff.ts)
 // 지표(평가구분 — eval_unit_settings 2026 전부): 구성안(지표·공통 파일 전부) · 집필 첫 요청(운영 구성안이 있을 때) · 블록 고치기 한 번(1번 블록 — 운영 초안이 있을 때)
 //  · 분량 보강 블록(운영 초안에 runMgFill을 그대로 — 블록마다 요청 하나, 보강 사유가 없으면 0개)
 // 실행(지금 체크아웃 또는 기준선 사본): node --env-file=.env.local scripts/eval/ctx-size.ts --root <앱 코드 위치> --out data/evals/ctx/s0/<이름>.json
 //   [--cards <카드 id,…>] [--units <지표,…>] [--only cards|units] [--shards 4] [--raw-cards <카드 id·지표,…>] [--dry]
 //   CTX_USER_ID(환경변수)가 없으면 가장 먼저 만든 활성 관리자(지표 쓰기 권한 판정 — 관리자면 됨). 결과: <out>(카드·지표별 전부) + <out의 .md>(요약 — 공개 저장소에 넣지 말 것, data/ 아래에 둠)
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createClient } from "@supabase/supabase-js";
@@ -36,7 +39,7 @@ interface ActResult {
   jobs: Array<string | null>;
   error: string | null;
   skipped?: string;
-  requests: Array<RequestSize & { model?: string; max_tokens?: number; effort?: string | null; layers: unknown }>;
+  requests: Array<RequestSize & { model?: string; max_tokens?: number; effort?: string | null; hash: string; layers: unknown }>;
 }
 interface CardOut {
   id: string;
@@ -132,7 +135,7 @@ function summary(r: { root: string; at: string; cards: CardOut[]; units: UnitOut
     rows.push(`| ${label} | ${reqs.length}${miss ? ` (없음 ${miss})` : ""} | ${g((x) => x.total)} | ${g((x) => x.system)} | ${g((x) => x.shared.reduce((a, b) => a + b, 0))} | ${g((x) => x.parts.card)} | ${g((x) => x.parts.attachment + x.parts.file)} | ${g((x) => x.parts.known)} | ${g((x) => x.parts.kbSource)} | ${g((x) => x.parts.guide)} | ${g((x) => x.parts.rest)} | ${g((x) => x.cache.before)} | ${g((x) => x.cache.after)} |`);
   };
   const head = "| 요청 | 건수 | 전체 | 시스템 | 공유 ①②③ | 카드 | 첨부 | known | 요청 안 근거 조각 | 지침 | 나머지 | 캐시 앞 | 캐시 뒤 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|";
-  const features = ["assist.improve", "assist.discover", "assist.reflect", "assist.followup", "chat", "outline", "draft"];
+  const features = ["assist.improve", "assist.discover", "assist.reflect", "assist.followup", "chat", "outline", "draft", "block"];
   for (const mg of [false, true]) {
     const cs = r.cards.filter((c) => c.mg === mg);
     if (!cs.length) continue;
@@ -172,6 +175,7 @@ async function child() {
   const [{ ctx, drain }, { ctxDb, ctxStore, ctxRealFrom }] = await Promise.all([stub("state.mjs"), stub("db.mjs")]);
   const cardsA = await R("app/(app)/cards/actions.ts");
   const outlineA = await R("app/(app)/reports/cards/outline-actions.ts");
+  const editA = await R("app/(app)/reports/cards/edit-actions.ts");
   const db = ctxDb();
   const short = (s: unknown) => (typeof s === "string" ? s.slice(0, 300) : s == null ? null : String(s).slice(0, 300));
   const strip = (row: Record<string, unknown> | null) => (row ? { ...row, confirmed_at: null, confirmed_by: null } : null);
@@ -204,7 +208,7 @@ async function child() {
       const lens = content.filter((b) => b.type === "text").map((b) => (b.text ?? "").length);
       // 이 요청의 공유 덩이 = 길이가 요청 앞 블록과 같은 sharedTexts 기록(없으면 0개 — 지표·블록 요청)
       const rec = [...shared].reverse().find((s) => s.blocks.length && s.blocks.length < lens.length && s.blocks.every((n, i) => n === lens[i]));
-      return { model: c.params.model, max_tokens: c.params.max_tokens, effort: c.params.effort, ...measureRequest(c.params, { sharedCount: rec ? rec.blocks.length : 0, guides, block: o.block }), layers: rec ?? null };
+      return { model: c.params.model, max_tokens: c.params.max_tokens, effort: c.params.effort, hash: createHash("sha256").update(JSON.stringify(c.params)).digest("hex").slice(0, 16), ...measureRequest(c.params, { sharedCount: rec ? rec.blocks.length : 0, guides, block: o.block }), layers: rec ?? null };
     });
     console.log(`[ctx] ${tag} 요청 ${requests.length}${requests[0] ? ` · ${requests[0].total}자` : ""}${error ? ` · 오류 ${error.slice(0, 80)}` : !requests.length ? ` · ${(jobs[0] ?? message ?? "").slice(0, 80)}` : ""}`);
     return { ms: Date.now() - t0, message, jobs, error, requests };
@@ -235,6 +239,10 @@ async function child() {
       ctxStore.own("card_report_drafts", id, strip(real));
       out.actions.draft = await act(`${id}/draft`, () => outlineA.approveReportOutline(uid));
     } else out.actions.draft = { ms: 0, message: null, jobs: [], error: null, skipped: "운영 구성안 없음", requests: [] };
+    if (real?.spec) {
+      ctxStore.own("card_report_drafts", id, strip(real));
+      out.actions.block = await act(`${id}/block`, () => editA.runDraftBlockEdit(uid, { blockIndex: 0, kind: "edit", request: BLOCK_REQUEST, quote: "", version: real.updated_at }), { block: true });
+    } else out.actions.block = { ms: 0, message: null, jobs: [], error: null, skipped: "운영 초안 없음", requests: [] };
     cards.push(out);
   }
 
