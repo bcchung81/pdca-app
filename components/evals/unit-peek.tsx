@@ -7,7 +7,7 @@ const LIMITS = { pagesMax: PAGES_MAX, guideMax: GUIDE_MAX, titleMax: TITLE_MAX }
 
 /**
  * 「지표 설정」 옆 창(지표 초안 작업대 ?unit=1): 지표정의·평가방법·배점·쪽 근거(읽기) → 쪽수·평가내용별 사업명 양식 → 평가내용·착안사항 목록.
- * 지침은 「지표 작성 지침」 창(?guide=1), 자료 파일은 재료 열에서 다룸 — 여기 양식은 쪽수·사업명만 보냄(saveUnitSettings가 지침을 건드리지 않음).
+ * 지침은 「지표 작성 지침」 창(?guide=1), 자료 파일은 「자료」 창(?files=1)에서 다룸 — 여기 양식은 쪽수·사업명만 보냄(saveUnitSettings가 지침을 건드리지 않음).
  * 쓰기 양식은 평가담당·관리자(canManage)만, 성과관리팀은 보기만
  */
 export function UnitPeek({ unit, kindName, canManage, closeHref }: { unit: UnitSettingsView; kindName: string; canManage: boolean; closeHref: string }) {

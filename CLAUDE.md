@@ -266,7 +266,7 @@ Node 24가 TypeScript를 빌드 없이 바로 실행합니다(`"type": "module"`
 - **트랙 간 화면 통일**: 같은 화면은 같은 틀·부품·모양이고 달라지는 것은 데이터와 문구뿐 — 개수·트랙으로 부품 모양을 갈아끼우거나 트랙마다 화면 구현을 따로 두지 않음(`트랙 === …` 분기는 데이터·문구에만). 칩 이름은 `lib/tracks/board-units.ts`에서만, 평가단위 id 정렬은 `compareUnitId`(`localeCompare` 금지). 선택지 많은 필터는 칩 줄로 펼치지 않음. 화면을 바꾸면 `pdca_track` 쿠키를 바꿔 두 트랙을 캡처로 확인
 - **화면 틀**: 한 줄 머리 56px(`<Screen header={<PageHeader title="…">…</PageHeader>}>`), **머리 아래 부제는 두지 않음**. 통계는 `StatPanel`(범례 라벨은 e2e가 글자로 찾음), 현황 `/dashboard`는 스크롤 없는 한 화면
 - **부서 화면 보기**: 성과관리팀·관리자가 `/my…`를 `?team=<id>`로 열면 읽기 전용(`lib/auth/scope.ts deptScope`) — 카드 전체 페이지·`/reports/cards/<uid>`·`/reports/<id>`도 이어받고 **`?team=`이 있으면 팀을 못 찾아도 읽기 전용**, AI 입력줄·드래그 도구줄을 안 그림. 서버 쓰기 액션은 Referer가 부서 화면 보기(`isPreviewUrl`)면 거절(`previewWriteBlocked`) — 새 쓰기 액션도 맨 앞에서 부름
-- 상세 화면의 목록 이동은 머리 오른쪽 위 목록 아이콘, 상세 링크는 `from`을 넘김(`lib/nav/return-to.ts` `withReturn`·`returnTarget`, 앱 안 경로만). 전체 보기는 `isFullView`
+- 상세 화면의 목록 이동은 머리 오른쪽 위 목록 아이콘, 상세 링크는 `from`을 넘김(`lib/nav/return-to.ts` `withReturn`·`returnTarget`, 앱 안 경로만). 전체 보기는 `isFullView`(카드 전체 페이지·과제별 초안·평가구분 지표 작업대)
 - 파일 올리기는 `components/ui/file-drop.tsx`(서명 업로드, Vercel 4.5MB 한도 회피). URL에는 `cards.uid`, 원본 그림은 비공개 버킷 `card-originals`(서명 URL). `public/`에 기관 자료를 두지 않음
 - 글자 넘침 방지(`min-width: 0`, `table-layout: fixed`, `word-break: keep-all`). `#0080C0`는 글자에 쓰지 않음(링크 `#00699E`). `useEffect(() => el.scrollIntoView())`처럼 값을 돌려주면 React가 정리 함수로 불러 깨짐 — 효과 본문은 중괄호로
 

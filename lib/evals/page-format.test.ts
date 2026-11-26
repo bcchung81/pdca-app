@@ -115,11 +115,19 @@ test("판형 용지 216×303 → 개조식 원고 → 다시 읽기: 용지 216�
   assert.deepEqual([only.width, only.height, only.top + only.header], [216, 303, KCA_GONGMUN.margins.top]);
 });
 
-test("판형 용지가 없거나 A4면 개조식 원고 바이트가 지금과 같음(경영관리·주요사업 기본 경로·A4 판형)", async () => {
+// 압축 파일 바이트에는 만든 시각(2초 단위)이 들어가 두 번 만들 때 시각 경계를 넘으면 달라짐 — 압축을 푼 항목 이름·내용으로 비교
+async function zipEntries(bytes: Uint8Array): Promise<[string, string][]> {
+  const zip = await JSZip.loadAsync(bytes);
+  const names = Object.keys(zip.files).sort();
+  return Promise.all(names.map(async (n): Promise<[string, string]> => [n, Buffer.from(await zip.files[n].async("uint8array")).toString("base64")]));
+}
+
+test("판형 용지가 없거나 A4면 개조식 원고 내용이 지금과 같음(경영관리·주요사업 기본 경로·A4 판형)", async () => {
   const md = "# 더미 제목\n\n□ 더미 항목\n\n ㅇ 더미 사업을 운영함\n";
-  const base = (await draftToKcaHwpx(md)).bytes;
-  assert.deepEqual((await draftToKcaHwpx(md, gongmunOverride({}))).bytes, base);
-  assert.deepEqual((await draftToKcaHwpx(md, gongmunOverride({ paper: { name: "A4", widthMm: 210, heightMm: 297 } }))).bytes, base);
+  const hwpx = async (o?: Parameters<typeof draftToKcaHwpx>[1]) => zipEntries((await draftToKcaHwpx(md, o)).bytes);
+  const base = await hwpx();
+  assert.deepEqual(await hwpx(gongmunOverride({})), base);
+  assert.deepEqual(await hwpx(gongmunOverride({ paper: { name: "A4", widthMm: 210, heightMm: 297 } })), base);
   const withBody = { margins: { top: 15, bottom: 15, left: 20, right: 20 }, body: { pt: 14 } };
-  assert.deepEqual((await draftToKcaHwpx(md, gongmunOverride({ ...withBody, paper: { widthMm: 210, heightMm: 297 } }))).bytes, (await draftToKcaHwpx(md, gongmunOverride(withBody))).bytes);
+  assert.deepEqual(await hwpx(gongmunOverride({ ...withBody, paper: { widthMm: 210, heightMm: 297 } })), await hwpx(gongmunOverride(withBody)));
 });

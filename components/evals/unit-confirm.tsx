@@ -8,7 +8,8 @@ import { T } from "../ui/kit";
 
 /**
  * 지표 초안 확정·풀기 단추(평가담당·관리자 — 서버가 다시 막음). 확정하면 초안·구성안·자료 파일을 누구도 고치지 못하고(관리자도), 풀면 다시 고칠 수 있습니다.
- * 단추를 그릴지는 서버 화면이 unitUiState로 정함(canConfirm·canUnlock) — 여기서는 누르면 확인 창 → 액션 → 화면 새로 고침
+ * 단추를 그릴지는 서버 화면이 unitUiState로 정함(canConfirm·canUnlock) — 여기서는 누르면 확인 창 → 액션 → 화면 새로 고침.
+ * 자리는 작업대 도구줄 끝(한 줄 — 거절 글은 단추 앞에 줄여 보이고 전문은 title)
  */
 export function UnitConfirm({ unitId, mode }: { unitId: string; mode: "confirm" | "unlock" }) {
   const router = useRouter();
@@ -28,7 +29,12 @@ export function UnitConfirm({ unitId, mode }: { unitId: string; mode: "confirm" 
     });
   };
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
+    <div className="flex min-w-0 items-center gap-2">
+      {msg && (
+        <p role="alert" title={msg} className="max-w-64 truncate text-xs text-error">
+          {msg}
+        </p>
+      )}
       <button
         type="button"
         disabled={pending}
@@ -46,11 +52,6 @@ export function UnitConfirm({ unitId, mode }: { unitId: string; mode: "confirm" 
       >
         {pending ? "처리 중…" : on ? "이 지표 확정" : "확정 풀기"}
       </button>
-      {msg && (
-        <p role="alert" className="text-xs leading-5 break-keep text-error">
-          {msg}
-        </p>
-      )}
       {dialog}
     </div>
   );

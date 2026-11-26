@@ -1,4 +1,4 @@
-// 지표 초안 화면·내려받기의 순수 부분 — 읽기 전용 판정·초안 상태·분량 한 줄·더보기 메뉴·근거 재료·한글 내려받기 왕복(판형 없음/있음)·카드 내려받기 주소 불변.
+// 지표 초안 화면·내려받기의 순수 부분 — 읽기 전용 판정·초안 상태·분량 한 줄·옆 창 주소·머리 단추·더보기 메뉴·근거 재료·한글 내려받기 왕복(판형 없음/있음)·카드 내려받기 주소 불변.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -13,7 +13,7 @@ import type { Block } from "../../../../lib/reports/blocks.ts";
 import { sectionMarkdown } from "../../../../lib/reports/section-md.ts";
 import type { ReportSectionSpec } from "../../../../lib/reports/section.ts";
 import { matchCardHref } from "../settings/match-model.ts";
-import { CONFIRMED_NOTE, VIEWER_NOTE, draftStateOf, sourceFilesOfUnit, unitMenuOf, unitPeekHrefs, unitPeekOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
+import { CONFIRMED_NOTE, VIEWER_NOTE, draftStateOf, sourceFilesOfUnit, unitHeadButtons, unitMenuOf, unitPeekHrefs, unitPeekOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const block = (b: Partial<Block> & Pick<Block, "kind">): Block => ({ label: "", title: "", variant: "", text: "", items: [], cells: [], rows: [], series: [], badge: "", ...b });
@@ -65,29 +65,28 @@ test("분량 한 줄: 배정 쪽 기준(어림 / 배정), 판형이 있으면 �
   assert.match(withFmt?.title ?? "", /2026-11-01/);
 });
 
-test("더보기 메뉴: 개조식 원고가 첫째, 화면 그대로(dom)는 판이 있을 때 둘째 — 지표 열쇠·실패 대체는 개조식, 카드 보기·보고서·사업 조판 항목은 없음", () => {
+test("더보기 메뉴: 개조식 원고가 첫째, 화면 그대로(dom)는 판이 있을 때 둘째 — 지표 열쇠·실패 대체는 개조식, 카드 보기·보고서·사업 조판 항목은 없음, 머리 단추와 겹치는 지침·과제 매칭은 없고 지표 설정만", () => {
   const m = unitMenuOf({ unitId: "SG-3", hasSpec: true, version: "2026-11-23T00:00:00Z", hrefs: unitPeekHrefs("SG-3", null) });
-  assert.deepEqual(m.map((x) => x.label), ["HWPX(개조식)", "HWPX(화면 그대로)", "지표 작성 지침 보기", "지표 설정", "과제 매칭", "글꼴 안내"]);
-  assert.equal(m[2].href, "/evals/SG-3?guide=1");
-  assert.equal(m[3].href, "/evals/SG-3?unit=1", "지표 설정은 같은 작업대 옆 창");
-  assert.equal(m[3].hint, "쪽수·사업명·평가 기준");
-  assert.equal(m[4].href, "/evals/SG-3?match=1", "과제 매칭도 같은 작업대 옆 창(재료 열이 숨는 좁은 폭에서도 닿게)");
+  assert.deepEqual(m.map((x) => x.label), ["HWPX(개조식)", "HWPX(화면 그대로)", "지표 설정", "글꼴 안내"]);
+  assert.equal(m[2].href, "/evals/SG-3?unit=1", "지표 설정은 같은 작업대 옆 창");
+  assert.equal(m[2].hint, "쪽수·사업명·평가 기준");
+  assert.ok(m.every((x) => !/[?&](guide|match|files)=1/.test(x.href)), "지침·과제 매칭·자료 창은 머리 단추에만");
   assert.ok(m.every((x) => !x.href.startsWith("/evals/settings")), "작업대를 떠나 설정으로 가는 항목 없음");
   assert.equal(m[0].href, "/evals/SG-3/hwpx");
   assert.equal(m[0].download, true);
   assert.equal(m[1].dom?.uid, "unit:SG-3");
   assert.equal(m[1].dom?.limitMm, null);
   assert.equal(m[1].dom?.fallback.href, "/evals/SG-3/hwpx");
-  const h = { guide: "/g", unit: "/u", match: "/m" };
-  assert.deepEqual(unitMenuOf({ unitId: "SG-3", hasSpec: false, version: null, hrefs: h }).map((x) => x.label), ["지표 작성 지침 보기", "지표 설정", "과제 매칭", "글꼴 안내"]);
-  assert.deepEqual(unitMenuOf({ unitId: "SG-3", hasSpec: true, version: null, hrefs: h }).map((x) => x.label), ["HWPX(개조식)", "지표 작성 지침 보기", "지표 설정", "과제 매칭", "글꼴 안내"], "초안 판이 없으면 화면 그대로 항목 없음");
+  const h = { unit: "/u" };
+  assert.deepEqual(unitMenuOf({ unitId: "SG-3", hasSpec: false, version: null, hrefs: h }).map((x) => x.label), ["지표 설정", "글꼴 안내"]);
+  assert.deepEqual(unitMenuOf({ unitId: "SG-3", hasSpec: true, version: null, hrefs: h }).map((x) => x.label), ["HWPX(개조식)", "지표 설정", "글꼴 안내"], "초안 판이 없으면 화면 그대로 항목 없음");
 });
 
-test("작업대 옆 창 주소: 지침·지표 설정·과제 매칭·닫기 모두 같은 화면 /evals/<지표>, 돌아갈 주소(from)는 열 때·닫을 때 모두 이어 둠(앱 밖 주소는 버림)", () => {
-  assert.deepEqual(unitPeekHrefs("SG-3", null), { guide: "/evals/SG-3?guide=1", unit: "/evals/SG-3?unit=1", match: "/evals/SG-3?match=1", close: "/evals/SG-3" });
+test("작업대 옆 창 주소: 지침·지표 설정·과제 매칭·자료·닫기 모두 같은 화면 /evals/<지표>, 돌아갈 주소(from)는 열 때·닫을 때 모두 이어 둠(앱 밖 주소는 버림)", () => {
+  assert.deepEqual(unitPeekHrefs("SG-3", null), { guide: "/evals/SG-3?guide=1", unit: "/evals/SG-3?unit=1", match: "/evals/SG-3?match=1", files: "/evals/SG-3?files=1", close: "/evals/SG-3" });
   const f = "from=%2Fevals%3Fx%3D1";
-  assert.deepEqual(unitPeekHrefs("SG-3", "/evals?x=1"), { guide: `/evals/SG-3?guide=1&${f}`, unit: `/evals/SG-3?unit=1&${f}`, match: `/evals/SG-3?match=1&${f}`, close: `/evals/SG-3?${f}` });
-  assert.deepEqual(unitPeekHrefs("CE-5", "//evil.example"), { guide: "/evals/CE-5?guide=1", unit: "/evals/CE-5?unit=1", match: "/evals/CE-5?match=1", close: "/evals/CE-5" });
+  assert.deepEqual(unitPeekHrefs("SG-3", "/evals?x=1"), { guide: `/evals/SG-3?guide=1&${f}`, unit: `/evals/SG-3?unit=1&${f}`, match: `/evals/SG-3?match=1&${f}`, files: `/evals/SG-3?files=1&${f}`, close: `/evals/SG-3?${f}` });
+  assert.deepEqual(unitPeekHrefs("CE-5", "//evil.example"), { guide: "/evals/CE-5?guide=1", unit: "/evals/CE-5?unit=1", match: "/evals/CE-5?match=1", files: "/evals/CE-5?files=1", close: "/evals/CE-5" });
   // 과제원장 보기·닫기: 매칭 창 주소에 card만 넣고 뺌 — 작업대·from 그대로
   const uid = "0b6f1c2e-1111-4a2b-9c3d-123456789abc";
   const withCard = matchCardHref(unitPeekHrefs("SG-3", "/evals?x=1").match, uid);
@@ -100,15 +99,36 @@ test("작업대 옆 창 주소: 지침·지표 설정·과제 매칭·닫기 모
   }
 });
 
-test("열 옆 창: 한 번에 하나 — 지침 > 지표 설정 > 과제 매칭, 값이 1일 때만", () => {
+test("열 옆 창: 한 번에 하나 — 지침 > 지표 설정 > 과제 매칭 > 자료, 값이 1일 때만", () => {
   assert.equal(unitPeekOf({}), null);
   assert.equal(unitPeekOf({ guide: "1" }), "guide");
   assert.equal(unitPeekOf({ unit: "1" }), "unit");
   assert.equal(unitPeekOf({ match: "1", card: "x" }), "match");
-  assert.equal(unitPeekOf({ guide: "1", unit: "1", match: "1" }), "guide");
+  assert.equal(unitPeekOf({ files: "1" }), "files");
+  assert.equal(unitPeekOf({ guide: "1", unit: "1", match: "1", files: "1" }), "guide");
   assert.equal(unitPeekOf({ unit: "1", match: "1" }), "unit");
+  assert.equal(unitPeekOf({ match: "1", files: "1" }), "match");
   assert.equal(unitPeekOf({ unit: ["1", "0"] }), "unit");
-  assert.equal(unitPeekOf({ guide: "0", unit: "yes", match: "" }), null);
+  assert.equal(unitPeekOf({ guide: "0", unit: "yes", match: "", files: "true" }), null);
+});
+
+test("머리 옆 창 단추: 지침 · 과제 매칭 N · 자료 N 순서, 열린 창의 단추만 눌린 모양이고 누르면 닫기(작업대 그대로·from 유지), 지표 설정 창이 열려도 셋 다 열기", () => {
+  const hrefs = unitPeekHrefs("SG-3", "/evals?x=1");
+  const closed = unitHeadButtons({ hrefs, peek: null, matched: 2, files: 5 });
+  assert.deepEqual(closed.map((b) => [b.key, b.label, b.count, b.on]), [["guide", "지침", null, false], ["match", "과제 매칭", 2, false], ["files", "자료", 5, false]]);
+  assert.deepEqual(closed.map((b) => b.href), [hrefs.guide, hrefs.match, hrefs.files]);
+  assert.match(closed[0].title, /^지표 작성 지침 — /);
+  assert.match(closed[1].title, /확정한 과제의 원장만 재료로 들어감/);
+  for (const peek of ["guide", "match", "files"] as const) {
+    const bs = unitHeadButtons({ hrefs, peek, matched: 0, files: 0 });
+    assert.deepEqual(bs.filter((b) => b.on).map((b) => b.key), [peek], peek);
+    const on = bs.find((b) => b.on)!;
+    assert.equal(on.href, hrefs.close, `${peek} — 열린 창 단추는 닫기`);
+    assert.match(on.title, /창 닫기$/);
+    for (const b of bs.filter((x) => !x.on)) assert.equal(b.href, hrefs[b.key], `${peek} 열림 — ${b.key}는 그 창 열기`);
+  }
+  const unitOpen = unitHeadButtons({ hrefs, peek: "unit", matched: 0, files: 0 });
+  assert.ok(unitOpen.every((b) => !b.on && b.href === hrefs[b.key]), "지표 설정 창(더보기)이 열려 있어도 머리 단추는 각자 열기");
 });
 
 test("한글 내려받기 주소: 카드(uuid)는 예전 /reports/cards/<uid>/… 그대로, 지표 열쇠는 /evals/<id>/…, 지표 꼴이 아닌 열쇠는 카드 쪽(전과 같음)", () => {

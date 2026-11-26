@@ -144,7 +144,7 @@ export function DraftCompose(props: {
   const router = useRouter();
   const { sel, busy, thread } = props;
   const hasBiz = sel.biz.length > 0;
-  // 평가구분 지표(unit:<지표 id>): 글만 지표 말로, 요청 칸 📎·끌어 놓기는 그리지 않음(카드 자료 올리기라 지표엔 안 맞음 — 지표 파일은 왼쪽 재료 열에서 올림)
+  // 평가구분 지표(unit:<지표 id>): 글만 지표 말로, 요청 칸 📎·끌어 놓기는 그리지 않음(카드 자료 올리기라 지표엔 안 맞음 — 지표 파일은 작업대 「자료」 창에서 올림)
   const isUnit = isUnitKey(props.uid);
   // 기본 요청 종류: 구성안대로 쓴 초안이 있으면 「고치기」(자료 반영 고치기), 구성안이 있으면 「집필」, 없으면 「구성안」.
   // 기본이 바뀌면(구성안·초안이 새로 생기면 — 만들기 뒤 새로 고침) 기본을 따르던 요청 종류를 새 기본으로 옮김

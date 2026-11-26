@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { FilesPeek } from "../../../../components/evals/files-peek";
 import { GuideView } from "../../../../components/evals/guide-view";
 import { MatchPeek } from "../../../../components/evals/match-peek";
 import { UnitGuideForm } from "../../../../components/evals/settings-forms";
 import { UnitConfirm } from "../../../../components/evals/unit-confirm";
+import { PeekChip, UnitHeadLinks } from "../../../../components/evals/unit-head";
 import { UnitPeek } from "../../../../components/evals/unit-peek";
-import { UnitSide } from "../../../../components/evals/unit-side";
 import { DraftWorkspace } from "../../../../components/reports/draft-workspace";
 import { ReportFontNotice } from "../../../../components/reports/report-font-status";
 import { Empty, PageHeader, Peek, Screen, Tag } from "../../../../components/ui/kit";
@@ -16,9 +17,10 @@ import { EVAL_YEAR, evalKindOfUnit, isEvalUnitId } from "../../../../lib/evals/k
 import { loadEvalMaterialItems, loadStoredMatches } from "../settings/data.ts";
 import { ledgerChars, materialMeter } from "../settings/match-model.ts";
 import { materialSizes } from "../../../../lib/evals/files.ts";
-import { confirmedLedgers, evCardJson, missingLedgers } from "../../../../lib/evals/unit-card.ts";
+import { confirmedLedgers, evCardJson } from "../../../../lib/evals/unit-card.ts";
 import { GUIDE_MAX, PAGES_MAX, TITLE_MAX, loadKindSettings, loadUnitSettings } from "../../../../lib/evals/settings.ts";
 import { unitKey } from "../../../../lib/evals/subject.ts";
+import { fmtDateTime } from "../../../../lib/format.ts";
 import { returnTarget, safeReturn, withReturn } from "../../../../lib/nav/return-to.ts";
 import { blockShapeCode, shapeMenu, shapeRules } from "../../../../lib/reports/block-shape.ts";
 import { planMatch, readComposition } from "../../../../lib/reports/composition.ts";
@@ -29,7 +31,7 @@ import { createClient } from "../../../../lib/supabase/server.ts";
 import { checkNeedsOf, outlineDataOf, threadOf } from "../../reports/cards/[uid]/derive.ts";
 import { ReportCardPreview } from "../../reports/cards/[uid]/report-card-preview";
 import { ReportToolbar } from "../../reports/cards/[uid]/report-card-toolbar";
-import { CONFIRMED_NOTE, sourceFilesOfUnit, unitMenuOf, unitPeekHrefs, unitPeekOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
+import { CONFIRMED_NOTE, sourceFilesOfUnit, unitHeadButtons, unitMenuOf, unitPeekHrefs, unitPeekOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
 import { loadUnitChanges } from "../prepare-unit.ts";
 import { loadMatchedLedgers, loadSentChars, loadUnitDraft, loadUnitEdits, loadUnitBuild, loadUnitLens } from "./load.ts";
 
@@ -38,11 +40,14 @@ export const metadata: Metadata = { title: "지표 초안 · 경평AI비서" };
 export const maxDuration = 800;
 
 /**
- * 평가구분 지표 초안(기관장평가·동반성장). 왼쪽 재료 열(확정 매칭 과제·재료 크기·자료 파일) + 가운데 보고서 미리보기 + 오른쪽 「AI 초안」 대화는
+ * 평가구분 지표 초안(기관장평가·동반성장) — 경평 초안 과제별 초안과 같은 틀(전체 보기 — lib/full-view.ts): 보고서 미리보기 + 오른쪽 「AI 초안」 대화는
  * 카드 초안 작업 공간(components/reports/draft-workspace.tsx)을 그대로 쓰고 주체 열쇠만 `unit:<지표 id>`로 넘깁니다(lib/evals/subject.ts — 서버 액션이 지표 갈래로 처리).
+ * 지표 몫은 작업 공간의 자리에만: 머리 단추 자리(actions)에 지침·과제 매칭 N·자료 N(unitHeadButtons), 도구줄에 「집필 뒤 재료가 바뀜」·재료 크기(80% 넘을 때만) 경고 칩,
+ * 도구줄 끝(toolbarEnd)에 이 지표 확정·확정 풀기.
  * 게이트: 보기 requireEvalReader(평가담당·성과관리팀·관리자), 쓰기 도구는 평가담당·관리자이고 확정 전일 때만(unitUiState — 서버 액션이 다시 막음).
- * 옆 창 셋은 같은 화면 위에 겹침(한 번에 하나 — unitPeekOf, 주소 unitPeekHrefs): 지표 작성 지침(?guide=1 — 평가담당·관리자는 바로 고침),
- * 지표 설정(?unit=1 — 쪽수·사업명·평가 기준), 과제 매칭(?match=1[&card=<uid>] — 열 때만 원장을 읽음). 화면을 떠나지 않아 적던 요청·고른 근거가 남음.
+ * 옆 창 넷은 같은 화면 위에 겹침(한 번에 하나 — unitPeekOf, 주소 unitPeekHrefs): 지표 작성 지침(?guide=1 — 평가담당·관리자는 바로 고침),
+ * 지표 설정(?unit=1 — 쪽수·사업명·평가 기준, 더보기 메뉴), 과제 매칭(?match=1[&card=<uid>] — 열 때만 원장을 읽음), 자료(?files=1 — 자료 파일 관리·재료 크기).
+ * 근거 고르기는 작업 공간의 「근거 자료」 창(경평 초안과 같음). 화면을 떠나지 않아 적던 요청·고른 근거가 남음.
  * 지표에 없는 기능(카드 보기·보고서·사업 조판·주요사업 초안 참고·전년 절·부서 화면 보기)의 단추는 그리지 않음.
  */
 export default async function EvalUnitPage({ params, searchParams }: { params: Promise<{ unit: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -74,7 +79,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   if (!unit) notFound();
   const fmt = kindView?.pageFormat ?? null;
 
-  // 확정 매칭 원장(금기 4 — 원장 JSON만): 재료 열의 과제 목록·재료 크기·PDCA 뼈대·올해 실적 결손에 씀
+  // 확정 매칭 원장(금기 4 — 원장 JSON만): 머리 「과제 매칭 N」·재료 크기·PDCA 뼈대·올해 실적 결손에 씀
   const matches = storedAll[unitId] ?? [];
   const matchRows = matches.map((m) => ({ card_id: m.cardId, eval_no: m.evalNo, status: m.status }));
   const ledgerRows = await loadMatchedLedgers(supabase, matches);
@@ -112,6 +117,9 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const meter = materialMeter(sizes[unitId], ledgers.reduce((n, l) => n + ledgerChars(l.data), 0));
   const volume = volumeLine(spec, unit.pages, fmt);
   const label = unit.officialNo ?? unit.id;
+  const fileUnit = { id: unit.id, name: unit.name, itemMode: unit.itemMode, evalNos: unit.evals.map((e) => ({ no: e.no, label: `평가내용 ${e.no} · ${unit.itemNotes[String(e.no)]?.title || e.title}` })) };
+  const heads = unitHeadButtons({ hrefs, peek, matched: ledgers.length, files: materials.items.filter((m) => m.unitId === null || m.unitId === unitId).length });
+  const meterPct = Math.round(meter.ratio * 100);
 
   // 앞뒤 지표(‹ ›): 같은 평가구분 안 설정 순서
   const at = units.findIndex((u) => u.id === unitId);
@@ -121,24 +129,6 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
 
   return (
     <div className="flex min-h-0 min-w-0 grow">
-      <UnitSide
-        kind={kind}
-        unit={{ id: unit.id, name: unit.name, itemMode: unit.itemMode, evalNos: unit.evals.map((e) => ({ no: e.no, label: `평가내용 ${e.no} · ${unit.itemNotes[String(e.no)]?.title || e.title}` })) }}
-        note={ui.note}
-        confirmedAt={draft?.confirmed_at ?? null}
-        volume={volume}
-        changed={changed}
-        guideHref={hrefs.guide}
-        unitHref={hrefs.unit}
-        matches={ledgers.map((l) => ({ id: l.id, uid: l.uid, taskNo: l.taskNo, title: l.title, team: l.team, evalNos: l.evalNos }))}
-        missing={missingLedgers(matchRows, ledgerRows).length}
-        matchHref={hrefs.match}
-        meter={meter}
-        items={materials.items}
-        canEdit={ui.canWrite}
-        canManage={canManage}
-        action={ui.canConfirm ? <UnitConfirm unitId={unitId} mode="confirm" /> : ui.canUnlock ? <UnitConfirm unitId={unitId} mode="unlock" /> : null}
-      />
       <DraftWorkspace
         key={key}
         uid={key}
@@ -151,6 +141,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
         prev={sib(units[at - 1])}
         next={sib(units[at + 1])}
         menu={unitMenuOf({ unitId, hasSpec: Boolean(spec), version, hrefs })}
+        actions={<UnitHeadLinks buttons={heads} />}
         canWrite={ui.canWrite}
         locked={false}
         hasSpec={Boolean(spec)}
@@ -166,11 +157,25 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
                 {volume.text}
               </Tag>
             )}
-            {confirmed && <Tag tone="solid">확정</Tag>}
+            {changed.length > 0 && (
+              <PeekChip href={hrefs.files} title={`${changed.join("\n")}\n— 눌러서 자료 창 열기`}>
+                집필 뒤 재료가 바뀜 {changed.length}
+              </PeekChip>
+            )}
+            {meter.level !== "ok" && (
+              <PeekChip href={hrefs.files} title={meter.level === "over" ? "재료가 요청 입력 상한을 넘어 이대로는 집필을 멈춥니다 — 눌러서 자료 창에서 큰 파일을 빼거나 확정 과제를 줄여 주세요" : "재료 크기가 상한의 80%를 넘었습니다 — 눌러서 자료 창 열기"}>
+                재료 크기 {meterPct}%
+              </PeekChip>
+            )}
+            {confirmed && (
+              <Tag tone="solid" title={draft?.confirmed_at ? `확정 ${fmtDateTime(draft.confirmed_at)}` : undefined}>
+                확정
+              </Tag>
+            )}
             {!canManage && <Tag title="평가담당·관리자만 고칠 수 있습니다">보기 전용</Tag>}
           </>
         }
-        toolbarEnd={null}
+        toolbarEnd={ui.canConfirm ? <UnitConfirm unitId={unitId} mode="confirm" /> : ui.canUnlock ? <UnitConfirm unitId={unitId} mode="unlock" /> : null}
         preview={<ReportCardPreview spec={spec} unknown={unknown} weak={needs.weakSentences} canWrite={ui.canWrite} hasOutline={Boolean(composition)} broken={brokenSpec} unit />}
         outline={outline}
         match={composition ? planMatch(composition, spec?.blocks ?? []) : []}
@@ -212,6 +217,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
           sizeRows={materials.sizeRows}
         />
       )}
+      {peek === "files" && <FilesPeek kind={kind} label={label} unit={fileUnit} items={materials.items} meter={meter} changed={changed} canEdit={ui.canWrite} note={ui.note} closeHref={hrefs.close} />}
     </div>
   );
 }

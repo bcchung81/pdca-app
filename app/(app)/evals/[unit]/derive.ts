@@ -1,4 +1,4 @@
-// 지표 초안 화면·목록의 파생 값(순수 — 조회는 load.ts, 그리기는 page.tsx·components/evals/unit-*.tsx). 읽기 전용 판정·상태 표지·분량 한 줄·더보기 메뉴.
+// 지표 초안 화면·목록의 파생 값(순수 — 조회는 load.ts, 그리기는 page.tsx·components/evals/*.tsx). 읽기 전용 판정·상태 표지·분량 한 줄·옆 창 주소·머리 단추·더보기 메뉴.
 // 입출력·server-only 없음(시험이 import) — 카드 초안 화면(app/(app)/reports/cards/[uid]/derive.ts)의 지표판.
 
 import type { EvalMaterialItem } from "../../../../components/evals/file-row";
@@ -81,29 +81,67 @@ export interface UnitPeekHrefs {
   unit: string;
   /** 과제 매칭(?match=1) — 과제원장은 matchCardHref(match, uid)로 card만 더함 */
   match: string;
+  /** 자료 — 이 지표·평가구분 공통 자료 파일 관리와 재료 크기(?files=1) */
+  files: string;
   /** 옆 창 닫기(작업대 그대로) */
   close: string;
 }
 
-/** 작업대 옆 창 셋과 닫기 주소 — 모두 같은 화면 /evals/<지표>이고 돌아갈 주소(from, 목록 복귀)를 이어 둠(앱 밖 주소는 버림) */
+/** 작업대 옆 창 넷과 닫기 주소 — 모두 같은 화면 /evals/<지표>이고 돌아갈 주소(from, 목록 복귀)를 이어 둠(앱 밖 주소는 버림) */
 export function unitPeekHrefs(unitId: string, from: string | null): UnitPeekHrefs {
   const base = `/evals/${encodeURIComponent(unitId)}`;
-  return { guide: withReturn(`${base}?guide=1`, from), unit: withReturn(`${base}?unit=1`, from), match: withReturn(`${base}?match=1`, from), close: withReturn(base, from) };
+  return {
+    guide: withReturn(`${base}?guide=1`, from),
+    unit: withReturn(`${base}?unit=1`, from),
+    match: withReturn(`${base}?match=1`, from),
+    files: withReturn(`${base}?files=1`, from),
+    close: withReturn(base, from),
+  };
 }
 
-export type UnitPeek = "guide" | "unit" | "match";
+export type UnitPeek = "guide" | "unit" | "match" | "files";
 
-/** 주소에서 열 옆 창 하나 — 한 번에 하나만, 겹치면 지침 > 지표 설정 > 과제 매칭 */
+/** 주소에서 열 옆 창 하나 — 한 번에 하나만, 겹치면 지침 > 지표 설정 > 과제 매칭 > 자료 */
 export function unitPeekOf(sp: Readonly<Record<string, string | string[] | undefined>>): UnitPeek | null {
   const on = (k: string) => (Array.isArray(sp[k]) ? sp[k][0] : sp[k]) === "1";
-  return on("guide") ? "guide" : on("unit") ? "unit" : on("match") ? "match" : null;
+  return on("guide") ? "guide" : on("unit") ? "unit" : on("match") ? "match" : on("files") ? "files" : null;
+}
+
+/** 머리 옆 창 단추 하나(작업대 머리 「수정 이력」 앞 — components/evals/unit-head.tsx가 그림) */
+export interface UnitHeadButton {
+  key: "guide" | "match" | "files";
+  /** 보이는 이름(아이콘 옆) */
+  label: string;
+  /** 이름 뒤 수(지침은 없음) */
+  count: number | null;
+  /** 누르면 갈 주소 — 이 창이 열려 있으면 닫기(작업대 그대로), 아니면 이 창 열기 */
+  href: string;
+  /** 이 창이 열려 있음(눌린 모양) */
+  on: boolean;
+  title: string;
+}
+
+/**
+ * 머리 옆 창 단추 셋(지침 · 과제 매칭 N · 자료 N) — 모두 주소로 여는 옆 창(한 번에 하나). 열려 있는 창의 단추는 눌린 모양이고 다시 누르면 닫음.
+ * matched = 재료로 들어가는 확정 매칭 과제 수, files = 이 지표 + 평가구분 공통 자료 파일 수
+ */
+export function unitHeadButtons(o: { hrefs: UnitPeekHrefs; peek: UnitPeek | null; matched: number; files: number }): UnitHeadButton[] {
+  const make = (key: UnitHeadButton["key"], label: string, count: number | null, title: string): UnitHeadButton => {
+    const on = o.peek === key;
+    return { key, label, count, href: on ? o.hrefs.close : o.hrefs[key], on, title: on ? `${label} 창 닫기` : title };
+  };
+  return [
+    make("guide", "지침", null, `${UNIT_GUIDE.label} — ${UNIT_GUIDE.help}`),
+    make("match", "과제 매칭", o.matched, `과제 매칭 — 확정 ${o.matched}건, 확정한 과제의 원장만 재료로 들어감`),
+    make("files", "자료", o.files, `자료 — 이 지표·평가구분 공통 자료 파일 ${o.files}개 올리기·고치기와 재료 크기`),
+  ];
 }
 
 /**
  * 머리 더보기 메뉴(지표에 없는 기능 — 카드 보기·보고서·사업 조판 — 은 없음). 기본은 개조식 원고, 둘째가 화면 그대로(dom — 초안 판 version이 있을 때).
- * 화면 그대로가 실패하면 개조식으로 안내.
+ * 화면 그대로가 실패하면 개조식으로 안내. 지침·과제 매칭은 머리 단추(unitHeadButtons)에 있어 메뉴에는 지표 설정만.
  */
-export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: string | null; hrefs: Pick<UnitPeekHrefs, "guide" | "unit" | "match"> }): MenuItem[] {
+export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: string | null; hrefs: Pick<UnitPeekHrefs, "unit"> }): MenuItem[] {
   const hwpx = `/evals/${o.unitId}/hwpx`;
   const gaejo = { href: hwpx, label: "HWPX(개조식)" };
   return [
@@ -111,9 +149,7 @@ export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: strin
     ...(o.hasSpec && o.version
       ? [{ href: hwpx, label: "HWPX(화면 그대로)", hint: "화면 그대로(HWPX) — 미리보기 배치대로 옮김, 여러 쪽은 한글이 나눔", dom: { uid: unitKey(o.unitId), version: o.version, limitMm: null, fallback: gaejo } }]
       : []),
-    { href: o.hrefs.guide, label: `${UNIT_GUIDE.label} 보기`, hint: "이 지표 보고서를 쓰는 방법 — AI의 주 작성 지시" },
     { href: o.hrefs.unit, label: "지표 설정", hint: "쪽수·사업명·평가 기준" },
-    { href: o.hrefs.match, label: "과제 매칭", hint: "확정한 과제의 원장만 재료로 들어감" },
     { href: "/help#report-fonts", label: "글꼴 안내", hint: "화면·한글을 같은 글꼴로 — KoPub 2.0 설치" },
   ];
 }

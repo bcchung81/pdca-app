@@ -215,7 +215,7 @@ test("캡처 계획(full): 검증 통과·4 보기 × 역할·평가담당 계�
   assert.deepEqual([...views].sort(), [...VIEWS].sort(), "네 보기");
   const sgWho = new Set(plan.shots.filter((s: unknown[]) => (s[3] as { track: string }).track === "동반성장").map((s: unknown[]) => s[0]));
   assert.deepEqual([...sgWho].sort(), ["admin", "dept", "evalmgr", "pmo"], "동반성장 보기는 관리자·성과관리팀·평가담당·평가담당 아닌 부서 담당자");
-  for (const p of ["/evals", "/evals?match=SG-902", "/evals/SG-901", "/evals/SG-902?unit=1", "/evals/SG-901?match=1", "/evals/settings"]) assert.ok(plan.shots.some((s: unknown[]) => s[1] === p), p);
+  for (const p of ["/evals", "/evals?match=SG-902", "/evals/SG-901", "/evals/SG-902?unit=1", "/evals/SG-901?match=1", "/evals/SG-901?files=1", "/evals/settings"]) assert.ok(plan.shots.some((s: unknown[]) => s[1] === p), p);
   assert.ok(plan.shots.every((s: unknown[]) => !String(s[1]).includes("tab=")), "옛 설정 탭 주소를 찍지 않음");
   assert.ok(plan.shots.some((s: unknown[]) => s[1] === "/users" && s[0] === "admin"), "「사용자」 평가담당 체크");
   const w = planWrites(plan, "2026-11");

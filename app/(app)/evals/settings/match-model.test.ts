@@ -3,7 +3,6 @@ import test from "node:test";
 import { INPUT_BUDGET } from "../../../../lib/ai/budget.ts";
 import type { UnitSettingsView } from "../../../../lib/evals/settings.ts";
 import { recommendFor } from "./match-recs.ts";
-import { SIDE_WIDE_PX, readSideFold, sideFoldOpen } from "../../../../components/evals/side-fold-state.ts";
 import { type LedgerCardInfo, type Recommendation, type StoredMatch, buildSlots, candidatesOf, confirmedCardIds, isCardUid, ledgerChars, matchCardHref, materialMeter, searchCards, type SearchCard, shownTerms } from "./match-model.ts";
 
 const card = (id: string, taskNo: string, chars = 1000): [string, LedgerCardInfo] => [id, { id, uid: `u-${id}`, taskNo, title: `더미 과제 ${taskNo}`, team: "가나기획팀", chars }];
@@ -127,21 +126,6 @@ test("근거 줄 낱말: 낱말 목록이 없으면 근거 글 괄호 안에서 
 test("근거 줄 낱말: 겹친 낱말 꼴이 아닌 근거(직접 선택 등)·근거 없음은 빈 목록", () => {
   assert.deepEqual(shownTerms({ terms: [], basis: "직접 선택" }), { words: [], rest: 0 });
   assert.deepEqual(shownTerms({ terms: [], basis: null }), { words: [], rest: 0 });
-});
-
-test("재료 열 접힘: 고른 값이 없으면 폭 1680 미만 접힘·이상 펼침, 고른 값이 있으면 폭과 무관", () => {
-  assert.equal(SIDE_WIDE_PX, 1680);
-  assert.equal(sideFoldOpen("auto", 1512), false);
-  assert.equal(sideFoldOpen("auto", 1679), false);
-  assert.equal(sideFoldOpen("auto", 1680), true);
-  assert.equal(sideFoldOpen("open", 1024), true);
-  assert.equal(sideFoldOpen("closed", 2560), false);
-});
-
-test("재료 열 접힘: 저장 값은 open·closed만 받고 나머지는 auto", () => {
-  assert.equal(readSideFold("open"), "open");
-  assert.equal(readSideFold("closed"), "closed");
-  for (const v of [null, undefined, "", "1", "OPEN"]) assert.equal(readSideFold(v), "auto", String(v));
 });
 
 test("후보·검색 줄에 cards.uid가 실린다(과제원장 보기 주소용)", () => {

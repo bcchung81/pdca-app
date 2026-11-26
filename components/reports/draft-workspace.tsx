@@ -134,6 +134,8 @@ export function DraftWorkspace(
     blockCodes?: string[];
     /** 부서 화면 보기(성과관리팀·관리자가 ?team=으로 — 읽기 전용): canWrite는 이미 false, 끌어 고르기 도구줄(「질문」 AI 호출 포함)도 그리지 않고 머리에 표시 */
     deptView?: boolean;
+    /** 머리 단추 자리(목록 아이콘 뒤·「수정 이력」 앞 — 평가구분 지표 작업대의 지침·과제 매칭·자료 옆 창 링크). 안 넘기면 예전과 같음(카드 경평 초안) */
+    actions?: ReactNode;
   },
 ) {
   const [other, setOther] = useState<null | Other>(null);
@@ -386,6 +388,7 @@ export function DraftWorkspace(
         <div className="flex shrink-0 items-center gap-2 max-md:hidden">
           {props.deptView && <span className="shrink-0 text-xs text-muted">부서 화면 보기 · 읽기 전용</span>}
           <ListIconButton href={props.back.href} label={props.back.label} />
+          {props.actions}
           <button
             type="button"
             aria-pressed={paneOpen && side === "history"}
