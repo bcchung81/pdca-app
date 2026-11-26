@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { FileArea } from "../../../../components/evals/file-area";
 import { GuideView } from "../../../../components/evals/guide-view";
 import { MatchTable, type MatchRowView } from "../../../../components/evals/match-table";
-import { KindGuideForm, UnitSettingsForm } from "../../../../components/evals/settings-forms";
+import { KindGuideForm, UnitGuideForm, UnitSettingsForm } from "../../../../components/evals/settings-forms";
 import { SizeMeter } from "../../../../components/evals/size-meter";
 import { SlotList } from "../../../../components/evals/slot-list";
 import type { EvalMaterialItem } from "../../../../components/evals/file-row";
@@ -296,6 +296,40 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
                 <GuideView help={KIND_GUIDE.help} text={kindView.guide} />
               </div>
             )}
+          </Panel>
+          <Panel title={UNIT_GUIDE.label} aside={`지표 ${units.length}개 · 지표마다 따로 적용`}>
+            <div className="flex flex-col">
+              <p className="px-5 pt-4 pb-2 text-xs leading-5 break-keep text-muted max-md:px-4">
+                지표 하나의 보고서를 쓰는 주 작성 지시입니다. 위 공통 지침은 여기에 없는 것만 채웁니다. 줄을 누르면 펼쳐 바로 고칩니다.
+                {!canManage && " 평가담당·관리자만 고칩니다(성과관리팀은 보기만)."}
+              </p>
+              {units.length === 0 ? (
+                <p className="px-5 pb-4 text-sm text-muted max-md:px-4">{EVAL_YEAR}년에 쓰는 지표가 없습니다.</p>
+              ) : (
+                units.map((u) => (
+                  <details key={u.id} className="group border-t border-line">
+                    <summary className="flex min-w-0 cursor-pointer items-center gap-2 px-5 py-2.5 text-sm hover:bg-paper max-md:px-4">
+                      <span aria-hidden className="shrink-0 text-xs text-muted group-open:rotate-90">▸</span>
+                      <span className="w-10 shrink-0 font-mono text-xs text-muted-2">{u.officialNo ?? u.id}</span>
+                      <span className="min-w-0 grow truncate font-medium text-ink" title={u.name}>
+                        {u.name}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2 text-xs text-muted max-md:flex-col max-md:items-end max-md:gap-0">
+                        <span className="font-mono">{u.guide ? `${u.guide.length.toLocaleString("ko-KR")}자` : "없음"}</span>
+                        {u.editedByScreen && u.updatedAt && <span className="max-md:hidden">화면에서 고침 {fmtDateTime(u.updatedAt)}</span>}
+                      </span>
+                    </summary>
+                    {canManage ? (
+                      <UnitGuideForm key={`${u.id}:${u.updatedAt}`} unitId={u.id} label={u.name} guide={u.guide} limits={LIMITS} />
+                    ) : (
+                      <div className="px-5 pb-4 max-md:px-4">
+                        <GuideView help={UNIT_GUIDE.help} text={u.guide} />
+                      </div>
+                    )}
+                  </details>
+                ))
+              )}
+            </div>
           </Panel>
           <Panel title="판형·분량">
             <div className="p-5 max-md:p-4">

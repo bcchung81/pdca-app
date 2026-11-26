@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useId, useState } from "react";
-import { saveKindGuide, saveUnitSettings, type EvalFormState } from "../../app/(app)/evals/settings/actions";
+import { saveKindGuide, saveUnitGuide, saveUnitSettings, type EvalFormState } from "../../app/(app)/evals/settings/actions";
 import { KIND_GUIDE, UNIT_GUIDE, guideCount, guideRows } from "../../lib/evals/guide-view.ts";
 import { T } from "../ui/kit";
 
@@ -89,6 +89,23 @@ export function UnitSettingsForm({
         </fieldset>
       )}
       <GuideField words={UNIT_GUIDE} guide={guide} max={limits.guideMax} minRows={24} />
+      <div className="flex items-center gap-3">
+        <button type="submit" disabled={pending} className={T.btnPrimary}>
+          {pending ? "저장 중…" : "저장"}
+        </button>
+        <Result state={state} />
+      </div>
+    </form>
+  );
+}
+
+/** 평가구분 탭 목록: 지표 하나의 작성 지침(줄을 펼친 자리에서 바로 저장) */
+export function UnitGuideForm({ unitId, label, guide, limits }: { unitId: string; label: string; guide: string | null; limits: SettingsLimits }) {
+  const [state, action, pending] = useActionState<EvalFormState, FormData>(saveUnitGuide, idle);
+  return (
+    <form action={action} className="flex flex-col gap-3 px-5 pb-4 max-md:px-4">
+      <input type="hidden" name="unit" value={unitId} />
+      <GuideField words={{ label: `${label} — ${UNIT_GUIDE.label}`, help: UNIT_GUIDE.help }} guide={guide} max={limits.guideMax} minRows={14} hideLabel />
       <div className="flex items-center gap-3">
         <button type="submit" disabled={pending} className={T.btnPrimary}>
           {pending ? "저장 중…" : "저장"}

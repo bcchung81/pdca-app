@@ -59,6 +59,32 @@ export async function saveUnitSettings(_prev: EvalFormState, formData: FormData)
   return { status: "ok", message: "저장했습니다." };
 }
 
+/** 지표 작성 지침만 저장(평가구분 탭 목록용 — 보내는 칸은 guide·updated_*뿐, 쪽수·사업명은 건드리지 않음) */
+export async function saveUnitGuide(_prev: EvalFormState, formData: FormData): Promise<EvalFormState> {
+  if (await previewWriteBlocked()) return error(PREVIEW_WRITE_MSG);
+  const unitId = str(formData.get("unit"));
+  const kind = evalKindOfUnit(unitId);
+  if (!kind) return error("지표를 찾을 수 없습니다.");
+  const me = await requireEvalManager(kind);
+  if (!me) return error(NO_WRITE);
+
+  const guide = checkGuide(formData.get("guide"));
+  if (!guide.ok) return error(guide.message);
+  const supabase = await createClient();
+  const { data, error: updErr } = await supabase
+    .from("eval_unit_settings")
+    .update({ guide: guide.value, updated_by: me.id, updated_at: new Date().toISOString() })
+    .eq("eval_unit_id", unitId)
+    .eq("year", EVAL_YEAR)
+    .select("eval_unit_id");
+  if (updErr || !data?.length) {
+    console.error("saveUnitGuide", updErr?.code ?? "", updErr?.message ?? "0 rows");
+    return error("저장하지 못했습니다.");
+  }
+  revalidatePath("/evals/settings");
+  return { status: "ok", message: "저장했습니다." };
+}
+
 /** 평가구분 공통 지침 저장(보내는 칸은 guide·updated_*뿐) */
 export async function saveKindGuide(_prev: EvalFormState, formData: FormData): Promise<EvalFormState> {
   if (await previewWriteBlocked()) return error(PREVIEW_WRITE_MSG);
