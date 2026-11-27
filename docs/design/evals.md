@@ -177,7 +177,7 @@ pnpm evals:load <회신.xlsx | 적재.json> [--kind 동반성장] [--overrides <
 
 **크기 검사**: 올릴 때·범위(·종류·AI 제외)를 바꿀 때 저장 전에 영향받는 지표의 요청 크기를 다시 세어, 바꾼 뒤 **100%(`INPUT_BUDGET`)를 넘고 전보다 커지는 지표가 있으면 저장하지 않습니다**(올린 파일은 행·저장소 파일을 지움, 거절 문구·표는 `lib/evals/scope-view.ts overMessage` 하나 — 서버·화면 공용). 80%부터는 저장하되 알림(`near`). 못 세면 막지 않음(마지막 방어는 요청 때 `checkBudget`). 화면은 고르는 동안 `previewEvalMaterialSize`로 「지금 → 바꾼 뒤」 표를 미리 보여 줍니다. 표 줄·등급·막는 지표 판정은 순수 모듈 `lib/evals/size-rows.ts`(`SizeRow`·`sizeLevel`·`blockedRows` — `estimate.ts`가 다시 내보냄).
 
-**재료 크기 계기 = 실제 요청 조립 함수 기준**(`lib/evals/estimate.ts` `estimateUnit`, 읽기는 `app/(app)/evals/estimate-load.ts` `loadKindEstimates`): 따로 식을 두지 않고 `evAssemble`로 조립한 입력을 `mgOutlineAsk`·`mgDraftAsk`(+ 시스템 글)에 넣어 만든 글의 길이를 잽니다. 구성안·집필 중 큰 쪽이 계기 값이고 확정 과제 원장(Q6)을 포함합니다. 집필의 구성안 글은 저장된 승인 구성안(없으면 `PLAN_ALLOWANCE`). 옛 계기(`materialMeter`·`loadSentChars`·`settings/data.ts sizeRows`)는 없앴습니다. 검산 `scripts/eval/est-check.ts`(수동, 운영 DB 읽기만)가 ctx-size가 잰 실제 요청과 견줍니다(구성안 ±600자·집필 1% 또는 2천 자).
+**재료 크기 계기 = 실제 요청 조립 함수 기준**(`lib/evals/estimate.ts` `estimateUnit`, 읽기는 `app/(app)/evals/estimate-load.ts` `loadKindEstimates`): 따로 식을 두지 않고 `evAssemble`로 조립한 입력을 `mgOutlineAsk`·`mgDraftAsk`(+ 시스템 글)에 넣어 만든 글의 길이를 잽니다. 구성안·집필 중 큰 쪽이 계기 값이고 확정 과제 원장(Q6)을 포함합니다. 목록의 「재료 크기」 칸은 늦게 그림 — 목록은 먼저 뜨고 칸만 Suspense 안에서 `size-cell.tsx` `loadEstimatesOnce`(React.cache, 읽기 한 번)를 기다림(매칭 옆 창이 열렸을 때만 목록이 그 값을 기다림). 집필의 구성안 글은 저장된 승인 구성안(없으면 `PLAN_ALLOWANCE`). 옛 계기(`materialMeter`·`loadSentChars`·`settings/data.ts sizeRows`)는 없앴습니다. 검산 `scripts/eval/est-check.ts`(수동, 운영 DB 읽기만)가 ctx-size가 잰 실제 요청과 견줍니다(구성안 ±600자·집필 1% 또는 2천 자).
 
 **⑦ 타 기관 사례는 구성안에만**: 구성안 요청에는 본문이 들어가고, 집필 자료 블록(`stage: "draft"`)에는 첨부 줄만(프롬프트 `files.note.peer.draft` — 번호·첨부 수는 그대로). 블록 고치기·보강 근거에는 원래 없고 인용 대조는 원문.
 

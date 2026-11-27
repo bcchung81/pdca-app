@@ -109,7 +109,9 @@ test("이음매: 자료 화면은 옛 재료 크기 식(materialSizes·materialM
   ])
     assert.ok(!old.test(src(p)), `${p}: 옛 재료 크기 식`);
   assert.match(src("app/(app)/evals/[unit]/page.tsx"), /loadKindEstimates\(supabase, kind, EVAL_YEAR, undefined, \[unitId\]\)/, "작업대는 그 지표 하나만 어림");
-  assert.match(src("app/(app)/evals/page.tsx"), /loadKindEstimates\(supabase, kind, EVAL_YEAR\)/, "목록은 평가구분 전체");
+  assert.match(src("app/(app)/evals/size-cell.tsx"), /loadKindEstimates\(supabase, kind, EVAL_YEAR\)/, "목록은 평가구분 전체");
+  assert.match(src("app/(app)/evals/page.tsx"), /<Suspense fallback=[\s\S]*?<SizeCell /, "재료 크기 칸만 늦게 그림");
+  assert.doesNotMatch(src("app/(app)/evals/page.tsx"), /estimates\b/, "목록은 어림을 await하지 않음");
   assert.match(src("components/evals/files-peek.tsx"), /<SizeMeter est=\{estimate\} \/>/);
   assert.match(src("components/evals/match-peek.tsx"), /<SizeMeter est=\{estimate\} \/>/);
 });
