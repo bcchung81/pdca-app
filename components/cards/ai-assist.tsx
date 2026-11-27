@@ -138,6 +138,8 @@ export function AiAssist(props: {
   }
   const [note, setNote] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  /** 올리기 알림(저장은 함 — 요청 크기 80%·같은 파일) */
+  const [notice, setNotice] = useState<string | null>(null);
   const [turns, setTurns] = useState<AssistTurn[]>([]);
   // 첨부: 이 카드의 자료 전부가 기본으로 근거에 들어감(참고자료 설계 1단계) — off는 화면에서 뺀 자료 id
   const [docs, setDocs] = useState<CardMaterial[]>([]);
@@ -250,7 +252,9 @@ export function AiAssist(props: {
       return;
     }
     setErr(null);
+    setNotice(null);
     const parseErrors: string[] = [];
+    const notices: string[] = [];
     for (const file of Array.from(list)) {
       if (!isAttachableName(file.name)) {
         setErr(`「${file.name}」 — AI는 ${ATTACH_LABEL} 파일만 읽습니다.`);
@@ -269,7 +273,9 @@ export function AiAssist(props: {
       );
       if (!r.ok) setErr(r.message ?? `「${file.name}」을(를) 올리지 못했습니다.`);
       else if (r.parseError) parseErrors.push(`「${file.name}」 — AI가 못 읽음: ${r.parseError}`);
+      if (r.ok && r.notice) notices.push(`「${file.name}」 — ${r.notice}`);
     }
+    if (notices.length) setNotice(notices.join(" / "));
     setUploading(null);
     await loadDocs();
     if (parseErrors.length) setErr(parseErrors.join(" / "));
@@ -710,10 +716,19 @@ export function AiAssist(props: {
           submitDisabled={pending || Boolean(uploading)}
           submitLabel={mode === "chat" ? "질문 보내기" : `${WRITER_MODES[mode].short} 요청`}
           error={
-            err && (
-              <p role="alert" className="text-xs text-error">
-                {err}
-              </p>
+            (err || notice) && (
+              <>
+                {notice && (
+                  <p role="status" className="text-xs text-warn">
+                    {notice}
+                  </p>
+                )}
+                {err && (
+                  <p role="alert" className="text-xs text-error">
+                    {err}
+                  </p>
+                )}
+              </>
             )
           }
         />

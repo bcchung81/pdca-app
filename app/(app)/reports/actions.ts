@@ -3,15 +3,17 @@
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { parseAndStore } from "../../../lib/ai/attachments.ts";
+import type { ParseOutcome } from "../../../lib/ai/material-text.ts";
 import { requireAtLeast, requireUser } from "../../../lib/auth/dal.ts";
 import { PREVIEW_WRITE_MSG, previewWriteBlocked } from "../../../lib/auth/preview.ts";
 import { materialNameProblem } from "../../../lib/cards/limits.ts";
+import { type UploadSize, joinNotices, sameFileNames, sameFileNotice, sizeNearNotice, sizeOverMessage, textsOf, uploadSize } from "../../../lib/cards/material-size.ts";
 import { type MaterialMatch, planMaterialSelection } from "../../../lib/reports/material-match.ts";
 import { COMMENT_KINDS, type ReportStatus, canMove, cleanBlocks, isReportMaterialPath, needsReturnMemo, REPORT_MATERIAL_LOCKED_MSG, reportMaterialDeleteLocked, reportsToStart, safeExt } from "../../../lib/reports/model.ts";
 import { buildOutline, isPageStep } from "../../../lib/reports/outline.ts";
 import { buildMgOutline } from "../../../lib/reports/mg-page-plan.ts";
 import { loadMgPageRefs } from "../../../lib/reports/mg-queries.ts";
-import { getReport, loadTeamSubmitCards } from "../../../lib/reports/queries.ts";
+import { type ReportRow, getReport, loadTeamSubmitCards } from "../../../lib/reports/queries.ts";
 import { COMMENT_BODY_MAX } from "../../../lib/reports/input-limits.ts";
 import { REVIEW_NOTE_MAX, submitBlockedReason, submitReadiness } from "../../../lib/reports/submission.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
@@ -137,6 +139,39 @@ export async function setReportStatus(id: number, to: ReportStatus, note?: strin
 
 const MAX_BYTES = 50 * 1024 * 1024;
 
+/**
+ * 추가자료를 올릴 때 AI 요청 크기·같은 파일 검사(2026-11-27 — 평가구분 자료 sizeCheck와 같은 규칙, lib/cards/material-size.ts).
+ * 이 보고서의 활성 카드(같은 평가단위·팀)마다 어림 = 트랙 고정 몫 + 그 카드 전용 자료 + 이 보고서 추가자료의 편 글(경평 초안 화면이 둘 다 전부를 기본으로 고름).
+ * 사용자 권한(RLS)으로 읽어서 부서 담당자에게는 지정된 과제·그 카드 자료만 보여 덜 셀 수 있음 — 마지막 방어는 요청 때 checkBudget.
+ * reject = 상한을 넘겨 저장하지 않을 까닭(넘는 과제번호), notice = 80% 알림·같은 보고서의 같은 파일 알림. 못 읽은·보류 파일과 DB를 못 읽은 경우는 세지 않고 막지 않음
+ */
+async function materialUploadCheck(supabase: Awaited<ReturnType<typeof createClient>>, report: ReportRow, id: string, parsed: ParseOutcome): Promise<{ reject?: string; notice?: string }> {
+  if (!parsed.sha256) return {}; // 저장소에서 못 내려받음 — 읽은 것이 없어 셀 것도 없음
+  const [mats, cards] = await Promise.all([
+    supabase.from("report_materials").select("id, file_name, sha256, parsed_text").eq("report_id", report.id),
+    supabase.from("cards").select("id, task_no").eq("eval_unit_id", report.evalUnitId).eq("team_id", report.teamId).eq("status", "active"),
+  ]);
+  if (mats.error || cards.error) {
+    console.error("finishMaterialUpload size", (mats.error ?? cards.error)?.message, "— 세지 못함, 막지 않음");
+    return {};
+  }
+  const dup = sameFileNotice(sameFileNames(mats.data ?? [], parsed.sha256, id));
+  if (parsed.status !== "parsed" || !cards.data?.length) return { notice: joinNotices([dup]) };
+  const { data: cm, error } = await supabase.from("card_materials").select("id, card_id, parsed_text").in("card_id", cards.data.map((c) => c.id));
+  if (error) {
+    console.error("finishMaterialUpload size", error.message, "— 세지 못함, 막지 않음");
+    return { notice: joinNotices([dup]) };
+  }
+  const shared = textsOf(mats.data ?? [], id);
+  const sizes: Array<{ taskNo: string; s: UploadSize }> = cards.data
+    .map((c) => ({ taskNo: String(c.task_no), s: uploadSize(report.evalUnitId, [...shared, ...textsOf((cm ?? []).filter((m) => m.card_id === c.id), "")], parsed.text) }))
+    .sort((a, b) => b.s.after - a.s.after);
+  const blocked = sizes.filter((x) => x.s.blocked);
+  if (blocked.length) return { reject: sizeOverMessage(blocked[0].s, blocked.map((x) => x.taskNo)) };
+  const near = sizes.filter((x) => x.s.level === "near");
+  return { notice: joinNotices([near.length ? sizeNearNotice(near[0].s, near.map((x) => x.taskNo)) : null, dup]) };
+}
+
 /** 추가자료 올리기 1단계: 서명 업로드 주소(저장소 insert 권한 = 작성 부서·성과관리팀) */
 export async function startMaterialUpload(reportId: number, fileName: string, bytes: number): Promise<{ ok: true; path: string; token: string } | { ok: false; message: string }> {
   const me = await requireUser("/my/report");
@@ -157,9 +192,10 @@ export async function startMaterialUpload(reportId: number, fileName: string, by
 
 /**
  * 추가자료 올리기 2단계: 올린 파일을 목록에 등록. 등록할 때 kordoc으로 한 번 읽어 전체 글을 함께 저장합니다(참고자료 설계 1단계 — 경평 초안은 저장본만 씀).
- * 못 읽는 파일도 등록은 되고 목록에 「AI가 못 읽음」으로 보임. 저장소에서 못 내려받으면 읽기를 미뤄 두고(pending) 초안 때 다시 읽음
+ * 못 읽는 파일도 등록은 되고 목록에 「AI가 못 읽음」으로 보임. 저장소에서 못 내려받으면 읽기를 미뤄 두고(pending) 초안 때 다시 읽음.
+ * 읽은 파일을 넣으면 이 보고서 과제 중 하나라도 AI 요청 어림이 상한을 넘으면 행·파일을 지우고 거절, 80%부터·같은 파일은 저장하고 notice로 알림(materialUploadCheck)
  */
-export async function finishMaterialUpload(reportId: number, path: string, fileName: string, mime: string, bytes: number): Promise<Result> {
+export async function finishMaterialUpload(reportId: number, path: string, fileName: string, mime: string, bytes: number): Promise<Result & { notice?: string }> {
   const me = await requireUser("/my/report");
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   if (!isReportMaterialPath(reportId, path)) return { ok: false, message: "경로가 올바르지 않습니다." };
@@ -181,10 +217,18 @@ export async function finishMaterialUpload(reportId: number, path: string, fileN
     return { ok: false, message: "목록에 등록하지 못했습니다." };
   }
   // 그림 설명은 이 사용자의 호출 기록·그림 설명 한도 안에서(넘으면 보류, 보고서 자료라 과제 없음). 읽은 글을 못 채우면 「아직 안 읽음」으로 남아 초안 때 다시 읽음
-  await parseAndStore(supabase, "report_materials", { id: String(inserted.id), storage_path: path, file_name: name });
+  const parsed = await parseAndStore(supabase, "report_materials", { id: String(inserted.id), storage_path: path, file_name: name });
+  const check = await materialUploadCheck(supabase, report, String(inserted.id), parsed);
+  if (check.reject) {
+    // 등록한 행·올린 파일을 지움(행을 못 지우면 파일은 남겨 둠 — 목록에 보이고 요청 때 checkBudget이 멈춤)
+    const { error: delError } = await supabase.from("report_materials").delete().eq("id", inserted.id);
+    if (delError) console.error("finishMaterialUpload size reject", delError.message);
+    else await removeObjects(supabase, "report-materials", [path], "finishMaterialUpload");
+    return { ok: false, message: check.reject };
+  }
   // 어느 과제 자료인지는 올린 사람이 고름(3-5 재정의 — AI가 미리 분석하지 않음). 파일 이름에 과제번호가 있으면 화면이 미리 체크해 줌
   refresh(reportId);
-  return { ok: true };
+  return { ok: true, ...(check.notice ? { notice: check.notice } : {}) };
 }
 
 export async function deleteMaterial(id: string): Promise<Result> {

@@ -31,17 +31,17 @@ const charsLabel = (n: number) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)}만 
 
 type Ok = { ok: boolean; message?: string };
 type StartUpload = (name: string, size: number) => Promise<{ ok: true; path: string; token: string } | { ok: false; message: string }>;
-/** parseError = 등록은 됐지만 AI가 못 읽음(참고자료 설계 1단계 — 올리기 자체는 성공) */
-type FinishUpload = (path: string, name: string, mime: string, size: number) => Promise<Ok & { id?: string; parseError?: string }>;
+/** parseError = 등록은 됐지만 AI가 못 읽음(참고자료 설계 1단계 — 올리기 자체는 성공), notice = 저장은 했지만 알릴 것(요청 크기 80%·같은 파일 — lib/cards/material-size.ts) */
+type FinishUpload = (path: string, name: string, mime: string, size: number) => Promise<Ok & { id?: string; parseError?: string; notice?: string }>;
 
 /** 서명 업로드 한 건: 서버가 주소를 주면 브라우저가 저장소에 바로 올리고(함수 본문 한도와 무관) 서버가 목록에 등록. FileDrop·AI 작성지원 공용 */
-export async function uploadSigned(bucket: string, file: File, start: StartUpload, finish: FinishUpload): Promise<Ok & { id?: string; parseError?: string }> {
+export async function uploadSigned(bucket: string, file: File, start: StartUpload, finish: FinishUpload): Promise<Ok & { id?: string; parseError?: string; notice?: string }> {
   const s = await start(file.name, file.size);
   if (!s.ok) return { ok: false, message: s.message };
   const { error } = await createBrowserSupabase().storage.from(bucket).uploadToSignedUrl(s.path, s.token, file, { contentType: file.type || "application/octet-stream" });
   if (error) return { ok: false, message: `${file.name}: 올리지 못했습니다.` };
   const f = await finish(s.path, file.name, file.type, file.size);
-  return f.ok ? { ok: true, id: f.id, parseError: f.parseError } : { ok: false, message: f.message ?? "등록하지 못했습니다." };
+  return f.ok ? { ok: true, id: f.id, parseError: f.parseError, notice: f.notice } : { ok: false, message: f.message ?? "등록하지 못했습니다." };
 }
 
 /**
@@ -70,6 +70,7 @@ export function FileDrop(props: {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   const [pending, start] = useTransition();
   const { ask, dialog } = useAsk();
@@ -85,6 +86,8 @@ export function FileDrop(props: {
 
   const upload = async (files: FileList | File[]) => {
     setErr(null);
+    setNotice(null);
+    const notices: string[] = [];
     for (const file of Array.from(files)) {
       const problem = props.checkName?.(file.name);
       if (problem) {
@@ -97,8 +100,10 @@ export function FileDrop(props: {
         setErr(r.message ?? "올리지 못했습니다.");
         break;
       }
+      if (r.notice) notices.push(`「${file.name}」 — ${r.notice}`);
     }
     setBusy(null);
+    if (notices.length) setNotice(notices.join(" / "));
     if (input.current) input.current.value = "";
     changed();
   };
@@ -135,6 +140,11 @@ export function FileDrop(props: {
           {busy && (
             <p role="status" className="text-xs text-muted-2">
               {busy}
+            </p>
+          )}
+          {notice && (
+            <p role="status" className="text-xs text-warn">
+              {notice}
             </p>
           )}
           {err && (

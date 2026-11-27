@@ -625,3 +625,4 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `lib/evals/scope-view.test.ts`(자료 범위·크기 화면 도우미) | 범위 고르기·고치기 변경·미리보기 표 정렬·거절·80% 문구가 계획서 글자와 다름, 화면 `blockedOf`가 서버 `blockedRows`와 다른 함수(복제), 서버 거절 문구가 화면 `overMessage`를 안 씀, 화면 코드에 올린 자리 `unitId` 비교가 남음 |
 | `app/(app)/evals/[unit]/derive.test.ts`(범위) | 여러 지표 파일이 범위 안 지표의 「이 지표 자료」 자리에 안 보이거나 범위 밖에서 보임, `fileAreaUnitOf` |
 | `app/(app)/evals/[unit]/workbench-words.test.ts`(재료 크기) | 자료 화면이 옛 재료 크기 식을 다시 쓰고 `loadKindEstimates`(작업대는 그 지표 하나·목록은 전체)를 안 씀 |
+| `lib/cards/material-size.test.ts`(카드·보고서 자료 올릴 때 크기·같은 파일, 2026-11-27) | 트랙 고정 몫 상수(주요사업 23만·경영관리 32.5만)·평가단위 id 트랙 판정, 자료 글을 표 편 글(`flattenHtmlTables`) 길이로 안 셈, 등급 경계(80%부터 알림·상한 초과 + 이 파일로 커질 때만 거절), 읽은 글 없는 행·방금 올린 행을 셈, 같은 파일(sha256) 판정, 거절·80%·같은 파일 문구가 글자와 다름, 두 올리기 액션(`finishCardMaterialUpload`·`finishMaterialUpload`)이 이 모듈·저장소 지우기·notice를 안 씀 |

@@ -158,6 +158,8 @@ export function DraftCompose(props: {
   const [memo, setMemo] = useState("");
   const [uploading, setUploading] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  /** 올리기 알림(저장은 함 — 요청 크기 80%·같은 파일) */
+  const [notice, setNotice] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   // 구성안 만들 때 고른 짜임(짜임 고르기 — 이야기 틀·구성 패턴·2025 예시 절, 없으면 AI가 고름)
   const [frame, setFrame] = useState<FrameChoice | null>(null);
@@ -316,6 +318,8 @@ export function DraftCompose(props: {
   const addFiles = async (list: FileList | File[]) => {
     if (!props.canWrite || isUnit) return;
     setErr(null);
+    setNotice(null);
+    const notices: string[] = [];
     let added = 0;
     for (const file of Array.from(list)) {
       if (!isAttachableName(file.name)) {
@@ -335,7 +339,9 @@ export function DraftCompose(props: {
       );
       if (r.ok) added++;
       else setErr(r.message ?? `「${file.name}」을(를) 올리지 못했습니다.`);
+      if (r.ok && r.notice) notices.push(`「${file.name}」 — ${r.notice}`);
     }
+    if (notices.length) setNotice(notices.join(" / "));
     setUploading(null);
     if (added) router.refresh();
   };
@@ -643,10 +649,19 @@ export function DraftCompose(props: {
           submitDisabled={blocked}
           submitLabel={`${label(mode === "draft" ? defaultMode : mode)} 요청`}
           error={
-            err && (
-              <p role="alert" className="text-xs text-error">
-                {err}
-              </p>
+            (err || notice) && (
+              <>
+                {notice && (
+                  <p role="status" className="text-xs text-warn">
+                    {notice}
+                  </p>
+                )}
+                {err && (
+                  <p role="alert" className="text-xs text-error">
+                    {err}
+                  </p>
+                )}
+              </>
             )
           }
         />
