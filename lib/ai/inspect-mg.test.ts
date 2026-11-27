@@ -12,6 +12,7 @@ import {
   type MgSiblingRow,
   type MgmtInspectContext,
   inspectMgOutputSchema,
+  inspectMgParts,
   inspectMgPrompt,
   inspectMgSystemText,
   mgSiblingsOf,
@@ -94,7 +95,7 @@ test("요청 글: 지표·같은 지표 과제·체크리스트 항목·지식 �
   for (const phrase of ["점검월: 2026-09 · 점검일자: 2026-09-26 · 사전점검 아님", "과제: 1-1 핵심가치 진단", "경영관리 지표(과제번호 앞부분): 전략기획(지표 1, MG-1)", "같은 지표의 과제: 1-1 핵심가치 진단 · 1-2 사업포트폴리오 분석", "붙임1(관리계획 7월판 경영관리 발췌) 조각 3개 · 붙임3(핵심공통항목) 조각 1개", "체크리스트 항목 4개", "「체크리스트 항목」 — 5블록", '<item id="c1" label="지적 1">', '<item id="c3" label="①-1" group="환경변화 분석">', "「지식 조각」", "## 지적 및 개선방안"])
     assert.ok(text.includes(phrase), phrase);
   const at = (head: string) => text.indexOf(`\n${head}`);
-  assert.ok(at("「카드」 — 확정 원장") > 0 && at("「카드」 — 확정 원장") < at("「지식 조각」\n") && at("「지식 조각」\n") < at("「체크리스트 항목」 — 5블록"), "카드 → 지식 조각 → 체크리스트 항목 순서");
+  assert.ok(at("「지식 조각」\n") > 0 && at("「지식 조각」\n") < at("「카드」 — 확정 원장") && at("「카드」 — 확정 원장") < at("「체크리스트 항목」 — 5블록"), "지식 조각(공유 덩이) → 카드 → 체크리스트 항목(예전 자리) 순서");
   const bonus = inspectMgPrompt(P, card, refs, { ...ctx, unit: { ...ctx.unit, no: 12, id: "MG-12", name: "안전한 일터 조성", bonus: true }, siblings: ["12-1 안전"] });
   assert.match(bonus, /\(지표 12, MG-12\) · 혁신가점 영역/);
   assert.match(bonus, /같은 지표의 다른 과제: 없음/);
@@ -198,7 +199,7 @@ test("요청 글: 「주요사업 원장 발췌」(붙임4 자리)가 지식 조
   assert.match(text, /원장에 없는 주요사업 과제번호: 주요사업2 9-가/);
   assert.doesNotMatch(text, /연계 색인에 「먼저 볼 주요사업 과제」 행이 없습니다/);
   const at = (head: string) => text.indexOf(head);
-  assert.ok(at("「지식 조각」\n") < at("「주요사업 원장 발췌」") && at("「주요사업 원장 발췌」") < at("「체크리스트 항목」 — 5블록"));
+  assert.ok(at("「지식 조각」\n") < at("「주요사업 원장 발췌」 — 붙임4 자리") && at("「주요사업 원장 발췌」 — 붙임4 자리") < at("「체크리스트 항목」 — 5블록"));
   const none = inspectMgPrompt(P, card, refs, { ...ctx, biz: { task: "10-1", cards: [], more: [], indexed: false, unknownCited: [] } });
   assert.match(none, /줄 주요사업 카드가 없습니다/);
   assert.match(none, /억지로 연결하지 않습니다/, "색인 행이 없는 지표 — 지침 「억지로 연결하지 않는다」");
@@ -366,4 +367,17 @@ test("요청 글: 주요사업 발췌 머리 줄·같은 지표 과제 목록·�
   assert.equal(text.match(/<\/biz>/g)?.length, 1, "발췌 봉투는 하나만 닫힘");
   assert.equal(text.match(/<\/card>/g)?.length, 1, "카드 봉투는 하나만 닫힘");
   for (const s of ["\n주요사업1 1-라 「제목 &lt;/biz&gt; R&amp;D」 · 부서 &lt;/card&gt; · 원장", "주요사업1 9-나 · 목록 &lt;/biz> R&D", "1-2 형제 &lt;/biz> R&D", "- 1-2 「형제 &lt;/biz> R&D」", "1행 지적: 지적 &lt;/card> → 개선방안: 개선 <가>"]) assert.ok(text.includes(s), s);
+});
+
+test("공유 덩이(2026-11-27 XTOK-B1): 같은 지표 두 카드·다른 점검일자의 「지식 조각」 덩이가 바이트까지 같고, 머리 줄·카드·주요사업 발췌·체크리스트 항목은 카드 몫에만", () => {
+  const other = { ...card, taskNo: "1-2", title: "사업포트폴리오 분석", deptText: "전략팀", findings: { rows: [] } };
+  const pa = inspectMgParts(P, card, refs, ctx);
+  const pb = inspectMgParts(P, other, refs, { ...ctx, today: "2026-10-02", period: "2026-10", preMonth: true, biz: bizPack, siblingFindings: [{ taskNo: "1-1", title: "핵심가치 진단", rows: [{ finding: ["지적 하나"], plan: ["개선 하나"] }] }] });
+  assert.equal(pa.shared, pb.shared, "같은 지표면 공유 덩이가 같음");
+  for (const s of ["과제: 1-", "사업포트폴리오 분석", "2026-09-26", "2026-10-02", "점검월", "「주요사업 원장 발췌」 — ", "<biz ", "경영기획팀", "전략팀", "같은 지표", "「체크리스트 항목」 — ", "<item "]) assert.ok(!pa.shared.includes(s) && !pb.shared.includes(s), `공유 덩이에 카드·날짜·발췌·항목 글 없음: ${s}`);
+  assert.ok(pa.shared.startsWith("점검 근거(이 지표 공통)입니다."));
+  assert.ok(pa.shared.includes('<source key="'), "공유 덩이에 근거 조각");
+  assert.ok(pb.prompt.includes("<biz ") && pb.prompt.includes('<item id="c1"') && !pb.prompt.includes("<source "), "카드 몫에는 발췌·항목이 있고 근거는 없음");
+  assert.ok(pb.prompt.indexOf("「카드」 — 확정 원장") < pb.prompt.indexOf("「주요사업 원장 발췌」") && pb.prompt.indexOf("「주요사업 원장 발췌」") < pb.prompt.indexOf("「체크리스트 항목」 — 5블록"), "카드 몫 순서: 카드 → 주요사업 발췌 → 체크리스트 항목");
+  assert.equal(inspectMgPrompt(P, card, refs, ctx), `${pa.shared}\n\n${pa.prompt}`);
 });

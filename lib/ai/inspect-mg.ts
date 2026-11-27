@@ -20,7 +20,7 @@ import type { LooseJson } from "../loose-json.ts";
 /** 경영관리 월간 점검 프롬프트 파일(resources/prompts/inspection-mg)에 있어야 하는 절 */
 export const INSPECT_MG_PROMPT_SPEC: PromptSpec = {
   system: ["system"],
-  request: ["head", "period", "pre.yes", "pre.no", "task", "unit", "unit.bonus", "siblings", "siblings.none", "siblings.findings", "dept", "knowledge", "card", "refs", "biz", "biz.noIndex", "biz.none", "biz.more", "biz.unknown", "items"],
+  request: ["shared", "head", "period", "pre.yes", "pre.no", "task", "unit", "unit.bonus", "siblings", "siblings.none", "siblings.findings", "dept", "knowledge", "card", "refs", "biz", "biz.noIndex", "biz.none", "biz.more", "biz.unknown", "items"],
   schema: [
     "evidence.key",
     "evidence.quote",
@@ -126,7 +126,27 @@ export function mgSiblingsOf(rows: MgSiblingRow[], selfId: string): { siblings: 
 
 export const isMgmtInspectContext = (ctx: InspectContext): ctx is MgmtInspectContext => ctx.form === MGMT_FORM_ID && "unit" in ctx;
 
+/**
+ * 요청 앞 공유 덩이: 「지식 조각」만 — 근거(gatherInspectionKnowledge)는 지표 단위로만 달라지므로 같은 지표 카드끼리 바이트까지 같아야 함
+ * (API는 캐시 표지, CLI는 요청 글 앞에 이어 붙임). 머리 줄·「카드」·「주요사업 원장 발췌」·「체크리스트 항목」은 예전 순서·자리 그대로 뒤(inspectMgCardPrompt)
+ */
+export function inspectMgShared(p: PromptSet, refs: KnowledgeRef[]): string {
+  const r = (key: string) => fillFrom(p, "request", key);
+  return [r("shared"), "", r("refs"), inspectKnowledgeBlock(refs)].join("\n");
+}
+
+/** 요청 글 두 조각: shared(근거 — 지표 단위, inspectMgShared) + prompt(머리 줄·「카드」·「주요사업 원장 발췌」·「체크리스트 항목」 — 카드 단위) */
+export function inspectMgParts(p: PromptSet, card: LooseJson, refs: KnowledgeRef[], ctx: MgmtInspectContext): { shared: string; prompt: string } {
+  return { shared: inspectMgShared(p, refs), prompt: inspectMgCardPrompt(p, card, refs, ctx) };
+}
+
+/** 요청 글 전체(CLI에 넘기는 글 — 공유 덩이 + 카드 몫, run.ts knowledgeStructured와 같은 이음) */
 export function inspectMgPrompt(p: PromptSet, card: LooseJson, refs: KnowledgeRef[], ctx: MgmtInspectContext): string {
+  const { shared, prompt } = inspectMgParts(p, card, refs, ctx);
+  return [shared, prompt].join("\n\n");
+}
+
+function inspectMgCardPrompt(p: PromptSet, card: LooseJson, refs: KnowledgeRef[], ctx: MgmtInspectContext): string {
   const r = (key: string, vars: Record<string, string | number> = {}) => fillFrom(p, "request", key, vars);
   const core = refs.filter((x) => x.unitType === "core_item");
   const knowledge = refs.filter((x) => x.unitType !== "core_item");
@@ -142,9 +162,6 @@ export function inspectMgPrompt(p: PromptSet, card: LooseJson, refs: KnowledgeRe
     "",
     r("card"),
     dataEnvelope("card", inspectionCardText(card)),
-    "",
-    r("refs"),
-    inspectKnowledgeBlock(refs),
     "",
     ...bizBlock(p, ctx.biz),
     "",

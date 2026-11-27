@@ -1,5 +1,8 @@
-경영관리 월간 점검 요청 글입니다. 코드(lib/ai/inspect-mg.ts `inspectMgPrompt`)가 머리 줄들(head~knowledge — siblings 다음에 같은 지표 다른 과제가 있으면 siblings.findings 머리 줄과 과제별 「지적 및 개선방안」 행)을 차례로 채우고, 「카드」·「지식 조각」·「주요사업 원장 발췌」·「체크리스트 항목」 블록을 이어 붙입니다(블록 사이 빈 줄). 빈 값은 코드가 '—'로 채웁니다.
+경영관리 월간 점검 요청 글입니다. 코드(lib/ai/inspect-mg.ts `inspectMgParts`)가 두 조각으로 만듭니다 — 앞의 공유 덩이(`inspectMgShared`: shared 줄 + 「지식 조각」 블록, 같은 지표 카드끼리 같은 글 — API는 캐시 표지, CLI는 요청 글 앞에 이어 붙임)와 뒤의 카드 몫(머리 줄들(head~knowledge — siblings 다음에 같은 지표 다른 과제가 있으면 siblings.findings 머리 줄과 과제별 「지적 및 개선방안」 행)을 차례로 채우고 「카드」·「주요사업 원장 발췌」·「체크리스트 항목」 블록을 이어 붙임, 블록 사이 빈 줄). 빈 값은 코드가 '—'로 채웁니다.
 「주요사업 원장 발췌」는 붙임4 자리(2026-10-12 — 원장 주요사업 카드, 고르기는 lib/inspections/biz-links.ts): biz(또는 biz.none) 다음에 biz.noIndex·biz.unknown(해당할 때), 카드마다 <biz> 블록, 끝에 biz.more(상한 밖 목록, 있을 때).
+
+<!-- @shared -->
+점검 근거(이 지표 공통)입니다. 점검할 과제의 요청 머리와 「카드」·「주요사업 원장 발췌」·「체크리스트 항목」은 근거 뒤에 옵니다.
 
 <!-- @head -->
 점검 모드(단건): 아래 경영관리 과제 1건의 월간 점검표 판정을 JSON으로 냅니다.

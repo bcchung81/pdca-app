@@ -53,7 +53,7 @@ import { MG_LIMITS, type MgLimits, type MgOutlineOutput, type MgPartRedo, type M
 import type { DiagramHint } from "../reports/diagram-hints.ts";
 import { DEFAULT_TRACK, MGMT_TRACK, type TrackSpec, trackSpecOfUnit } from "../tracks/index.ts";
 import { type InspectContext, type InspectOutput, inspectSystemText, inspectionParts } from "./inspect.ts";
-import { type InspectMgOutput, type MgmtInspectContext, inspectMgPrompt, inspectMgSystemText } from "./inspect-mg.ts";
+import { type InspectMgOutput, type MgmtInspectContext, inspectMgParts, inspectMgSystemText } from "./inspect-mg.ts";
 import { type KnowledgeRef, type PromptFile, type WriterRequest, type WriterResult, userPrompt } from "./writer.ts";
 import { type AiProvider, aiProviderFrom, apiKeysFrom, keyOrder } from "./provider.ts";
 import type { LooseJson } from "../loose-json.ts";
@@ -887,7 +887,7 @@ export async function callInspection(input: { card: LooseJson; refs: KnowledgeRe
   const { prompts, schema } = inspectPrompts();
   const system = inspectSystem(input.ctx.hasPeerCases, prompts, trackSpecOfUnit(input.ctx.business?.id));
   // 근거(주요사업 단위)는 요청 앞 공유 덩이 — API는 캐시 표지를 달아 같은 사업 카드가 이어서 읽고, CLI는 요청 글 앞에 이어 붙임(knowledgeStructured와 같은 꼴).
-  // 2026-11-27 XTOK-A1 CLI 시험: 순서만 바뀜·품질 기준과 같음(주요사업 54/60 대 53/60). 경영관리(callInspectionMg)는 재시험 전이라 그대로
+  // 2026-11-27 XTOK-A1 CLI 시험: 순서만 바뀜·품질 기준과 같음(주요사업 54/60 대 53/60). 경영관리는 callInspectionMg(지식 조각만 앞으로 — XTOK-B1)
   const { shared, prompt } = inspectionParts(prompts, input.card, input.refs, input.ctx);
   if (aiProvider() === "api") {
     const r = await structuredApi({ feature: "inspection", system, shared: [shared], prompt, schema, maxTokens: FEATURE_MAX_TOKENS.inspection });
@@ -909,12 +909,13 @@ export interface InspectionMgCall {
 export async function callInspectionMg(input: { card: LooseJson; refs: KnowledgeRef[]; ctx: MgmtInspectContext }): Promise<InspectionMgCall> {
   const { prompts, schema } = inspectPromptsMg();
   const system = inspectMgSystem(prompts);
-  const prompt = inspectMgPrompt(prompts, input.card, input.refs, input.ctx);
+  // 근거(지표 단위)는 요청 앞 공유 덩이 — 주요사업(callInspection)과 같은 꼴. 「체크리스트 항목」은 예전 자리(끝) 그대로(2026-11-27 XTOK-B1)
+  const { shared, prompt } = inspectMgParts(prompts, input.card, input.refs, input.ctx);
   if (aiProvider() === "api") {
-    const r = await structuredApi({ feature: "inspection", system, prompt, schema, maxTokens: FEATURE_MAX_TOKENS.inspection });
+    const r = await structuredApi({ feature: "inspection", system, shared: [shared], prompt, schema, maxTokens: FEATURE_MAX_TOKENS.inspection });
     return { output: r.output, model: r.model, provider: "api", usage: r.usage };
   }
-  const r = await structuredCli({ feature: "inspection", system, prompt, schema, timeoutMs: 600_000 });
+  const r = await structuredCli({ feature: "inspection", system, prompt: [shared, prompt].join("\n\n"), schema, timeoutMs: 600_000 });
   return { output: r.output, model: r.model, provider: r.provider, usage: r.usage };
 }
 
