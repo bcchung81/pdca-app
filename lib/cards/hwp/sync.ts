@@ -315,12 +315,12 @@ function onlyEquationsMissing(ledgerPart: LooseJson, parsedPart: LooseJson, rend
   return countEquations(parsedPart) < countEquations(ledgerPart) && render(withoutEquations(ledgerPart)) === render(withoutEquations(parsedPart));
 }
 
-const periodKey = (p: unknown) => String(p ?? "").replace(/\s+/g, "").replace(/∼/g, "~");
+export const periodKey = (p: unknown) => String(p ?? "").replace(/\s+/g, "").replace(/∼/g, "~");
 /**
  * 월별 상자 짝: 파일 상자 j → 원장 상자 번호(없으면 null). 같은 기간 상자가 여럿이면 나온 차례끼리(k번째 ↔ k번째) —
  * 기간만으로 짝지으면 같은 기간의 마지막 상자 하나가 나머지를 덮어 값을 잃음(QA Q1-01). 비교(planSync)와 병합(applySync)이 같이 씀
  */
-function pairMonthly(L: LooseJson[], P: LooseJson[]): (number | null)[] {
+export function pairMonthly(L: LooseJson[], P: LooseJson[]): (number | null)[] {
   const free = new Map<string, number[]>();
   L.forEach((m, i) => free.set(periodKey(m.period), [...(free.get(periodKey(m.period)) ?? []), i]));
   return P.map((m) => free.get(periodKey(m.period))?.shift() ?? null);
@@ -570,8 +570,8 @@ export interface SyncApproval {
   removals: BlockKey[];
 }
 
-const BASIC_KEYS = ["title", "deptText", "department", "team", "manager", "writer", "overview"];
-const INDEX_KEYS = ["indexTitle", "tags", "targetBusiness", "executionTask", "executionTaskNo", "indexDepartment"];
+export const BASIC_KEYS = ["title", "deptText", "department", "team", "manager", "writer", "overview"];
+export const INDEX_KEYS = ["indexTitle", "tags", "targetBusiness", "executionTask", "executionTaskNo", "indexDepartment"];
 
 /**
  * 원장 카드에 승인한 블록만 파일 카드 값으로 옮깁니다. 식별 칸(id·group·taskNo)은 늘 원장 값.

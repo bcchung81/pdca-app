@@ -95,6 +95,11 @@ async function referenceCheck(bucket: PruneBucket): Promise<{ isReferenced: (pat
     addRefs(index, uidOf.get(r.card_id), r.before);
     addRefs(index, uidOf.get(r.card_id), r.after);
   });
+  // 작성본 기록(20261127100000 — 되돌리기용 전후 내용): 덮인 작성본에만 있던 채우기 그림(imp…)도 남김
+  const nDraftEdits = await eachRow<{ card_id: string; before: unknown; after: unknown }>("card_version_edits", "id, card_id, before, after", 200, (r) => {
+    addRefs(index, uidOf.get(r.card_id), r.before);
+    addRefs(index, uidOf.get(r.card_id), r.after);
+  });
   const nItems = await eachRow<{ card_id: string | null; new_uid: string | null; parsed: unknown; layout: unknown }>("card_import_items", "id, card_id, new_uid, parsed, layout", 100, (r) => {
     for (const folder of new Set([r.new_uid, r.card_id ? uidOf.get(r.card_id) : null])) {
       addRefs(index, folder, r.parsed);
@@ -103,7 +108,7 @@ async function referenceCheck(bucket: PruneBucket): Promise<{ isReferenced: (pat
   });
   return {
     isReferenced: (p) => originalReferenced(index, p),
-    note: `cards ${nCards}·card_versions ${nVersions}·card_edits ${nEdits}·card_import_items ${nItems}행(폴더 ${index.size}개)`,
+    note: `cards ${nCards}·card_versions ${nVersions}·card_edits ${nEdits}·card_version_edits ${nDraftEdits}·card_import_items ${nItems}행(폴더 ${index.size}개)`,
   };
 }
 

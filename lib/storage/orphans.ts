@@ -8,7 +8,8 @@
 //  eval-materials/{ce|sg}/{지표 id|common}/{uuid}.{ext} ← eval_materials.storage_path (evals/file-actions.ts finishEvalMaterialUpload — 경로 lib/evals/files.ts)
 //  card-imports/{card_imports.id}/{n}.{ext}   ← card_imports.files[].path (cards/import/actions.ts — 지운 원본은 path가 빈 글)
 //  card-originals/{폴더}/{이름}                ← 그 폴더에 딸린 행의 JSON·글 안에 이름이 나오면 참조:
-//      폴더 = cards.uid → cards.data·layout·original_html, card_versions.data, card_edits.before·after(되돌리기용 이력)
+//      폴더 = cards.uid → cards.data·layout·original_html, card_versions.data, card_edits.before·after(되돌리기용 이력),
+//              card_version_edits.before·after(작성본 기록 — 되돌리기용)
 //      폴더 = card_import_items.new_uid(확정 매칭이면 카드 uid와 같음)와 card_id의 uid → card_import_items.parsed·layout
 //      이름 = 적재·현행화 그림 {biz|imp}N-{파일}(JSON에는 …/{biz|imp}N/{파일}로 적힘 — lib/cards/original-html.ts),
 //             원본 배치 그림 hwp-{해시}.{확장자}(layout bins[].key — lib/hwp/layout.ts layoutImageKeys)

@@ -21,10 +21,12 @@ import { PREVIEW_WRITE_MSG, previewWriteBlocked } from "../../../lib/auth/previe
 import { type CardChange, diffCards } from "../../../lib/cards/diff.ts";
 import { checkEditable, recomputeDerived } from "../../../lib/cards/edit.ts";
 import { canonicalJson, fixedSectionsOf } from "../../../lib/cards/fixed.ts";
+import type { BlockTouch, RestoreTarget } from "../../../lib/cards/restore-types.ts";
+import { RESTORE_STOP_MESSAGE, touchedBlocks } from "../../../lib/cards/blocks.ts";
 import { AUTOSAVE_SUMMARY, type EditPoint, REVERT_SIDES, type RevertBlock, type RevertSide, historyMergeable, planRevert } from "../../../lib/cards/revert.ts";
 import { mergeIntoLedger } from "../../../lib/cards/confirm.ts";
 import { editTargets } from "../../../lib/cards/patch.ts";
-import { openVersion } from "../../../lib/cards/versions.ts";
+import { type VersionStatus, openVersion } from "../../../lib/cards/versions.ts";
 import { renderCard } from "../../../lib/cards/render.ts";
 import { type InspectionResult, forDept, readResult } from "../../../lib/inspections/model.ts";
 import { currentPeriod } from "../../../lib/cards/view.ts";
@@ -518,27 +520,66 @@ export interface HistoryEntry {
   summary: string;
   changes: CardChange[];
   more: number;
+  /** 이 수정이 바꾼 구역(칩 — lib/cards/restore-types.ts) */
+  blocks: BlockTouch[];
   /** 「이 시점으로」(그 수정 직후) */
   revertAfter: RevertMark;
   /** 「이 수정 전으로」 — 목록의 가장 오래된 행에만 */
   revertBefore?: RevertMark;
 }
 
+/** 작성본 기록 한 행(card_version_edits — 20261127100000) */
+export interface DraftEditEntry {
+  id: number;
+  at: string;
+  who: string;
+  summary: string;
+  versionId: number;
+  /** 그 작성본의 달(「2026-11」)·상태 — 작성본 행을 못 읽으면 null */
+  period: string | null;
+  status: VersionStatus | null;
+  changes: CardChange[];
+  more: number;
+  /** 이 기록이 바꾼 구역(칩) */
+  blocks: BlockTouch[];
+}
+
+/** 이 사용자가 지금 구역 되살리기를 할 수 있나(단추를 그릴지·흐릴지). 최종 판정은 previewCardRestore·restoreCardBlocks가 다시 함 */
+export interface RestoreAccess {
+  /** null = 못 함 */
+  target: RestoreTarget | null;
+  /** target이 null인데 까닭을 보여 줄 때(제출한 작성본 등). 성과관리팀·다른 팀·보관은 까닭 없이 null(단추 자체를 안 그림) */
+  reason?: string;
+}
+
 const HISTORY_LIMIT = 30;
 const markOf = (plan: ReturnType<typeof planRevert>): RevertMark => (plan.ok ? { ok: true } : { ok: false, code: plan.code, reason: plan.reason });
 
 /**
- * 카드 수정 이력(원장 변경·작성본 확정) — 카드를 볼 수 있는 사람. 칸별 전후 비교를 함께.
- * rev = 지금 원장 개정 번호(되돌리기가 「그사이 원장이 바뀌었나」 확인에 씀), 행마다 되돌릴 수 있나(revertCard와 같은 planRevert — 단추는 화면이 성과관리팀 원장 편집에서만 그림)
+ * 카드 수정 이력(원장 변경·작성본 확정) + 작성본 기록(작성본 data가 바뀐 때마다 — 확정·제출한 작성본 것도) — 카드를 볼 수 있는 사람. 칸별 전후 비교를 함께.
+ * rev = 지금 원장 개정 번호(되돌리기가 「그사이 원장이 바뀌었나」 확인에 씀), 행마다 되돌릴 수 있나(revertCard와 같은 planRevert — 단추는 화면이 성과관리팀 원장 편집에서만 그림).
+ * 두 목록 모두 행마다 바뀐 구역(blocks — lib/cards/blocks.ts touchedBlocks, 현행화와 같은 구역 이름·월별 실적은 상자 기간).
+ * restore = 이 사용자가 구역 되살리기(app/(app)/my/actions.ts previewCardRestore·restoreCardBlocks)를 할 수 있나 — 부서 담당자·자기 팀·활성 카드면
+ * 작성 중 작성본이 있으면 "draft", 없으면 "new", 제출이면 null + 까닭. 그 밖(성과관리팀·관리자·다른 팀·보관)은 까닭 없이 null(단추를 안 그림). 최종 판정은 액션이 다시 함.
+ * 작성본 기록을 못 읽어도(DB 반영 전 등) 원장 이력은 그대로 돌려주고 draftsError에 까닭.
  */
-export async function getCardHistory(uid: string): Promise<{ ok: boolean; items?: HistoryEntry[]; rev?: number; message?: string }> {
-  await requireUser("/cards");
+export async function getCardHistory(uid: string): Promise<{ ok: boolean; items?: HistoryEntry[]; rev?: number; drafts?: DraftEditEntry[]; draftsError?: string; restore?: RestoreAccess; message?: string }> {
+  const me = await requireUser("/cards");
   const supabase = await createClient();
-  const { data: card } = await supabase.from("cards").select("id, data, data_rev, status").eq("uid", uid).maybeSingle();
+  const { data: card } = await supabase.from("cards").select("id, data, data_rev, status, team_id").eq("uid", uid).maybeSingle();
   if (!card) return { ok: false, message: "카드를 찾을 수 없습니다." };
-  const { data: rows, error } = await supabase.from("card_edits").select("id, edited_by, edited_at, summary, before, after").eq("card_id", card.id).order("edited_at", { ascending: false }).limit(HISTORY_LIMIT);
+  const [{ data: rows, error }, { data: draftRows, error: draftError }, open] = await Promise.all([
+    supabase.from("card_edits").select("id, edited_by, edited_at, summary, before, after").eq("card_id", card.id).order("edited_at", { ascending: false }).limit(HISTORY_LIMIT),
+    supabase.from("card_version_edits").select("id, version_id, edited_by, edited_at, summary, before, after").eq("card_id", card.id).order("edited_at", { ascending: false }).order("id", { ascending: false }).limit(HISTORY_LIMIT),
+    openVersion(supabase, card.id),
+  ]);
   if (error) return { ok: false, message: "이력을 읽지 못했습니다." };
-  const ids = [...new Set((rows ?? []).map((r) => r.edited_by).filter(Boolean))] as string[];
+  if (draftError) console.error("getCardHistory drafts", draftError.message);
+  const dlist = draftRows ?? [];
+  const versionIds = [...new Set(dlist.map((r) => r.version_id))];
+  const { data: versions } = versionIds.length ? await supabase.from("card_versions").select("id, period, status").in("id", versionIds) : { data: [] as Array<{ id: number; period: string; status: VersionStatus }> };
+  const versionOf = new Map((versions ?? []).map((v) => [v.id, v]));
+  const ids = [...new Set([...(rows ?? []), ...dlist].map((r) => r.edited_by).filter(Boolean))] as string[];
   const { data: people } = ids.length ? await supabase.from("profiles").select("id, display_name, email").in("id", ids) : { data: [] };
   const name = new Map((people ?? []).map((p) => [p.id, p.display_name || p.email || ""]));
   const list = rows ?? [];
@@ -555,11 +596,35 @@ export async function getCardHistory(uid: string): Promise<{ ok: boolean; items?
       summary: r.summary ?? "수정",
       changes: changes.slice(0, 40),
       more: Math.max(0, changes.length - 40),
+      blocks: touchedBlocks(r.before, r.after),
       revertAfter: markOf(planRevert(pick, "after", later, current)),
       ...(i === list.length - 1 ? { revertBefore: markOf(planRevert(pick, "before", later, current)) } : {}),
     };
   });
-  return { ok: true, items, rev: card.data_rev };
+  // 작성본 기록: 이름은 읽을 수 있는 프로필만(부서 담당자는 자기 것만 — RLS profiles_read), 못 읽으면 「다른 사용자」, 스크립트(null)는 「관리 작업」
+  const drafts: DraftEditEntry[] = dlist.map((r) => {
+    const changes = diffCards(r.before, r.after);
+    const v = versionOf.get(r.version_id);
+    return {
+      id: r.id,
+      at: r.edited_at,
+      who: r.edited_by ? name.get(r.edited_by) || "다른 사용자" : "관리 작업",
+      summary: r.summary,
+      versionId: r.version_id,
+      period: v?.period ?? null,
+      status: v?.status ?? null,
+      changes: changes.slice(0, 40),
+      more: Math.max(0, changes.length - 40),
+      blocks: touchedBlocks(r.before, r.after),
+    };
+  });
+  const restore: RestoreAccess =
+    me.role !== "dept_user" || (me.team?.id ?? -1) !== card.team_id || card.status !== "active"
+      ? { target: null }
+      : open?.status === "submitted"
+        ? { target: null, reason: RESTORE_STOP_MESSAGE.submitted }
+        : { target: open ? "draft" : "new" };
+  return { ok: true, items, rev: card.data_rev, drafts, restore, ...(draftError ? { draftsError: "작성본 기록을 읽지 못했습니다." } : {}) };
 }
 
 export type RevertResult = { ok: true; message: string; data: Record<string, unknown>; rev: number; imageUrls: Record<string, string> } | { ok: false; message: string };

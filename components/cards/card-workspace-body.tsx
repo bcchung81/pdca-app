@@ -134,6 +134,20 @@ export function WorkspaceBody({ props, ws }: { props: WorkspaceProps; ws: CardWo
                     }
                   : undefined
               }
+              // 작성본 기록 탭부터: 부서 작성본 화면(부서 화면 보기 포함). 구역 되살리기는 부서 작성본을 고치는 화면에서만(부서 화면 보기·읽기 전용은 단추 없음 — 서버도 Referer·역할·제출 여부로 거절)
+              draftFirst={Boolean(draft)}
+              blockRestore={
+                ws.draftMode && !props.readOnly
+                  ? {
+                      flush: async () => (await editor.current?.flush()) ?? true,
+                      onDone: (r) => {
+                        ws.setImageUrls((u) => ({ ...u, ...r.imageUrls }));
+                        editor.current?.reset(r.data, r.rev, { versionId: r.versionId, label: r.started ? "작성본 시작" : "되살림" });
+                        ws.onSaved();
+                      },
+                    }
+                  : undefined
+              }
             />
           </div>
         )}

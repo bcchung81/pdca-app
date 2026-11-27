@@ -26,6 +26,7 @@ const NOT_GUARDED: Record<string, string> = {
   "app/(app)/cards/actions.ts getCardHistory": READ,
   "app/(app)/cards/actions.ts getCardInspections": READ,
   "app/(app)/cards/import/actions.ts getDraftImportPlan": READ,
+  "app/(app)/my/actions.ts previewCardRestore": READ,
   "app/(app)/cards/materials-actions.ts listCardMaterials": READ,
   "app/(app)/reports/business/[unit]/parts/actions.ts loadUnitParts": READ,
   "app/(app)/reports/cards/actions.ts getReportSelectPreview": READ,

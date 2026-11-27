@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireRole, requireUser } from "../../../../lib/auth/dal.ts";
 import { PREVIEW_WRITE_MSG, previewWriteBlocked } from "../../../../lib/auth/preview.ts";
+import { draftFillNote } from "../../../../lib/cards/draft-edits.ts";
 import { checkEditable, recomputeDerived } from "../../../../lib/cards/edit.ts";
 import { isMgmtCard } from "../../../../lib/cards/mgmt-card.ts";
 import { CARD_FILE_MAX, CardFileError, cardFileExt, mapImages, imageNames, readCardFile } from "../../../../lib/cards/hwp/read.ts";
@@ -483,10 +484,12 @@ export async function applyImportToDraft(
   } catch {
     return { ok: false, message: "원본 양식으로 그리지 못했습니다." };
   }
+  // 작성본 기록(card_version_edits)의 요약 — 현행화 이력(applyToLedger)의 「현행화: <파일> (<구역>)」과 같은 꼴
+  const editNote = draftFillNote(fileNameOf(item), applied.map((k) => BLOCK_LABEL[k]).join("·"));
   let versionId: number;
   let rev: number;
   if (open) {
-    const { data, error } = await supabase.from("card_versions").update({ data: after, rev: open.rev + 1 }).eq("id", open.id).eq("status", "draft").eq("rev", open.rev).select("id, rev");
+    const { data, error } = await supabase.from("card_versions").update({ data: after, rev: open.rev + 1, edit_note: editNote }).eq("id", open.id).eq("status", "draft").eq("rev", open.rev).select("id, rev");
     if (error || !data?.length) return { ok: false, message: "작성본이 그사이 바뀌었습니다. 화면을 새로 고친 뒤 다시 반영해 주세요." };
     versionId = open.id;
     rev = data[0].rev as number;
@@ -495,7 +498,7 @@ export async function applyImportToDraft(
     const latest = await latestVersion(supabase, card.id, period);
     const { data, error } = await supabase
       .from("card_versions")
-      .insert({ card_id: card.id, period, version: (latest?.version ?? 0) + 1, status: "draft", data: after, base: card.data, created_by: me.id })
+      .insert({ card_id: card.id, period, version: (latest?.version ?? 0) + 1, status: "draft", data: after, base: card.data, created_by: me.id, edit_note: editNote })
       .select("id, rev")
       .single();
     if (error || !data) return { ok: false, message: "작성본을 만들지 못했습니다." };

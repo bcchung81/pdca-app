@@ -166,7 +166,7 @@ const TABLE_WRITES = [
   "authenticated DELETE public.report_comments",
   // 블록 고치기 이력(넣기만)
   "authenticated INSERT public.report_draft_edits",
-  // (card_report_draft_versions — 경평 초안 판 기록은 쓰기 권한 없음: 트리거만 씀, 아래 「판 기록 표」 시험)
+  // (card_report_draft_versions — 경평 초안 판 기록·card_version_edits — 카드 작성본 판 기록은 쓰기 권한 없음: 트리거만 씀, 아래 「판 기록 표」 시험)
   // 추가자료 ↔ 과제 연결
   "authenticated INSERT public.report_material_cards",
   "authenticated UPDATE public.report_material_cards",
@@ -256,6 +256,28 @@ test("경평 초안 판 기록 표(card_report_draft_versions — 20261118120000
     "select p.prosecdef as definer, has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth, has_function_privilege('anon', p.oid, 'EXECUTE') as anon from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'keep_card_report_draft_version'",
   );
   assert.deepEqual(fn, [{ definer: true, auth: false, anon: false }], "트리거 함수: private security definer, 로그인 사용자·비로그인 실행 권한 없음");
+});
+
+test("카드 작성본 판 기록 표(card_version_edits — 20261127100000): 로그인 사용자는 읽기만(쓰기 권한·쓰기 정책 없음 — 트리거만 씀), 읽기 정책은 카드 읽기 판정, 시퀀스·트리거 함수 실행 권한 없음, 트리거 둘(시작·data 바뀐 저장)", async () => {
+  const t = await rows<{ role: string; sel: boolean; ins: boolean; upd: boolean; del: boolean }>(
+    `select r.role, has_table_privilege(r.role, 'public.card_version_edits', 'SELECT') as sel, has_table_privilege(r.role, 'public.card_version_edits', 'INSERT') as ins,
+            has_table_privilege(r.role, 'public.card_version_edits', 'UPDATE') as upd, has_table_privilege(r.role, 'public.card_version_edits', 'DELETE') as del
+       from (values ('anon'), ('authenticated')) r(role) order by 1`,
+  );
+  assert.deepEqual(t.map((x) => [x.role, x.sel, x.ins, x.upd, x.del]), [["anon", false, false, false, false], ["authenticated", true, false, false, false]]);
+  const policies = (await clientPolicies()).filter((p) => p.tbl === "card_version_edits").map((p) => `${p.name}:${p.cmd}:${p.qual}`);
+  assert.deepEqual(policies, ["card_version_edits_read:r:private.can_read_card(card_id)"], "읽기 정책 하나뿐(card_versions_read와 같은 판정)");
+  const seq = await rows<{ p: boolean }>("select has_sequence_privilege('authenticated', 'public.card_version_edits_id_seq', 'USAGE') or has_sequence_privilege('anon', 'public.card_version_edits_id_seq', 'USAGE') as p");
+  assert.equal(seq[0].p, false, "시퀀스 권한 없음");
+  const fn = await rows<{ definer: boolean; auth: boolean; anon: boolean }>(
+    "select p.prosecdef as definer, has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth, has_function_privilege('anon', p.oid, 'EXECUTE') as anon from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'record_card_version_edit'",
+  );
+  assert.deepEqual(fn, [{ definer: true, auth: false, anon: false }], "트리거 함수: private security definer, 로그인 사용자·비로그인 실행 권한 없음");
+  const trg = await rows<{ t: string }>("select tgname as t from pg_trigger where tgrelid = 'public.card_versions'::regclass and not tgisinternal and tgname like 'card_versions_edit_log%' order by 1");
+  assert.deepEqual(trg.map((x) => x.t), ["card_versions_edit_log_insert", "card_versions_edit_log_update"]);
+  // card_id에는 외래키 없음(PostgREST 다대다 모호 방지 — cards와 card_versions를 함께 잇지 않음), version_id만 card_versions로
+  const fks = await rows<{ ref: string }>("select confrelid::regclass::text as ref from pg_constraint where conrelid = 'public.card_version_edits'::regclass and contype = 'f' order by 1");
+  assert.deepEqual(fks.map((x) => x.ref), ["auth.users", "card_versions"]);
 });
 
 test("접속 기록 표(access_logs)·운영 스위치 표(app_switches — 20261118140000): 로그인 사용자는 읽기만(쓰기 권한·쓰기 정책 없음 — rpc만 씀), 시퀀스·트리거 함수 실행 권한 없음, 읽기 정책은 접속 기록 관리자만·스위치 전체", async () => {

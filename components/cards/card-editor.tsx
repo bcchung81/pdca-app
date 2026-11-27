@@ -4,6 +4,7 @@ import { Plus, Save } from "lucide-react";
 import { type Ref, useActionState, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type SaveState, saveCard } from "../../app/(app)/cards/actions";
 import { type PairKey, type SuggestionLike, addMonthly, applySuggestion, applyText, deleteLine, deletePairRow, insertLineAfter, insertPairRow, toggleBox } from "../../lib/cards/edit.ts";
+import type { DraftSource } from "../../lib/cards/draft-edits.ts";
 import { canonicalJson, fixedLabelOf } from "../../lib/cards/fixed.ts";
 import { isMgmtCard } from "../../lib/cards/mgmt-card.ts";
 import { rewriteCardImages } from "../../lib/cards/original-html.ts";
@@ -254,12 +255,16 @@ export function CardEditor(props: {
   const baseRef = useRef(props.base);
   const versionRef = useRef<number | null>(props.versionId ?? null);
   const revRef = useRef<number | undefined>(props.rev);
-  const payload = () =>
+  // 다음 저장의 출처 힌트(작성본 기록 요약 — saveDraft가 허용 목록으로만 읽음, 원장 saveCard는 안 읽음): AI 작성지원 제안 반영 ai·카드 리뷰어 코멘트 반영 comment,
+  // 없으면 직접 고침. 저장 한 번에 여러 변경이 묶이면 마지막 AI·코멘트 반영이 이김(직접 고침은 덮지 않음)
+  const sourceRef = useRef<DraftSource | null>(null);
+  const payload = (source: DraftSource | null = sourceRef.current) =>
     JSON.stringify({
       data: cardRef.current,
       base: versionRef.current === null ? baseRef.current : undefined,
       versionId: versionRef.current,
       rev: revRef.current,
+      ...(source ? { source } : {}),
     });
   // 저장 결과의 번호로 다음 저장 기준을 옮김
   const track = useCallback((res: SaveState) => {
@@ -276,9 +281,11 @@ export function CardEditor(props: {
     if (saving.current) await saving.current;
     if (!force && savedSeq.current === seq.current) return true;
     const mySeq = seq.current;
+    const mySource = sourceRef.current;
+    sourceRef.current = null;
     const fd = new FormData();
     fd.set("uid", uid);
-    fd.set("payload", payload());
+    fd.set("payload", payload(mySource));
     setStatus({ kind: "saving", text: "저장 중…" });
     const p = actionRef.current({ status: "idle" }, fd).then((res) => {
       track(res);
@@ -289,6 +296,8 @@ export function CardEditor(props: {
         return true;
       }
       setStatus({ kind: "error", text: res.status === "error" ? res.message : "저장하지 못했습니다" });
+      // 못 보낸 출처는 다음 저장에 다시(그사이 새 AI·코멘트 반영이 있으면 그것)
+      sourceRef.current ??= mySource;
       return false;
     });
     saving.current = p.finally(() => (saving.current = null));
@@ -339,6 +348,7 @@ export function CardEditor(props: {
     getCard: () => cardRef.current,
     applyCard: (next) => {
       flashPrev.current = textCounts(boxRef.current);
+      sourceRef.current = "comment";
       restructure(next, null);
     },
     toast: setToast,
@@ -404,6 +414,7 @@ export function CardEditor(props: {
         return;
       }
       const { card: next, focus } = applySuggestion(cardRef.current, s);
+      sourceRef.current = "ai";
       restructure(next, focus);
     },
     selection: () => lastSel.current,
@@ -418,6 +429,7 @@ export function CardEditor(props: {
       savedSeq.current = next;
       if (rev !== undefined) revRef.current = rev;
       if (opts?.versionId !== undefined) versionRef.current = opts.versionId;
+      sourceRef.current = null;
       setCard(data);
       setStatus({ kind: "saved", text: opts?.label ?? "원장 반영됨" });
     },

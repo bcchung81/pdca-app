@@ -4323,3 +4323,204 @@ test("앱 서버 경유 표지 — 평가구분 초안·자료(20261123120000·2
     assert.equal(await count("select 1 from public.eval_unit_drafts where confirmed_at is not null"), 1);
   });
 });
+
+test("카드 작성본 판 기록(card_version_edits — 20261127100000): 작성본 시작·data가 바뀐 저장마다 전후 내용, 같은 사람 10분 안 직접 고침만 한 행, 채우기·다른 사람·10분 뒤는 새 행, data가 같으면 기록 없음, 스크립트는 고친 사람 null, 작성본 삭제면 연쇄", { skip: NO_SEED_CARDS }, async () => {
+  const free = (team: string) =>
+    db.query<{ id: string }>(
+      "select c.id from public.cards c join public.teams t on t.id = c.team_id where t.name = $1 and c.status = 'active' and not exists (select 1 from public.card_versions v where v.card_id = c.id and v.status in ('draft', 'submitted')) order by c.id limit 1",
+      [team],
+    ).then((r) => r.rows[0].id);
+  const own = await free("검사기획팀");
+  const edits = (versionId: number) =>
+    db.query<{ id: number; summary: string; edited_by: string | null; before: { a?: number }; after: { a?: number }; card_id: string }>(
+      "select id, summary, edited_by::text, before, after, card_id from public.card_version_edits where version_id = $1 order by id", [versionId],
+    ).then((r) => r.rows);
+  const save = (who: keyof typeof users, id: number, a: number, note: string | null) =>
+    as(who, () => db.query("update public.card_versions set data = data || jsonb_build_object('a', $2::int), edit_note = $3 where id = $1", [id, a, note]));
+
+  // 작성본 시작(요약 없음 — 옛 앱): before = base, after = data, 고친 사람 = 본인
+  const id = (await as("inspector", () =>
+    db.query<{ id: number }>(`insert into public.card_versions (card_id, period, version, status, data, base, created_by) values ($1, '2040-01', 1, 'draft', ${DRAFT_IDS} || '{"a":1}', ${DRAFT_IDS} || '{"a":0}', $2) returning id`, [own, users.inspector]),
+  )).rows[0].id;
+  let rows = await edits(id);
+  assert.deepEqual(rows.map((r) => [r.summary, r.edited_by, r.before.a, r.after.a, r.card_id]), [["작성본 시작", users.inspector, 0, 1, own]]);
+
+  // 직접 고침: 새 행(앞 행은 시작) → 10분 안 같은 사람·같은 요약은 그 행의 after만(before는 묶음 시작 전)
+  await save("inspector", id, 2, "직접 고침");
+  await save("inspector", id, 3, "직접 고침");
+  rows = await edits(id);
+  assert.deepEqual(rows.map((r) => [r.summary, r.before.a, r.after.a]), [["작성본 시작", 0, 1], ["직접 고침", 1, 3]], "직접 고침 두 번은 한 행");
+  // data가 같은 저장·상태만 바꾸기는 기록 없음
+  await save("inspector", id, 3, "직접 고침");
+  await as("inspector", () => db.query("update public.card_versions set note = null where id = $1", [id]));
+  assert.equal((await edits(id)).length, 2, "data가 같으면 기록 없음");
+
+  // 일 단위 요약(채우기·AI 반영)은 같은 요약이어도 늘 새 행, 그 뒤 직접 고침도 새 행
+  await save("inspector", id, 4, "작성본 채우기: a.hwp (Do)");
+  await save("inspector", id, 5, "작성본 채우기: a.hwp (Do)");
+  await save("inspector", id, 6, "AI 작성지원 제안 반영");
+  await save("inspector", id, 7, "AI 작성지원 제안 반영");
+  await save("inspector", id, 8, "직접 고침");
+  rows = await edits(id);
+  assert.deepEqual(rows.slice(2).map((r) => [r.summary, r.before.a, r.after.a]), [
+    ["작성본 채우기: a.hwp (Do)", 3, 4],
+    ["작성본 채우기: a.hwp (Do)", 4, 5],
+    ["AI 작성지원 제안 반영", 5, 6],
+    ["AI 작성지원 제안 반영", 6, 7],
+    ["직접 고침", 7, 8],
+  ]);
+  // 10분이 지나면(마지막 저장부터) 새 행, 다른 사람(성과관리팀)도 새 행
+  await db.query("update public.card_version_edits set edited_at = now() - interval '11 minutes' where id = $1", [rows.at(-1)!.id]);
+  await save("inspector", id, 9, "직접 고침");
+  await save("pmo", id, 10, "직접 고침");
+  // 요약 없이 data만(edit_note를 비운 저장 — 옛 앱 + 새 DB) → 「작성본 저장」(합치기 대상)
+  await save("inspector", id, 11, null);
+  await save("inspector", id, 12, null);
+  rows = await edits(id);
+  assert.deepEqual(rows.slice(7).map((r) => [r.summary, r.edited_by, r.before.a, r.after.a]), [
+    ["직접 고침", users.inspector, 8, 9],
+    ["직접 고침", users.pmo, 9, 10],
+    ["작성본 저장", users.inspector, 10, 12],
+  ]);
+  // 스크립트(서비스 키·postgres — auth.uid() 없음)의 저장도 남고 고친 사람은 null, 합치지 않음
+  await db.query("update public.card_versions set data = data || '{\"a\":13}', edit_note = '직접 고침' where id = $1", [id]);
+  await db.query("update public.card_versions set data = data || '{\"a\":14}', edit_note = '직접 고침' where id = $1", [id]);
+  rows = await edits(id);
+  assert.deepEqual(rows.slice(-2).map((r) => [r.edited_by, r.after.a]), [[null, 13], [null, 14]]);
+  // 요약 길이 상한(500자 — 트리거가 아니라 작성본 열 제약)
+  await rejects(() => save("inspector", id, 15, "가".repeat(501)), /card_versions_edit_note_len/);
+  // 앱 밖 직접 저장(표지 없음)은 작성본 정책이 거절 → 기록도 없음
+  const n = (await edits(id)).length;
+  await rejects(() => as("inspector", () => db.query("update public.card_versions set data = data || '{\"a\":16}' where id = $1", [id]), null), /row-level security|0 rows/);
+  assert.equal((await edits(id)).length, n, "거절된 저장은 기록을 남기지 않음");
+
+  // 작성본을 지우면(부서 — 작성 중) 그 기록도 연쇄로 지워짐
+  await as("inspector", () => db.query("delete from public.card_versions where id = $1", [id]));
+  assert.equal(await count("select 1 from public.card_version_edits where version_id = $1", [id]), 0, "작성본 삭제 연쇄");
+});
+
+test("카드 작성본 판 기록 권한: 부서 담당자는 지정된 자기 과제 기록만 읽고(다른 팀·지정 빠짐은 0행), 성과관리팀은 전부, 누구도 기록 표에 직접 넣기·고치기·지우기 못 함, 비로그인 불가", { skip: NO_SEED_CARDS }, async () => {
+  const free = (team: string) =>
+    db.query<{ id: string }>(
+      "select c.id from public.cards c join public.teams t on t.id = c.team_id where t.name = $1 and c.status = 'active' and not exists (select 1 from public.card_versions v where v.card_id = c.id and v.status in ('draft', 'submitted')) order by c.id limit 1",
+      [team],
+    ).then((r) => r.rows[0].id);
+  const own = await free("검사기획팀");
+  const other = await free("자격기획팀");
+  const ids: number[] = [];
+  for (const [user, card] of [["inspector", own], ["license", other]] as const) {
+    const id = (await as(user, () => db.query<{ id: number }>(`insert into public.card_versions (card_id, period, version, status, data, edit_note) values ($1, '2040-02', 1, 'draft', ${DRAFT_IDS}, '작성본 시작(직접 고침)') returning id`, [card]))).rows[0].id;
+    await as(user, () => db.query("update public.card_versions set data = data || '{\"a\":1}', edit_note = '직접 고침' where id = $1", [id]));
+    ids.push(id);
+  }
+  const read = (user: keyof typeof users) =>
+    as(user, () => db.query<{ card_id: string }>("select distinct card_id from public.card_version_edits where version_id = any($1::bigint[]) order by card_id", [ids])).then((r) => r.rows.map((x) => x.card_id));
+  assert.deepEqual(await read("inspector"), [own], "부서는 자기 과제 기록만");
+  assert.deepEqual(await read("license"), [other]);
+  assert.deepEqual(await read("pmo"), [own, other].sort(), "성과관리팀은 전부");
+  assert.deepEqual(await read("admin"), [own, other].sort());
+  // 시작 기록의 요약은 앱이 실은 값
+  assert.equal((await db.query<{ summary: string }>("select summary from public.card_version_edits where version_id = $1 order by id limit 1", [ids[0]])).rows[0].summary, "작성본 시작(직접 고침)");
+  // 지정이 빠진 과제는 같은 팀이어도 기록을 못 읽음(카드 읽기와 같은 판정)
+  await db.query("delete from public.card_assignees where card_id = $1", [own]);
+  try {
+    assert.deepEqual(await read("inspector"), [], "지정이 빠지면 기록도 안 보임");
+  } finally {
+    await assignTeams();
+  }
+  // 사용자 쓰기는 표 권한에서 거절(트리거만 씀) — 표지가 있어도
+  const editId = (await db.query<{ id: number }>("select id from public.card_version_edits where version_id = $1 order by id limit 1", [ids[0]])).rows[0].id;
+  for (const user of ["inspector", "pmo", "admin"] as const) {
+    await rejects(() => as(user, () => db.query("insert into public.card_version_edits (version_id, card_id, summary, before, after) values ($1, $2, '위조', '{}'::jsonb, '{}'::jsonb)", [ids[0], own])), /permission denied/);
+    await rejects(() => as(user, () => db.query("update public.card_version_edits set summary = '위조' where id = $1", [editId])), /permission denied/);
+    await rejects(() => as(user, () => db.query("delete from public.card_version_edits where id = $1", [editId])), /permission denied/);
+  }
+  await rejects(() => as("inspector", () => db.query("select private.record_card_version_edit()")), /permission denied|trigger functions can only be called as triggers/);
+  await db.exec("set role anon");
+  try {
+    await rejects(() => db.query("select 1 from public.card_version_edits"), /permission denied/);
+  } finally {
+    await db.exec("reset role");
+  }
+  // 크기·모양 제약(20261117160000과 같은 꼴)은 표 주인(postgres)에게도 걸림
+  const put = "insert into public.card_version_edits (version_id, card_id, summary, before, after) values ($1, $2, '시험', $3::jsonb, '{}'::jsonb)";
+  await rejects(() => db.query(put, [ids[0], own, "[]"]), /card_version_edits_before_shape/);
+  await rejects(() => db.query(put, [ids[0], own, JSON.stringify({ t: "가".repeat(1_400_000) })]), /card_version_edits_before_size/);
+  // 확정한 작성본의 기록은 남음(감사) — 정리
+  await db.query("update public.card_versions set status = 'confirmed' where id = any($1::bigint[])", [ids]);
+  assert.equal(await count("select 1 from public.card_version_edits where version_id = any($1::bigint[])", [ids]), 4, "확정해도 기록은 그대로");
+  await db.query("delete from public.card_versions where id = any($1::bigint[])", [ids]);
+});
+
+test("구역 되살리기의 DB 경로(restoreCardBlocks — 20261127100000): 같은 달 확정본이 있어도 부서가 새 작성본(base = 원장, data = 원장 + 한 구역, 「되돌림: …」)을 넣으면 기록 1행(전 = base·후 = data·요약·본인), 잠긴 고정 영역은 원장 값으로 들어가고 기록도 그 값, 되돌림 요약 두 번은 합치지 않고 2행, 다른 팀·지정 빠짐은 못 넣고 제출한 작성본은 못 고침(기록 없음), 이어서 부서 확정이 되고 기록은 남음", { skip: NO_SEED_CARDS }, async () => {
+  const own = (
+    await db.query<LedgerRow>(
+      "select c.id, c.eval_unit_id, c.data, c.data_rev, c.original_html, c.title, c.updated_by from public.cards c join public.teams t on t.id = c.team_id where t.name = '검사기획팀' and c.status = 'active' and not exists (select 1 from public.card_versions v where v.card_id = c.id and v.status in ('draft', 'submitted')) order by c.id limit 1 offset 1",
+    )
+  ).rows[0];
+  const period = "2041-03";
+  type Edit = { summary: string; edited_by: string | null; before: LedgerRow["data"]; after: LedgerRow["data"] };
+  const edits = (versionId: number) => db.query<Edit>("select summary, edited_by::text, before, after from public.card_version_edits where version_id = $1 order by id", [versionId]).then((r) => r.rows);
+  const note = (n: number) => `되돌림: 2041-03-02 10:0${n} 작성본 채우기: a.hwp ([Do] 추진내용) 전(기록 #${n}) — [Do] 추진내용`;
+  const restored = { ...withLine(own.data, "∙ (시험) 되살린 추진"), plan: { lines: ["(시험) 잠긴 계획을 되살리려 함"] } };
+  const insert = "insert into public.card_versions (card_id, period, version, status, data, base, created_by, edit_note) values ($1, $2, 2, 'draft', $3::jsonb, $4::jsonb, $5, $6) returning id";
+  const args = (who: string) => [own.id, period, JSON.stringify(restored), JSON.stringify(own.data), who, note(1)];
+  try {
+    // 같은 달 확정본(앞서 부서가 확정한 작성본 — 관리 연결로 바로 넣음)이 있고 고정 영역이 확정된 카드
+    await db.query("insert into public.card_versions (card_id, period, version, status, data, created_by, confirmed_by, confirmed_at) values ($1, $2, 1, 'confirmed', $3::jsonb, $4, $4, now())", [own.id, period, JSON.stringify(own.data), users.inspector]);
+    await db.query("update public.cards set fixed_locked_at = now() where id = $1", [own.id]);
+    // 다른 팀·지정 빠진 담당자는 새 작성본을 못 넣음
+    await rejects(() => as("license", () => db.query(insert, args(users.license))), /row-level security/);
+    await db.query("delete from public.card_assignees where user_id = $1 and card_id = $2", [users.inspector, own.id]);
+    await rejects(() => as("inspector", () => db.query(insert, args(users.inspector))), /row-level security/);
+    await assignTeams();
+    assert.equal(await count("select 1 from public.card_versions where card_id = $1 and period = $2 and status = 'draft'", [own.id, period]), 0);
+
+    // 새 작성본 시작(되살림): 기록 1행 — 전 = base(원장), 후 = data, 요약 그대로, 고친 사람 본인. 잠긴 Plan은 작성본·기록 모두 원장 값(트리거)
+    const id = (await as("inspector", () => db.query<{ id: number }>(insert, args(users.inspector)))).rows[0].id;
+    let rows = await edits(id);
+    assert.deepEqual(rows.map((r) => [r.summary, r.edited_by]), [[note(1), users.inspector]]);
+    assert.deepEqual(rows[0].before.do?.lines, own.data.do?.lines, "전 = base(원장)");
+    assert.equal(rows[0].after.do?.lines?.at(-1), "∙ (시험) 되살린 추진");
+    assert.deepEqual(rows[0].after.plan, own.data.plan, "잠긴 고정 영역은 기록에도 원장 값");
+    const saved = (await db.query<{ data: LedgerRow["data"] }>("select data from public.card_versions where id = $1", [id])).rows[0].data;
+    assert.deepEqual(saved.plan, own.data.plan, "작성본도 원장 값");
+
+    // 같은 작성본에 되돌림 두 번 — 같은 사람·10분 안이어도 합치지 않음(일 단위 요약)
+    const restoreAgain = (line: string, n: number) =>
+      as("inspector", () => db.query("update public.card_versions set data = $2::jsonb, rev = rev + 1, edit_note = $3 where id = $1", [id, JSON.stringify(withLine(saved, line)), note(n)]));
+    await restoreAgain("∙ (시험) 둘째", 2);
+    await restoreAgain("∙ (시험) 셋째", 3);
+    rows = await edits(id);
+    assert.deepEqual(rows.map((r) => r.summary), [note(1), note(2), note(3)]);
+
+    // 제출한 작성본은 되살리기(data 바꾸기)를 거절하고 기록도 없음 — 제출 취소 뒤에는 됨
+    await as("inspector", () => db.query("update public.card_versions set status = 'submitted', submitted_at = now(), submitted_by = $2 where id = $1", [id, users.inspector]));
+    await rejects(() => restoreAgain("∙ (시험) 제출 뒤", 4), /제출을 취소/);
+    assert.equal((await edits(id)).length, 3, "거절된 쓰기는 기록 없음");
+    await as("inspector", () => db.query("update public.card_versions set status = 'draft', submitted_at = null where id = $1", [id]));
+
+    // 이어서 부서 확정(원장 쓰기 + 이력 + 작성본 확정) — 확정 뒤에도 기록은 그대로
+    const draft = (await db.query<{ data: LedgerRow["data"] }>("select data from public.card_versions where id = $1", [id])).rows[0].data;
+    const ok = await as("inspector", () => db.query("update public.cards set data = $2::jsonb, title = $3, data_rev = $4, updated_by = $5 where id = $1", [own.id, JSON.stringify(draft), own.title, own.data_rev + 1, users.inspector]));
+    assert.equal(ok.affectedRows, 1, "부서 확정의 원장 쓰기");
+    await as("inspector", () =>
+      db.query("insert into public.card_edits (card_id, edited_by, before, after, summary) values ($1, $2, $3::jsonb, $4::jsonb, '3월 작성본 확정(부서)')", [own.id, users.inspector, JSON.stringify(own.data), JSON.stringify(draft)]),
+    );
+    await as("inspector", () => db.query("update public.card_versions set status = 'confirmed', confirmed_by = $2, confirmed_at = now() where id = $1", [id, users.inspector]));
+    assert.equal(await count("select 1 from public.card_versions where id = $1 and status = 'confirmed'", [id]), 1);
+    assert.equal((await edits(id)).length, 3, "확정해도 기록은 그대로");
+  } finally {
+    await db.query("delete from public.card_edits where card_id = $1 and edited_by = $2", [own.id, users.inspector]);
+    await db.query("delete from public.card_versions where card_id = $1 and period = $2", [own.id, period]);
+    await db.query("update public.cards set data = $2::jsonb, data_rev = $3, original_html = $4, title = $5, updated_by = $6, fixed_locked_at = null where id = $1", [
+      own.id,
+      JSON.stringify(own.data),
+      own.data_rev,
+      own.original_html,
+      own.title,
+      own.updated_by,
+    ]);
+    await assignTeams();
+  }
+});
