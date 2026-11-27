@@ -69,6 +69,33 @@ export function estimateUsd(
   );
 }
 
+/** 캐시 적중 셈에 쓰는 ai_requests 토큰 칸 */
+export type CacheTokenRow = { input_tokens: number | null; output_tokens: number | null; cache_read_tokens: number | null; cache_write_tokens: number | null };
+
+/**
+ * 캐시 적중률·식은 요청 비율(순수, 「AI 사용량」 표 — 2026-11-27 XTOK A3).
+ * - 적중률 = 캐시 읽기 ÷ 입력 전체(새 입력 + 캐시 읽기 + 캐시 쓰기). 1시간 쓰기(cache_write_1h_tokens)는 cache_write_tokens에 이미 들어 있어 더하지 않음
+ * - 식은 요청 비율 = 토큰 기록이 있는 요청(입력·출력이 둘 다 null이 아님) 중 캐시 읽기가 0인 요청의 몫
+ * - 토큰 기록이 있는 요청이 없으면 둘 다 null, 입력 전체가 0이면 적중률만 null(화면은 「—」)
+ */
+export function cacheStats(rows: readonly CacheTokenRow[]): { hit: number | null; cold: number | null; withTokens: number; coldCount: number } {
+  let input = 0;
+  let read = 0;
+  let write = 0;
+  let withTokens = 0;
+  let coldCount = 0;
+  for (const r of rows) {
+    if (r.input_tokens == null && r.output_tokens == null) continue;
+    withTokens += 1;
+    input += r.input_tokens ?? 0;
+    read += r.cache_read_tokens ?? 0;
+    write += r.cache_write_tokens ?? 0;
+    if ((r.cache_read_tokens ?? 0) === 0) coldCount += 1;
+  }
+  const all = input + read + write;
+  return { hit: all > 0 ? read / all : null, cold: withTokens > 0 ? coldCount / withTokens : null, withTokens, coldCount };
+}
+
 /** ai_requests 삽입용 토큰 칸 이름으로 매핑 */
 export function aiUsageColumns(u: { input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h: number }) {
   return {

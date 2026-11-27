@@ -3,7 +3,7 @@ import Link from "next/link";
 import { AiSwitchPanel } from "../../../../components/admin/ai-switch-panel";
 import { Empty, LinkTabs, NoAccess, PageHeader, Panel, Screen, StatPanel, T, Tag, Toolbar } from "../../../../components/ui/kit";
 import { aiProvider } from "../../../../lib/ai/run.ts";
-import { estimateUsd, isCliModel } from "../../../../lib/ai/pricing.ts";
+import { cacheStats, estimateUsd, isCliModel } from "../../../../lib/ai/pricing.ts";
 import { tierOf } from "../../../../lib/ai/models.ts";
 import { medianMs, requestState } from "../../../../lib/ai/request-log.ts";
 import { SELECT_MISS_LABEL } from "../../../../lib/ai/progress.ts";
@@ -40,10 +40,18 @@ type UsageRow = {
   duration_ms: number | null;
 };
 
-/** 기능별·사용자별 표 열 몫(%): 이름 · 요청 · 입력 · 출력 · 금액 · 시간 · 오류 — 합 100, 표 폭은 860~1280px 안에서 늘고 줄어 숫자 열 사이가 벌어지지 않음 */
-const COL_PCT = [30, 8, 13, 13, 12, 13, 11];
+/** 기능별·사용자별 표 열 몫(%): 이름 · 요청 · 입력 · 출력 · 금액 · 캐시 적중 · 식은 요청 · 시간 · 오류 — 합 100, 표 폭은 1000~1280px 안에서 늘고 줄어 숫자 열 사이가 벌어지지 않음 */
+const COL_PCT = [24, 7, 11, 11, 10, 10, 10, 10, 7];
+/** 비율 표기(0~1 → 정수 %), 없으면 「—」 */
+const fmtPct = (v: number | null) => (v == null ? "—" : `${Math.round(v * 100)}%`);
 /** 숫자 칸: 오른쪽 맞춤 · 고정폭 숫자 · 한 줄 */
 const NUM_TD = "border-b border-row-line px-4 text-right font-mono text-ui tabular-nums whitespace-nowrap";
+
+/** 캐시 열 머리 설명(lib/ai/pricing.ts cacheStats) */
+const CACHE_HEAD_TITLE: Record<string, string> = {
+  "캐시 적중": "API 호출만(CLI 기록 제외) — 캐시 읽기 ÷ 입력 전체(새 입력 + 캐시 읽기 + 캐시 쓰기). 떨어지면 프롬프트 조립 순서가 깨졌는지 확인",
+  "식은 요청": "API 호출만(CLI 기록 제외) — 토큰 기록이 있는 요청 중 캐시 읽기가 0인 요청의 몫",
+};
 
 /** 걸린 시간 표기(초 — 1분 넘으면 분·초) */
 const fmtDur = (ms: number | null) => (ms == null ? "—" : ms < 60_000 ? `${Math.round(ms / 1000)}초` : `${Math.floor(ms / 60_000)}분 ${Math.round((ms % 60_000) / 1000)}초`);
@@ -182,7 +190,7 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
         <p className="px-5 py-6 text-center text-ui text-muted">기록 없음</p>
       ) : (
         <div className="min-w-0 overflow-x-auto">
-          <table className={`${T.table} min-w-[860px]`}>
+          <table className={`${T.table} min-w-[1000px]`}>
             <colgroup>
               {COL_PCT.map((w, i) => (
                 <col key={i} style={{ width: `${w}%` }} />
@@ -190,8 +198,8 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
             </colgroup>
             <thead>
               <tr className={T.headRow}>
-                {["", "요청", "입력 토큰", "출력 토큰", "추정 금액", "시간(중앙)", "오류"].map((h, i) => (
-                  <th key={i} scope="col" className={`border-b border-line bg-thead px-4 whitespace-nowrap ${i === 0 ? "text-left" : "text-right"}`}>
+                {["", "요청", "입력 토큰", "출력 토큰", "추정 금액", "캐시 적중", "식은 요청", "시간(중앙)", "오류"].map((h, i) => (
+                  <th key={i} scope="col" className={`border-b border-line bg-thead px-4 whitespace-nowrap ${i === 0 ? "text-left" : "text-right"}`} title={CACHE_HEAD_TITLE[h]}>
                     {h}
                   </th>
                 ))}
@@ -200,6 +208,8 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
             <tbody>
               {entries.map(([k, g]) => {
                 const { name, sub } = label(k);
+                // 캐시 열은 API 호출만(청구되는 경로 — CLI 기록은 Claude Code가 따로 캐시해 섞으면 조립 회귀가 가려짐)
+                const cs = cacheStats(g.rows.filter((r) => !isCliModel(r.model)));
                 return (
                   <tr key={k} className="hover:bg-row-hover">
                     <td className="border-b border-row-line px-4 py-1.5 align-middle">
@@ -222,6 +232,10 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
                     <td className={`${NUM_TD} text-muted-2`}>{fmtInt(g.input)}</td>
                     <td className={`${NUM_TD} text-muted-2`}>{fmtInt(g.output)}</td>
                     <td className={`${NUM_TD} text-muted-2`}>{fmtUsd(g.usd)}</td>
+                    <td className={`${NUM_TD} text-muted-2`}>{fmtPct(cs.hit)}</td>
+                    <td className={`${NUM_TD} text-muted-2`} title={cs.withTokens ? `API 토큰 기록 ${cs.withTokens}건 중 ${cs.coldCount}건` : "API 토큰 기록 없음"}>
+                      {fmtPct(cs.cold)}
+                    </td>
                     <td className={`${NUM_TD} text-muted-2`} title="끝맺은 호출의 소요 시간 중앙값(2026-10-10부터 기록)">
                       {fmtDur(medianMs(g.rows))}
                     </td>
