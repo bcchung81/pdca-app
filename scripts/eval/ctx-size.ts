@@ -13,6 +13,10 @@
 //  · 분량 보강 블록(운영 초안에 runMgFill을 그대로 — 블록마다 요청 하나, 보강 사유가 없으면 0개)
 // 실행(지금 체크아웃 또는 기준선 사본): node --env-file=.env.local scripts/eval/ctx-size.ts --root <앱 코드 위치> --out data/evals/ctx/s0/<이름>.json
 //   [--cards <카드 id,…>] [--units <지표,…>] [--only cards|units] [--shards 4] [--raw-cards <카드 id·지표,…>] [--dry]
+//   [--cli] [--pick] [--biz <주요사업 카드 id,…>]
+//   --cli(2026-11-27): API 경로 대신 CLI 경로(AI_PROVIDER=cli)로 — CLI에 넘길 시스템·요청 글을 붙잡고 CLI는 부르지 않음(ctx-stubs/cli.mjs CTX_CLI_CAPTURE). CLI는 공통 지식 덩이를 요청 글 앞에 이어 붙이므로 「공유 ①②③」 칸은 0이고 전체에 들어감
+//   --pick: 집필·블록 고치기에도 화면처럼 카드 전용 자료·보고서 추가자료 전부를 고름(기본은 운영에 저장된 근거만 — 11-27 운영 구성안·초안은 근거 파일 0건)
+//   --biz: 경영관리 카드의 구성안·집필·블록 고치기에 이 주요사업 초안들을 「주요사업 초안 참고」로 고름
 //   CTX_USER_ID(환경변수)가 없으면 가장 먼저 만든 활성 관리자(지표 쓰기 권한 판정 — 관리자면 됨). 결과: <out>(카드·지표별 전부) + <out의 .md>(요약 — 공개 저장소에 넣지 말 것, data/ 아래에 둠)
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -79,6 +83,9 @@ async function parent() {
   }
   if (!user) throw new Error("CTX_USER_ID가 없고 활성 관리자도 못 찾음");
   const shards = Math.max(1, Number(opt("--shards") ?? 4) || 4);
+  const cli = argv.includes("--cli");
+  const pickAll = argv.includes("--pick");
+  const biz = list("--biz") ?? [];
   const jobs: Array<{ name: string; cards: string[]; units: string[] }> = [];
   for (let i = 0; i < shards; i++) jobs.push({ name: `c${i}`, cards: cards.filter((_, k) => k % shards === i), units: [] });
   if (units.length) jobs.push({ name: "u", cards: [], units });
@@ -87,7 +94,7 @@ async function parent() {
   if (argv.includes("--dry")) {
     for (const j of jobs) console.log(`  ${j.name}: 카드 ${j.cards.length}(${j.cards.slice(0, 3).join(", ")}…) 지표 ${j.units.join(",")}`);
     console.log(`자식: cwd=${root} node --conditions=react-server --import ${join(HERE, "ctx-hooks.mjs")} --env-file=${join(root, ".env.local")} ${join(HERE, "ctx-size.ts")} --child <작업 파일>`);
-    console.log(`덮는 환경: CTX_CAPTURE=1 AI_PROVIDER=api ANTHROPIC_API_KEY=sk-ctx-capture ANTHROPIC_BASE_URL=http://127.0.0.1:9 CLAUDE_CLI_PATH=/usr/bin/false ${Object.entries(PROD_ENV).map(([k, v]) => `${k}=${v}`).join(" ")}`);
+    console.log(`덮는 환경: CTX_CAPTURE=1${cli ? " CTX_CLI_CAPTURE=1 AI_PROVIDER=cli" : " AI_PROVIDER=api"} ANTHROPIC_API_KEY=sk-ctx-capture ANTHROPIC_BASE_URL=http://127.0.0.1:9 CLAUDE_CLI_PATH=/usr/bin/false ${Object.entries(PROD_ENV).map(([k, v]) => `${k}=${v}`).join(" ")}`);
     return;
   }
   mkdirSync(partDir, { recursive: true });
@@ -100,8 +107,9 @@ async function parent() {
         (j) =>
           new Promise<void>((res, rej) => {
             const jobFile = join(partDir, `${j.name}.job.json`);
-            writeFileSync(jobFile, JSON.stringify({ ...j, raw, rawDir: `${out}.raw`, out: join(partDir, `${j.name}.json`) }));
-            const env: Record<string, string | undefined> = { ...process.env, ...PROD_ENV, CTX_ROOT: root, CTX_CAPTURE: "1", CTX_USER_ID: user, AI_PROVIDER: "api", ANTHROPIC_API_KEY: "sk-ctx-capture", ANTHROPIC_API_KEY_FALLBACK: "", ANTHROPIC_API_KEY_FALLBACK2: "", ANTHROPIC_BASE_URL: "http://127.0.0.1:9", CLAUDE_CLI_PATH: "/usr/bin/false" };
+            writeFileSync(jobFile, JSON.stringify({ ...j, raw, rawDir: `${out}.raw`, out: join(partDir, `${j.name}.json`), pick: pickAll, biz }));
+            // --cli: CLI 경로(CTX_CLI_CAPTURE — CLI 대신 붙잡기). API 붙잡기 스텁(CTX_CAPTURE)·가짜 키·막힌 주소·CLI 경로 /usr/bin/false는 안전장치로 그대로
+            const env: Record<string, string | undefined> = { ...process.env, ...PROD_ENV, CTX_ROOT: root, CTX_CAPTURE: "1", ...(cli ? { CTX_CLI_CAPTURE: "1" } : {}), CTX_USER_ID: user, AI_PROVIDER: cli ? "cli" : "api", ANTHROPIC_API_KEY: "sk-ctx-capture", ANTHROPIC_API_KEY_FALLBACK: "", ANTHROPIC_API_KEY_FALLBACK2: "", ANTHROPIC_BASE_URL: "http://127.0.0.1:9", CLAUDE_CLI_PATH: "/usr/bin/false" };
             delete env.VERCEL;
             const envFile = existsSync(join(root, ".env.local")) ? join(root, ".env.local") : join(HERE, "../../.env.local");
             const c = spawn(process.execPath, ["--conditions=react-server", "--import", join(HERE, "ctx-hooks.mjs"), `--env-file=${envFile}`, join(HERE, "ctx-size.ts"), "--child", jobFile], { cwd: root, env: env as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] });
@@ -117,7 +125,7 @@ async function parent() {
       ),
   );
   const parts = jobs.filter((j) => j.cards.length || j.units.length).map((j) => JSON.parse(readFileSync(join(partDir, `${j.name}.json`), "utf8")) as { cards: CardOut[]; units: UnitOut[] });
-  const result = { root, at: new Date().toISOString(), env: PROD_ENV, user, ms: Date.now() - t0, cards: parts.flatMap((p) => p.cards).sort((a, b) => a.id.localeCompare(b.id)), units: parts.flatMap((p) => p.units).sort((a, b) => a.id.localeCompare(b.id)) };
+  const result = { root, at: new Date().toISOString(), env: PROD_ENV, path: cli ? "cli" : "api", pick: pickAll, biz, user, ms: Date.now() - t0, cards: parts.flatMap((p) => p.cards).sort((a, b) => a.id.localeCompare(b.id)), units: parts.flatMap((p) => p.units).sort((a, b) => a.id.localeCompare(b.id)) };
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, JSON.stringify(result, null, 1));
   writeFileSync(out.replace(/\.json$/, ".md"), summary(result));
@@ -125,7 +133,7 @@ async function parent() {
 }
 
 /** 요약 md: 기능 × 트랙별 전체·부분 크기(최소·중앙·최대)와 캐시 앞뒤 */
-function summary(r: { root: string; at: string; cards: CardOut[]; units: UnitOut[] }): string {
+function summary(r: { root: string; at: string; path?: string; pick?: boolean; biz?: string[]; cards: CardOut[]; units: UnitOut[] }): string {
   const man = (n: number) => (n === 0 ? "0" : `${(n / 10_000).toFixed(1)}만`);
   const fmt = (s: ReturnType<typeof spread>) => (s ? `${man(s.min)} · ${man(s.median)} · ${man(s.max)}` : "—");
   const first = (a?: ActResult) => a?.requests[0];
@@ -159,7 +167,8 @@ function summary(r: { root: string; at: string; cards: CardOut[]; units: UnitOut
   return [
     `# 요청 크기 스냅샷 S0 — ${r.at}`,
     "",
-    `- 코드: \`${r.root}\` · 운영 설정 ${Object.entries(PROD_ENV).map(([k, v]) => `${k}=${v}`).join(" · ")} · AI 호출 없음(요청을 SDK 앞에서 붙잡음)`,
+    `- 코드: \`${r.root}\` · 운영 설정 ${Object.entries(PROD_ENV).map(([k, v]) => `${k}=${v}`).join(" · ")} · AI 호출 없음(${r.path === "cli" ? "CLI 경로 — CLI에 넘길 글을 붙잡음, CLI는 안 부름. 공유 덩이는 요청 글 앞에 붙어 「공유」 칸 0" : "요청을 SDK 앞에서 붙잡음"})`,
+    `- 근거 고르기: 집필·블록 ${r.pick ? "카드 전용 자료·보고서 추가자료 전부(--pick)" : "운영에 저장된 근거만"} · 경영관리 주요사업 초안 참고 ${r.biz?.length ? r.biz.join(", ") : "없음"}`,
     `- 전체 = 시스템 + 공유 덩이 + 요청 글(+끝부분). 「첨부」= <attachment>·카드 전용 자료 <source file:N>, 「known」= 블록 요청의 숫자 근거 글, 「캐시 앞」= 마지막 캐시 표지까지`,
     `- 작성지원 개선 제안 기준 선별 켜짐 ${sel.filter(Boolean).length}/${sel.length}장. 「없음」= 그 요청을 만들지 않음(점검표 없음·운영 구성안/초안 없음 등 — 카드·지표별 메시지는 json)`,
     ...rows,
@@ -169,7 +178,7 @@ function summary(r: { root: string; at: string; cards: CardOut[]; units: UnitOut
 
 // ───────────── 자식: 서버 액션 돌리고 붙잡기 ─────────────
 async function child() {
-  const job = JSON.parse(readFileSync(argv[argv.indexOf("--child") + 1], "utf8")) as { cards: string[]; units: string[]; raw: string[]; rawDir: string; out: string };
+  const job = JSON.parse(readFileSync(argv[argv.indexOf("--child") + 1], "utf8")) as { cards: string[]; units: string[]; raw: string[]; rawDir: string; out: string; pick?: boolean; biz?: string[] };
   const R = (p: string) => import(`pdca-root:/${p}`);
   const stub = (p: string) => import(new URL(`./ctx-stubs/${p}`, import.meta.url).href);
   const [{ ctx, drain }, { ctxDb, ctxStore, ctxRealFrom }] = await Promise.all([stub("state.mjs"), stub("db.mjs")]);
@@ -222,7 +231,10 @@ async function child() {
     const { data: mats } = await db.from("card_materials").select("id").eq("card_id", id);
     const { data: report } = await db.from("reports").select("id").eq("eval_unit_id", card.eval_unit_id).eq("team_id", card.team_id).eq("year", YEAR).maybeSingle();
     const { data: rmats } = report ? await db.from("report_materials").select("id").eq("report_id", report.id) : { data: [] };
-    const sources = { card: (mats ?? []).map((m: { id: unknown }) => String(m.id)), report: (rmats ?? []).map((m: { id: unknown }) => String(m.id)) };
+    const bizIds = mg ? (job.biz ?? []) : [];
+    const sources = { card: (mats ?? []).map((m: { id: unknown }) => String(m.id)), report: (rmats ?? []).map((m: { id: unknown }) => String(m.id)), ...(bizIds.length ? { biz: bizIds } : {}) };
+    // --pick·--biz: 집필·블록에도 화면처럼 고른 근거(저장된 근거 ∪ 지금 고른 것 — draft-sources.ts mergeSources)
+    const pick = job.pick || bizIds.length ? { card: job.pick ? sources.card : [], report: job.pick ? sources.report : [], ...(bizIds.length ? { biz: bizIds } : {}) } : undefined;
     const out: CardOut = { id, unit: card.eval_unit_id, mg, files: sources.card.length + sources.report.length, actions: {} };
     for (const mode of ["improve", "discover", "reflect", "followup"]) {
       const fd = new FormData();
@@ -237,11 +249,11 @@ async function child() {
     const { data: real } = await ctxRealFrom("card_report_drafts").select("*").eq("card_id", id).eq("year", YEAR).maybeSingle();
     if (real?.outline) {
       ctxStore.own("card_report_drafts", id, strip(real));
-      out.actions.draft = await act(`${id}/draft`, () => outlineA.approveReportOutline(uid));
+      out.actions.draft = await act(`${id}/draft`, () => outlineA.approveReportOutline(uid, pick ? { pick } : undefined));
     } else out.actions.draft = { ms: 0, message: null, jobs: [], error: null, skipped: "운영 구성안 없음", requests: [] };
     if (real?.spec) {
       ctxStore.own("card_report_drafts", id, strip(real));
-      out.actions.block = await act(`${id}/block`, () => editA.runDraftBlockEdit(uid, { blockIndex: 0, kind: "edit", request: BLOCK_REQUEST, quote: "", version: real.updated_at }), { block: true });
+      out.actions.block = await act(`${id}/block`, () => editA.runDraftBlockEdit(uid, { blockIndex: 0, kind: "edit", request: BLOCK_REQUEST, quote: "", version: real.updated_at, ...(pick ? { pick } : {}) }), { block: true });
     } else out.actions.block = { ms: 0, message: null, jobs: [], error: null, skipped: "운영 초안 없음", requests: [] };
     cards.push(out);
   }

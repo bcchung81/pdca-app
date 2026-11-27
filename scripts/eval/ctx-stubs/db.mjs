@@ -1,6 +1,8 @@
 // ctx 실행기 DB 클라이언트: 서비스 키로 운영 DB를 읽기만 하고, 초안 표(card_report_drafts·eval_unit_drafts) 중 맡은 행은 프로세스 안 저장소(../ctx-store-core.ts)로.
 //  - 그 밖의 표 쓰기는 던짐. 첨부 표(card_materials·report_materials·eval_materials)의 쓰기(읽은 글 채우기)는 쓰지 않고 지나감(그 글은 그 프로세스에서만 씀)
 //  - rpc: eval_card_ledgers(서비스 키로 같은 행 — 권한 판정만 빠짐), mark_ai_request_phase(아무것도 안 함). 그 밖은 던짐
+//  - rpc mg_biz_ref_texts(2026-11-27): 서비스 키로 같은 규칙(DB 함수는 auth.uid()로 권한을 봐서 서비스 키면 0행) — 붙임은 그 초안 spec.sources 중 그 카드 소속·읽은 글 있는 것.
+//    CTX_BIZ_ALL_FILES=1이면 붙임 = 그 주요사업 카드 전용 자료 전부 + 그 보고서 추가자료 전부(「첨부를 넣어 다시 쓴 초안」 가정 — 측정 전용)
 //  - CTX_STORE_FILE이 있으면 저장소가 바뀔 때마다 맡은 행 전부를 그 파일에 씀(지표 비교 실행 — data/evals/ctx/run/<팔>/<지표>-r<회차>.json)
 import { readFileSync, writeFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
@@ -130,6 +132,7 @@ export function ctxDb() {
   db.rpc = (fn, args) => {
     ctx.rpcs.push(fn);
     if (fn === "eval_card_ledgers") return ledgers(db, args?.p_ids ?? null);
+    if (fn === "mg_biz_ref_texts") return bizRefTexts(args ?? {});
     if (fn === "mark_ai_request_phase" || fn === "eval_unit_draft_edit_add") return Promise.resolve({ data: null, error: null });
     if (READ_RPCS.has(fn)) return rpc(fn, args);
     throw new Error(`ctx: 예상 밖 rpc ${fn}(운영 DB 쓰기를 막으려고 멈춤)`);
@@ -164,4 +167,31 @@ export async function fakeReq(feature, mode) {
   const c = { id: ++ctx.seq, feature, mode, at: Date.now() };
   ctx.calls.push(c);
   return { ok: true, id: c.id, finish: async (f) => { if (c.status) return; c.ms = Date.now() - c.at; Object.assign(c, { status: f.status, model: f.model, usage: f.usage, timings: f.timings, error: f.error }); } };
+}
+
+/** mg_biz_ref_texts 흉내(supabase/migrations/20261112100000_mg_biz_refs.sql — 권한 판정만 빠짐, 지문은 JSON 글 md5 대신 길이 표지) */
+async function bizRefTexts({ p_card_id, p_year, p_biz_ids }) {
+  const ids = Array.isArray(p_biz_ids) ? p_biz_ids : [];
+  if (!p_card_id || !ids.length || ids.length > 30) return { data: [], error: null };
+  const { data: me } = await rawFrom("cards").select("id, eval_unit_id, status").eq("id", p_card_id).maybeSingle();
+  if (!me || me.status !== "active" || !String(me.eval_unit_id).startsWith("MG-")) return { data: [], error: null };
+  const { data: bs } = await rawFrom("cards").select("id, eval_unit_id, team_id, status, task_no, title, data").in("id", ids);
+  const all = process.env.CTX_BIZ_ALL_FILES === "1";
+  const out = [];
+  for (const b of bs ?? []) {
+    if (b.status !== "active" || String(b.eval_unit_id).startsWith("MG-")) continue;
+    const { data: d } = await rawFrom("card_report_drafts").select("spec, updated_at, unknown_numbers").eq("card_id", b.id).eq("year", p_year).maybeSingle();
+    if (!d || !d.spec || typeof d.spec !== "object" || Array.isArray(d.spec)) continue;
+    const { data: team } = b.team_id ? await rawFrom("teams").select("name").eq("id", b.team_id).maybeSingle() : { data: null };
+    const { data: rep } = await rawFrom("reports").select("id").eq("eval_unit_id", b.eval_unit_id).eq("team_id", b.team_id).eq("year", p_year).maybeSingle();
+    const { data: cms } = await rawFrom("card_materials").select("id, file_name, parsed_text, created_at").eq("card_id", b.id).order("created_at");
+    const { data: rms } = rep ? await rawFrom("report_materials").select("id, file_name, parsed_text, created_at").eq("report_id", rep.id).order("created_at") : { data: [] };
+    const src = Array.isArray(d.spec.sources) ? d.spec.sources.filter((s) => s && (s.kind === "card" || s.kind === "report")) : [];
+    const pickOf = (kind, rows) => (all ? rows : src.filter((s) => s.kind === kind).map((s) => rows.find((r) => String(r.id) === String(s.id))).filter(Boolean));
+    const files = [...pickOf("card", cms ?? []).map((m) => ({ kind: "card", m })), ...pickOf("report", rms ?? []).map((m) => ({ kind: "report", m }))]
+      .filter((x) => x.m.parsed_text)
+      .map((x) => ({ kind: x.kind, id: String(x.m.id), name: x.m.file_name, text: x.m.parsed_text }));
+    out.push({ biz_card_id: b.id, group_name: b.data?.group ?? null, task_no: b.task_no, title: b.title, team_name: team?.name ?? null, data: b.data, spec: d.spec, stamp: `ctx-${JSON.stringify(d.spec).length}`, updated_at: d.updated_at, unknown_numbers: d.unknown_numbers ?? [], files });
+  }
+  return { data: out, error: null };
 }
