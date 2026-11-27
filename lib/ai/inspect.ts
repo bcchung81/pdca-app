@@ -34,7 +34,7 @@ type Json = LooseJson;
 /** 월간 점검 프롬프트 파일(resources/prompts/inspection)에 있어야 하는 절 */
 export const INSPECT_PROMPT_SPEC: PromptSpec = {
   system: ["system", "peer.none", "peer.ready", "peerNotice.none", "peerNotice.ready"],
-  request: ["head", "period", "pre.yes", "pre.no", "task", "business", "sub", "sub.withList", "kind", "kind.none", "dept", "knowledge", "knowledge.peer", "knowledge.noPeer", "card", "refs", "peers"],
+  request: ["shared", "head", "period", "pre.yes", "pre.no", "task", "business", "sub", "sub.withList", "kind", "kind.none", "dept", "knowledge", "knowledge.peer", "knowledge.noPeer", "card", "refs", "peers"],
   schema: [
     "evidence.key",
     "evidence.quote",
@@ -159,7 +159,28 @@ export function inspectionCardText(card: Json): string {
   return out.join("\n");
 }
 
+/**
+ * 요청 앞 공유 덩이: 「지식 조각」·「붙임2 사례」 — 근거(gatherInspectionKnowledge)는 주요사업 단위로만 달라지므로 같은 주요사업 카드끼리 바이트까지 같아야 함
+ * (API는 캐시 표지를 달아 같은 사업 카드가 읽고, CLI는 요청 글 앞에 이어 붙임). 카드·점검일자에 따라 바뀌는 글은 넣지 않음
+ */
+export function inspectionShared(p: PromptSet, refs: KnowledgeRef[], ctx: Pick<InspectContext, "hasPeerCases">): string {
+  const r = (key: string) => fillFrom(p, "request", key);
+  const knowledge = refs.filter((x) => x.unitType !== "peer_case");
+  return [r("shared"), "", r("refs"), inspectKnowledgeBlock(knowledge), ...(ctx.hasPeerCases ? ["", r("peers"), peerCaseBlock(refs)] : [])].join("\n");
+}
+
+/** 요청 글 두 조각: shared(근거 — 주요사업 단위, inspectionShared) + prompt(머리 줄·「카드」 — 카드 단위) */
+export function inspectionParts(p: PromptSet, card: Json, refs: KnowledgeRef[], ctx: InspectContext): { shared: string; prompt: string } {
+  return { shared: inspectionShared(p, refs, ctx), prompt: inspectionCardPrompt(p, card, refs, ctx) };
+}
+
+/** 요청 글 전체(CLI에 넘기는 글 — 공유 덩이 + 카드 몫, run.ts knowledgeStructured와 같은 이음) */
 export function inspectionPrompt(p: PromptSet, card: Json, refs: KnowledgeRef[], ctx: InspectContext): string {
+  const { shared, prompt } = inspectionParts(p, card, refs, ctx);
+  return [shared, prompt].join("\n\n");
+}
+
+function inspectionCardPrompt(p: PromptSet, card: Json, refs: KnowledgeRef[], ctx: InspectContext): string {
   const r = (key: string, vars: Record<string, string | number> = {}) => fillFrom(p, "request", key, vars);
   const b = ctx.business;
   const kind = [card?.overview?.kind, card?.overview?.term].filter(Boolean).join(" · ") || r("kind.none");
@@ -178,10 +199,6 @@ export function inspectionPrompt(p: PromptSet, card: Json, refs: KnowledgeRef[],
     "",
     r("card"),
     dataEnvelope("card", inspectionCardText(card)),
-    "",
-    r("refs"),
-    inspectKnowledgeBlock(knowledge),
-    ...(ctx.hasPeerCases ? ["", r("peers"), peerCaseBlock(refs)] : []),
   ].join("\n");
 }
 

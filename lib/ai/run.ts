@@ -52,7 +52,7 @@ import { ledgerOutcomeItems } from "../reports/mg-close.ts";
 import { MG_LIMITS, type MgLimits, type MgOutlineOutput, type MgPartRedo, type MgSibling, mgBundlePrompt, mgClosePrompt, mgDiagramPrompt, mgItemsPrompt, mgOutcomePrompt, mgPartPrompt, mgSiblingsPrompt } from "../reports/mg-outline.ts";
 import type { DiagramHint } from "../reports/diagram-hints.ts";
 import { DEFAULT_TRACK, MGMT_TRACK, type TrackSpec, trackSpecOfUnit } from "../tracks/index.ts";
-import { type InspectContext, type InspectOutput, inspectSystemText, inspectionPrompt } from "./inspect.ts";
+import { type InspectContext, type InspectOutput, inspectSystemText, inspectionParts } from "./inspect.ts";
 import { type InspectMgOutput, type MgmtInspectContext, inspectMgPrompt, inspectMgSystemText } from "./inspect-mg.ts";
 import { type KnowledgeRef, type PromptFile, type WriterRequest, type WriterResult, userPrompt } from "./writer.ts";
 import { type AiProvider, aiProviderFrom, apiKeysFrom, keyOrder } from "./provider.ts";
@@ -886,13 +886,15 @@ export interface InspectionCall {
 export async function callInspection(input: { card: LooseJson; refs: KnowledgeRef[]; ctx: InspectContext }): Promise<InspectionCall> {
   const { prompts, schema } = inspectPrompts();
   const system = inspectSystem(input.ctx.hasPeerCases, prompts, trackSpecOfUnit(input.ctx.business?.id));
-  const prompt = inspectionPrompt(prompts, input.card, input.refs, input.ctx);
+  // 근거(주요사업 단위)는 요청 앞 공유 덩이 — API는 캐시 표지를 달아 같은 사업 카드가 이어서 읽고, CLI는 요청 글 앞에 이어 붙임(knowledgeStructured와 같은 꼴).
+  // 2026-11-27 XTOK-A1 CLI 시험: 순서만 바뀜·품질 기준과 같음(주요사업 54/60 대 53/60). 경영관리(callInspectionMg)는 재시험 전이라 그대로
+  const { shared, prompt } = inspectionParts(prompts, input.card, input.refs, input.ctx);
   if (aiProvider() === "api") {
-    const r = await structuredApi({ feature: "inspection", system, prompt, schema, maxTokens: FEATURE_MAX_TOKENS.inspection });
+    const r = await structuredApi({ feature: "inspection", system, shared: [shared], prompt, schema, maxTokens: FEATURE_MAX_TOKENS.inspection });
     return { output: r.output, model: r.model, provider: "api", usage: r.usage };
   }
   // CLI 제한 10분(경영관리와 같음): 2026-10 실측 출력 5~5.9만 토큰 ≈ 6~7분 — 예전 8분 제한은 여유가 적음
-  const r = await structuredCli({ feature: "inspection", system, prompt, schema, timeoutMs: 600_000 });
+  const r = await structuredCli({ feature: "inspection", system, prompt: [shared, prompt].join("\n\n"), schema, timeoutMs: 600_000 });
   return { output: r.output, model: r.model, provider: r.provider, usage: r.usage };
 }
 

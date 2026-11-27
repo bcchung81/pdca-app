@@ -10,6 +10,7 @@ import {
   checkEvidence,
   inspectSystemText,
   inspectionCardText,
+  inspectionParts,
   inspectionPrompt,
   normalizeDirection,
   oneLine,
@@ -187,4 +188,20 @@ test("사례제안 글: 기관명·사업명·등급은 붙임2 조각에서, �
   const v = verifyInspection(output({ case: { key: "peer25-biz/001", summary: "요약", insight: "시사점" } }), [...refs, ...peers], { ...ctx, hasPeerCases: true }, { model: "m", at: "" });
   assert.equal(v.result.overview.case, "가상기관A — 시험 서비스 사업(B+): 요약\n▸ 인사이트: 시사점");
   assert.ok(!v.result.notices.includes(NOTICE_NO_PEER), "붙임2가 있으면 미확보 알림 없음");
+});
+
+test("공유 덩이(2026-11-27 XTOK-A1): 같은 주요사업 두 카드·다른 점검일자의 근거 덩이가 바이트까지 같고, 카드·날짜 글은 카드 몫에만 — 전체 글 = 공유 + 카드 몫", () => {
+  const a = { taskNo: "1-가", title: "첫째 과제", targetBusiness: "전파품질 향상", deptText: "가팀", overview: { kind: "고도화" } };
+  const b = { taskNo: "2-나", title: "둘째 과제 <원장>", targetBusiness: "전파자원 공급", deptText: "나팀" };
+  const all = [...refs, ...peers];
+  const pa = inspectionParts(P, a, all, { ...ctx, hasPeerCases: true });
+  const pb = inspectionParts(P, b, all, { ...ctx, today: "2026-10-02", period: "2026-10", preMonth: true, hasPeerCases: true });
+  assert.equal(pa.shared, pb.shared, "같은 사업이면 공유 덩이가 같음");
+  for (const s of ["첫째 과제", "둘째 과제", "2026-09-26", "2026-10-02", "점검월", "가팀", "전파품질 향상"]) assert.ok(!pa.shared.includes(s), `공유 덩이에 카드·날짜 글 없음: ${s}`);
+  assert.ok(pa.shared.startsWith("점검 근거(이 주요사업 공통)입니다."));
+  assert.ok(pa.shared.includes('<source key="plan-2607/eval25/BZ-1/e3/p01"') && pa.shared.includes("「붙임2 사례」\n<case key=\"peer25-biz/001\""));
+  assert.ok(pa.prompt.includes("과제: 1-가 첫째 과제") && !pa.prompt.includes("<source ") && !pa.prompt.includes("<case "), "카드 몫에는 근거가 없음");
+  assert.equal(inspectionPrompt(P, a, all, { ...ctx, hasPeerCases: true }), `${pa.shared}\n\n${pa.prompt}`);
+  // 붙임2가 없으면 공유 덩이에 「붙임2 사례」 블록도 없음(같은 사업 안에서는 늘 같은 값)
+  assert.ok(!inspectionParts(P, a, refs, ctx).shared.includes("「붙임2 사례」"));
 });
