@@ -3,7 +3,7 @@ import "server-only";
 // 평가구분 지표(기관장평가·동반성장) 초안의 근거 모으기·작업 시작·저장 — 경평 초안 서버 액션(app/(app)/reports/cards/*)의 지표 갈래가 부름(주체 열쇠 unit:<지표 id> — lib/evals/subject.ts).
 // prepareUnitDraft는 카드 갈래(draft-prepare.ts prepareDraft)와 같은 모양(Prepared)을 돌려줘 경영관리 엔진 함수(lib/reports/mg-*.ts)를 그대로 쓰게 하고, 지표에만 있는 값은 unit 칸에 둠.
 // 판정: 쓰기는 requireEvalManager(평가담당·관리자 — 성과관리팀은 보기만), 읽기 전용 호출(블록 질문·목록)은 requireEvalReader. 확정 중에는 쓰기를 거절(최종 판정은 RLS — 확정 중 쓰기는 0행).
-// 재료(핸드오프 §4.3, 계획 §4.3): 이 지표 + 평가구분 공통 자료 파일(고른 것만 — 다른 지표 파일 id는 「찾을 수 없음」으로 거절, 「AI에 보내지 않음」 파일은 읽지 않고 빼며 경고) · 확정 매칭 과제 원장(rpc eval_card_ledgers — auto·rejected는 뺌) ·
+// 재료(핸드오프 §4.3, 계획 §4.3): 범위(unit_ids)에 이 지표가 든 자료 파일 + 평가구분 공통 자료 파일(고른 것만 — 범위 밖 파일 id는 「찾을 수 없음」으로 거절, 「AI에 보내지 않음」 파일은 읽지 않고 빼며 경고) · 확정 매칭 과제 원장(rpc eval_card_ledgers — auto·rejected는 뺌) ·
 // 지표·평가구분 설정(지침 두 자리·판형·평가 관점). 공통 지식·카드 전용 자료·경평 초안·형제 짜임·목차·쪽 배정은 읽지 않음(D8·금기 4).
 // 숫자 근거는 저장 초안 다시 세기(lib/reports/draft-recount-queries.ts recountUnitStored)와 같은 조립(lib/evals/known.ts evBuild) — 만들 때 = 다시 셀 때.
 
@@ -12,31 +12,30 @@ import { revalidatePath } from "next/cache";
 import { loadMaterialTexts } from "../../../lib/ai/attachments.ts";
 import { type AiJobStart, launchAiJob, startAiJob } from "../../../lib/ai/background.ts";
 import type { JobKind } from "../../../lib/ai/jobs.ts";
-import { MATERIAL_COLS, type MaterialRow, PARSER_VERSION } from "../../../lib/ai/material-text.ts";
+import { MATERIAL_COLS, type MaterialRow } from "../../../lib/ai/material-text.ts";
 import { RECORDED_MODEL_MS, matchRecordedModel } from "../../../lib/ai/recorded-model.ts";
 import { type AiRequestStart, startAiRequest } from "../../../lib/ai/request-log.ts";
 import type { MgEngineInput, MgEngineSets } from "../../../lib/ai/run.ts";
 import type { CurrentUser } from "../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../lib/evals/access.ts";
 import { changedLines, type UnitNow } from "../../../lib/evals/changed.ts";
-import { type EvMinShape, evFillVolume, evItemVolumeWarnings, evLimits, evMinShape, evMinTableWarnings, evTitleTimingWarnings } from "../../../lib/evals/engine.ts";
-import { guideFillLead, guideHash } from "../../../lib/evals/guide.ts";
-import { type EvFileView, type EvSibling, evFileViews, evViewFiles } from "../../../lib/evals/file-sections.ts";
+import { type EvMinShape, evItemVolumeWarnings, evLimits, evMinTableWarnings, evTitleTimingWarnings } from "../../../lib/evals/engine.ts";
+import { guideHash } from "../../../lib/evals/guide.ts";
+import type { EvFileView, EvSibling } from "../../../lib/evals/file-sections.ts";
 import { aiExcludedWarning, splitAiExcluded } from "../../../lib/evals/files.ts";
 import { EVAL_YEAR, type EvalKind, evalKindOfUnit } from "../../../lib/evals/kinds.ts";
-import { type EvFile, type EvKnown, evBuild, evKnown, evYearSources } from "../../../lib/evals/known.ts";
-import { evalLens } from "../../../lib/evals/lens.ts";
+import { scopeOfRow, unitIdFor } from "../../../lib/evals/scope.ts";
+import { type EvFile, type EvKnown, evYearSources } from "../../../lib/evals/known.ts";
+import { evAssemble, fileStamp } from "../../../lib/evals/assemble.ts";
 import type { EvalLedgerRow } from "../../../lib/evals/match.ts";
-import { evDraftFiles, evMaterials, evOrderFiles, evVolumeItems } from "../../../lib/evals/materials.ts";
 import type { PageFormat } from "../../../lib/evals/page-format.ts";
 import { ledgerTargetDoneWarnings, otherItemNumberWarnings, planDoneWarnings } from "../../../lib/evals/plan-check.ts";
 import { type KindSettingsDbRow, type UnitSettingsDbRow, type UnitSettingsView, toKindView, toUnitView } from "../../../lib/evals/settings.ts";
 import { subjectOf, unitModePattern, unitMode } from "../../../lib/evals/subject.ts";
-import { type EvLedger, type EvalMatchRow, confirmedLedgers, evActuals, evCardJson, evContext, evItemPages, evThemeCount, missingLedgers, readLedgerTag } from "../../../lib/evals/unit-card.ts";
+import { type EvLedger, type EvalMatchRow, confirmedLedgers, evCardJson, evItemPages, evThemeCount, missingLedgers } from "../../../lib/evals/unit-card.ts";
 import { isoDay } from "../../../lib/format.ts";
 import type { KnowledgeBundle } from "../../../lib/knowledge/bundle.ts";
 import type { LooseJson } from "../../../lib/loose-json.ts";
-import { reportBlockPromptsEv, reportDraftPromptsEv, reportOutlinePromptsEv } from "../../../lib/prompts/sets.ts";
 import type { Block } from "../../../lib/reports/blocks.ts";
 import type { ResultBox } from "../../../lib/reports/block-edit.ts";
 import { type Composition, readComposition } from "../../../lib/reports/composition.ts";
@@ -50,7 +49,7 @@ import { recheckMgSection } from "../../../lib/reports/mg-draft.ts";
 import { type MgLimits, mgThemeIssues } from "../../../lib/reports/mg-outline.ts";
 import { type ReportSectionSpec, type ReportSource, evidenceOf, readSection, sectionContext } from "../../../lib/reports/section.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
-import type { DraftFile, DraftSources, Prepared, ReportDraftState } from "../reports/cards/draft-prepare.ts";
+import type { DraftSources, Prepared, ReportDraftState } from "../reports/cards/draft-prepare.ts";
 
 /** 확정 중 쓰기 거절(화면 띠 app/(app)/evals/[unit]/derive.ts CONFIRMED_NOTE와 같은 글) */
 export const UNIT_CONFIRMED_MSG = "확정한 지표입니다 — 고치려면 확정을 풀어 주세요.";
@@ -62,9 +61,9 @@ const MISSING_MSG = "고른 자료 중 찾을 수 없는 것이 있습니다. �
 
 const UNIT_COLS = "eval_unit_id, pages, guide, evals, item_notes, findings, meta, sort, active, updated_by, updated_at, unit:eval_units!inner(name, track)";
 const KIND_COLS = "guide, page_format, meta, updated_by, updated_at";
-const FILE_COLS = `${MATERIAL_COLS}, kind, year, eval_unit_id, eval_no, doc_type, is_evidence, scanned, ai_excluded`;
+const FILE_COLS = `${MATERIAL_COLS}, kind, year, eval_unit_id, unit_ids, eval_no, doc_type, is_evidence, scanned, ai_excluded`;
 
-type EvalFileRow = MaterialRow & { kind: string; year: number; eval_unit_id: string | null; eval_no: number | null; doc_type: number; is_evidence: boolean; scanned: boolean; ai_excluded: boolean };
+type EvalFileRow = MaterialRow & { kind: string; year: number; eval_unit_id: string | null; unit_ids?: string[] | null; eval_no: number | null; doc_type: number; is_evidence: boolean; scanned: boolean; ai_excluded: boolean };
 type UnitRow = UnitSettingsDbRow & { findings: unknown; active: boolean };
 
 /** 주체 열쇠 → 지표 id(지표 열쇠가 아니면 null — 카드 열쇠·쓰레기 값). 서버 액션 맨 앞 분기가 씀 */
@@ -85,7 +84,7 @@ export interface UnitCtx {
   views: Map<string, EvFileView>;
   /** 몫 단위 파일(나눈 파일은 평가내용 몫마다 — 「다른 사업의 숫자」 묶음·「자료 필요」 판정이 씀) */
   itemFiles: EvFile[];
-  /** 고른 자료 파일(이 지표·공통 — 못 읽은 것 포함, 구성안 근거 목록에 남겨 승인 때 다시 읽어 봄: 카드 갈래 picked와 같음. 「AI에 보내지 않음」 파일은 뺌) */
+  /** 고른 자료 파일(이 지표·공통 — unitId는 이 지표 관점의 값(공통 null · 이 지표 id, lib/evals/scope.ts unitIdFor), 못 읽은 것 포함, 구성안 근거 목록에 남겨 승인 때 다시 읽어 봄: 카드 갈래 picked와 같음. 「AI에 보내지 않음」 파일은 뺌) */
   picked: Array<{ id: string; unitId: string | null }>;
   /** 고른 자료 중 「AI에 보내지 않음」이라 뺀 파일 이름(경고 — unitWarnings) */
   excluded: string[];
@@ -94,6 +93,8 @@ export interface UnitCtx {
   /** 숫자 근거 세 벌(근거·목표 근거·인용 대조) — 계획 수치 완료형 점검이 씀 */
   k: EvKnown;
   engine: MgEngineInput & { sets: Required<MgEngineSets>; limits: MgLimits };
+  /** 집필 요청 엔진 값(자료 블록 stage draft — lib/evals/assemble.ts). ⑦ 타 기관 사례 본문을 뺀 글 */
+  engineDraft: MgEngineInput & { sets: Required<MgEngineSets>; limits: MgLimits };
   /** 1쪽 이하 지표의 최소 짜임(없으면 null) */
   min: EvMinShape | null;
   /** 분량 채움 보강 블록 요청 맨 앞의 지표 작성 지침 절(lib/evals/guide.ts guideFillLead — 지표 지침이 비면 없음) */
@@ -197,14 +198,14 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
   const base: string | null = cur?.updated_at ?? null;
   const view = toUnitView(row);
   const kindView = kindRow ? toKindView(evalKind, kindRow as KindSettingsDbRow) : null;
-  const notes: string[] = [];
-  if (kindView?.pageFormatBroken) notes.push("판형: 평가구분 판형 값을 읽지 못해 화면 판면 기준으로 분량을 어림했습니다 — 지표 설정을 확인해 주세요.");
-  const format: PageFormat = kindView?.pageFormat ?? {};
-
-  // 자료 파일: 이 지표 + 평가구분 공통만(같은 평가구분·연도). 다른 지표 파일은 읽지 않고 「찾을 수 없음」
+  // 자료 파일: 범위(unit_ids — lib/evals/scope.ts)에 이 지표가 든 것 + 평가구분 공통만(같은 평가구분·연도). 범위 밖 파일은 읽지 않고 「찾을 수 없음」.
+  // at = 이 지표 요청 관점의 unitId(공통 null · 이 지표 id) — 여러 지표 파일도 이 지표 요청에서는 「이 지표 파일」(아래 순수 코드는 그대로)
   const want = unitFileIds(sources);
   const { data: fileRows } = want.length ? await supabase.from("eval_materials").select(FILE_COLS).eq("kind", evalKind).eq("year", year).in("id", want) : { data: [] };
-  const mine = ((fileRows ?? []) as EvalFileRow[]).filter((r) => r.eval_unit_id === null || r.eval_unit_id === unitId);
+  const mine = ((fileRows ?? []) as EvalFileRow[]).flatMap((r) => {
+    const at = unitIdFor(scopeOfRow(r), unitId);
+    return at === undefined ? [] : [{ ...r, at }];
+  });
   const found = mine.map((r) => String(r.id));
   const missing = missingSources({ card: want, report: [] }, { card: found, report: [] }, opts.lenient ? true : opts.loose ? { card: unitFileIds(opts.loose), report: [] } : undefined);
   if (missing.length) return { ok: false, message: MISSING_MSG };
@@ -213,71 +214,41 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
   const { use: rows, excluded } = splitAiExcluded(want.flatMap((id) => byId.get(id) ?? []));
   const read = await loadMaterialTexts(supabase, "eval_materials", rows);
   const textOf = new Map(read.docs.map((d) => [d.id, d.text]));
-  const files = evOrderFiles(
-    rows.flatMap((r): EvFile[] => {
-      const text = textOf.get(String(r.id));
-      return text === undefined ? [] : [{ id: String(r.id), name: r.file_name, text, docType: Number(r.doc_type), isEvidence: r.is_evidence === true, scanned: r.scanned === true, unitId: r.eval_unit_id, evalNo: Number(r.eval_no ?? 0) }];
-    }),
-    unitId,
-  );
+  const readFiles = rows.flatMap((r): EvFile[] => {
+    const text = textOf.get(String(r.id));
+    return text === undefined ? [] : [{ id: String(r.id), name: r.file_name, text, docType: Number(r.doc_type), isEvidence: r.is_evidence === true, scanned: r.scanned === true, unitId: r.at, evalNo: Number(r.eval_no ?? 0) }];
+  });
   const skipped = read.failed.map((f) => `「${f.name}」(${f.error})`);
 
   // 확정 매칭 원장(auto·rejected는 재료가 아님)
   const conf = await confirmedOf(supabase, (matchRows ?? []) as EvalMatchRow[]);
   if (!conf.ok) return { ok: false, message: "매칭 과제 원장을 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요." };
   const { ledgers } = conf;
+
+  // 재료 순수 조립(요청 순서 파일·절 나누기·숫자 근거·맥락·엔진 값 — lib/evals/assemble.ts, 요청 크기 어림과 같은 함수)
+  const a = evAssemble({ view, kindView, findings: { unit: row.findings, kind: (kindRow?.meta as { findings?: unknown } | null)?.findings }, files: readFiles, ledgers, sibs, today: isoDay(), year });
+  const { files, lens, actuals, k, mg } = a;
+  const notes = [...a.notes];
   if (conf.missing.length) notes.push(`매칭: 확정한 과제 ${conf.missing.length}건의 원장을 읽지 못해(보관·삭제된 과제) 빼고 썼습니다 — 과제 매칭을 확인해 주세요.`);
-
-  // 요청 때 절 나누기(모델이 읽는 글만 — 숫자 근거·인용 대조는 원문 files 그대로). 같은 평가구분 지표를 못 읽으면 통째
-  const views = evFileViews(files, view, sibs);
-  const itemFiles = evViewFiles(files, views);
-
-  // 엔진 입력(lib/evals/unit-card.ts·lens.ts·materials.ts·engine.ts — 회차 3 창 C 순서)
-  const made = evBuild({ unit: view, files, ledgers });
-  const card = made.card;
-  // 추진성과 원장 보강은 그 평가내용 줄만·표지 걷기(readLedgerTag), 전체 분량 경고는 보강 목표와 같은 셈(evFillVolume — 절이 선 평가내용만)
-  const mg: MgDraftContext = { ...evContext({ unit: view, ledgers, format }), ledgerTag: readLedgerTag, volume: evFillVolume(evItemPages(view), view.pagesBasis), subject: "unit" };
-  const actuals = evActuals(ledgers, isoDay(), view.itemMode);
-  const lens = evalLens({ ...view, findings: row.findings }, { findings: (kindRow?.meta as { findings?: unknown } | null)?.findings });
-  const k = evKnown({ files, ledgers, lens, planSubject: view.planSubject });
-  const sets = { draft: reportDraftPromptsEv(), outline: reportOutlinePromptsEv(), block: reportBlockPromptsEv() };
-  const themes = evThemeCount(view);
-  const limits = evLimits(view.evals.length, themes);
-  const min = evMinShape(view.pages ?? 0, themes);
-  const engine = {
-    sets,
-    materials: evMaterials(sets.draft.prompts, { unit: view, guides: { kindGuide: kindView?.guide ?? null, indicatorGuide: view.guide }, files, ledgers, card, ctx: mg, year, lens, actuals, views }),
-    limits,
-    // 평가내용별 쪽 — 재료 없는 평가내용(「자료 필요」 — 자료 블록 묶음 머리와 같은 판정)은 구성안 분량 안내의 쪽 합·줄에서 뺌(evVolumeItems need)
-    volume: { items: evVolumeItems(view, itemFiles, ledgers), ...(min ? { min: { themes: min.themes, blocks: min.blocks } } : {}) },
-  };
-  const meta: EvDraftMeta = {
-    cards: ledgers.map((l) => ({ id: l.id, rev: Number(l.dataRev ?? 0), ...(l.evalNos[0] ? { evalNo: l.evalNos[0] } : {}) })),
-    ...(view.pages !== null ? { pages: view.pages } : {}),
-    guides: { kind: guideHash(kindView?.guide), unit: guideHash(view.guide) },
-  };
-  // 엔진 첨부(요청 「[첨부 N]」 순서 = 재료 글 순서). kind는 AI 호출 글에 안 쓰여 card로 둠(draft-prepare.ts mgAiFiles와 같음) — 초안 근거 목록은 sources(eval)
-  const draftFiles: DraftFile[] = evDraftFiles(files, view.planSubject).map((f) => ({ ...f, kind: "card" as const }));
-  const mode = `ev${files.length ? `+${files.length}f` : ""}+${ledgers.length}led${lens.length ? `+${lens.length}lens` : ""}`;
   return {
     ok: true,
     me,
     supabase,
-    card: { id: unitId, eval_unit_id: unitId, data: card, status: "active", data_rev: null, team_id: null, edition: null, updated_at: null },
+    card: { id: unitId, eval_unit_id: unitId, data: a.card, status: "active", data_rev: null, team_id: null, edition: null, updated_at: null },
     year,
     picked: [],
-    files: draftFiles,
+    files: a.draftFiles,
     skipped,
-    ctx: sectionContext(card, [], null),
+    ctx: sectionContext(a.card, [], null),
     prior: [],
     siblingsLayout: [],
     lens,
     actuals,
-    known: made.known,
+    known: a.known,
     quoteOnly: k.quoteOnly,
     own: [],
     kb: emptyBundle(unitId),
-    mode,
+    mode: a.mode,
     mg,
     mgSiblings: [],
     splitSiblings: [],
@@ -287,26 +258,27 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
       id: unitId,
       evalKind,
       view,
-      format,
+      format: a.format,
       files,
-      views,
-      itemFiles,
-      picked: rows.map((r) => ({ id: String(r.id), unitId: r.eval_unit_id })),
+      views: a.views,
+      itemFiles: a.itemFiles,
+      picked: rows.map((r) => ({ id: String(r.id), unitId: r.at })),
       excluded: excluded.map((r) => r.file_name),
       ledgers,
       k,
-      engine,
-      min,
-      fillLead: guideFillLead(sets.draft.prompts, view.guide),
-      meta,
-      sources: files.map((f) => ({ kind: "eval", id: f.id, name: f.name, stamp: fileStamp(PARSER_VERSION, f.text.length) })),
+      engine: a.engine,
+      engineDraft: a.engineDraft,
+      min: a.min,
+      fillLead: a.fillLead,
+      meta: a.meta,
+      sources: a.sources,
       notes,
     },
   };
 }
 
-/** 자료 파일의 읽은 판(spec.sources stamp — 판 + 읽은 글자 수, 「집필 뒤 재료가 바뀜」이 지금 행과 대조) */
-export const fileStamp = (parserVersion: string | null, chars: number | null) => `${parserVersion ?? ""}#${chars ?? ""}`;
+/** 자료 파일의 읽은 판(정의는 lib/evals/assemble.ts — 조립과 「집필 뒤 재료가 바뀜」이 같은 함수) */
+export { fileStamp } from "../../../lib/evals/assemble.ts";
 
 /** 지표 초안 경고(엔진 점검 뒤에 붙임 — 평가내용별 분량·최소 짜임 표(1쪽 이하 지표)·계획 수치 완료형(계획 파일·원장 목표)·다른 사업의 숫자·제목 수치 시점·「AI에 보내지 않음」이라 뺀 파일). 다시 점검(블록 고치기 등)도 같은 것 */
 export function unitWarnings(spec: ReportSectionSpec, p: UnitPrepared): string[] {
@@ -500,7 +472,7 @@ export async function loadUnitChanges(supabase: SupabaseClient, unitId: string, 
   try {
     const { files } = evSourceIds(spec);
     const [{ data: fileRows }, { data: matchRows }, { data: unitRow }, { data: kindRow }] = await Promise.all([
-      files.length ? supabase.from("eval_materials").select("id, file_name, parser_version, parsed_chars, ai_excluded").in("id", files) : Promise.resolve({ data: [] }),
+      files.length ? supabase.from("eval_materials").select("id, file_name, parser_version, parsed_chars, ai_excluded, eval_unit_id, unit_ids").in("id", files) : Promise.resolve({ data: [] }),
       supabase.from("eval_unit_cards").select("card_id, eval_no, status").eq("eval_unit_id", unitId).eq("year", year),
       supabase.from("eval_unit_settings").select("pages, guide").eq("eval_unit_id", unitId).eq("year", year).maybeSingle(),
       supabase.from("eval_kind_settings").select("guide").eq("kind", evalKind).eq("year", year).maybeSingle(),
@@ -508,7 +480,13 @@ export async function loadUnitChanges(supabase: SupabaseClient, unitId: string, 
     const conf = await confirmedOf(supabase, (matchRows ?? []) as EvalMatchRow[]);
     if (!conf.ok) return [];
     const now: UnitNow = {
-      files: ((fileRows ?? []) as Array<{ id: string; file_name: string; parser_version: string | null; parsed_chars: number | null; ai_excluded?: boolean }>).map((r) => ({ id: String(r.id), name: r.file_name, stamp: fileStamp(r.parser_version, r.parsed_chars), ...(r.ai_excluded === true ? { aiExcluded: true } : {}) })),
+      files: ((fileRows ?? []) as Array<{ id: string; file_name: string; parser_version: string | null; parsed_chars: number | null; ai_excluded?: boolean; eval_unit_id: string | null; unit_ids?: string[] | null }>).map((r) => ({
+        id: String(r.id),
+        name: r.file_name,
+        stamp: fileStamp(r.parser_version, r.parsed_chars),
+        ...(r.ai_excluded === true ? { aiExcluded: true } : {}),
+        ...(unitIdFor(scopeOfRow(r), unitId) === undefined ? { outOfScope: true } : {}),
+      })),
       ledgers: conf.ledgers.map((l) => ({ id: l.id, taskNo: l.taskNo, title: l.title, dataRev: Number(l.dataRev ?? 0) })),
       pages: unitRow?.pages === null || unitRow?.pages === undefined ? null : Number(unitRow.pages),
       guides: { kind: guideHash(kindRow?.guide), unit: guideHash(unitRow?.guide) },

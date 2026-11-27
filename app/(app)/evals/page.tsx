@@ -6,14 +6,15 @@ import { Empty, PageHeader, Screen, StatPanel, T, Tag, Toolbar } from "../../../
 import { requireUser } from "../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../lib/evals/access.ts";
 import { EVAL_YEAR, isEvalKind } from "../../../lib/evals/kinds.ts";
-import { materialSizes } from "../../../lib/evals/files.ts";
+import { inScope } from "../../../lib/evals/scope.ts";
 import { loadUnitSettings } from "../../../lib/evals/settings.ts";
 import { withReturn } from "../../../lib/nav/return-to.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import { getView, visibleEvalKinds } from "../../../lib/tracks/current.ts";
 import { type DraftState, DRAFT_STATE_LABEL, draftStateOf } from "./[unit]/derive.ts";
+import { loadKindEstimates } from "./estimate-load.ts";
 import { loadEvalMaterialItems, loadStoredMatches } from "./settings/data.ts";
-import { confirmedCardIds, materialMeter } from "./settings/match-model.ts";
+import { confirmedCardIds } from "./settings/match-model.ts";
 
 export const metadata: Metadata = { title: "지표 초안 · 경평AI비서" };
 
@@ -49,24 +50,26 @@ export default async function EvalsPage({ searchParams }: { searchParams: Promis
   const supabase = await createClient();
   const units = await loadUnitSettings(kind);
   const ids = units.map((u) => u.id);
-  const [{ data: drafts }, materials, stored, { data: metas }] = await Promise.all([
+  const [{ data: drafts }, materials, stored, { data: metas }, estimates] = await Promise.all([
     ids.length
       ? supabase.from("eval_unit_drafts").select("eval_unit_id, confirmed_at, outline_status, ver:spec->>version").eq("year", EVAL_YEAR).in("eval_unit_id", ids)
       : Promise.resolve({ data: [] as Array<{ eval_unit_id: string; confirmed_at: string | null; outline_status: string | null; ver: string | null }> }),
     loadEvalMaterialItems(kind),
     loadStoredMatches(ids),
     ids.length ? supabase.from("eval_unit_settings").select("eval_unit_id, meta").eq("year", EVAL_YEAR).in("eval_unit_id", ids) : Promise.resolve({ data: [] as Array<{ eval_unit_id: string; meta: unknown }> }),
+    // 재료 크기: 작업대 「자료」 창과 같은 값(실제 요청을 만드는 함수로 센 지표별 요청 크기 — 확정 과제 원장 몫 포함). 못 읽으면 칸에 「—」
+    loadKindEstimates(supabase, kind, EVAL_YEAR),
   ]);
   const stateOf = new Map<string, DraftState>((drafts ?? []).map((d) => [d.eval_unit_id, draftStateOf({ confirmed_at: d.confirmed_at, has_spec: d.ver !== null, outline_status: d.outline_status })]));
   const priority = new Set((metas ?? []).filter((m) => typeof m.meta === "object" && m.meta !== null && (m.meta as { priority?: unknown }).priority === true).map((m) => m.eval_unit_id));
-  const common = materials.items.filter((m) => m.unitId === null).length;
-  // 재료 크기: 작업대 「자료」 창과 같은 함수(확정 과제 원장 글자는 rpc가 무거워 목록에선 0 — 작업대에서)
-  const sizes = materialSizes(materials.sizeRows, ids);
+  const common = materials.items.filter((m) => m.scope === null).length;
+  const estOf = new Map(estimates.before.map((e) => [e.unitId, e]));
   const rows = units.map((u) => ({
     u,
-    meter: materialMeter(sizes[u.id], 0),
+    est: estOf.get(u.id) ?? null,
     state: stateOf.get(u.id) ?? ("none" as DraftState),
-    files: materials.items.filter((m) => m.unitId === u.id).length,
+    // 범위에 이 지표가 든 지표 지정 파일(평가구분 공통은 따로 셈)
+    files: materials.items.filter((m) => m.scope !== null && inScope(m.scope, u.id)).length,
     matched: confirmedCardIds(stored[u.id] ?? []).length,
     priority: priority.has(u.id),
   }));
@@ -91,7 +94,7 @@ export default async function EvalsPage({ searchParams }: { searchParams: Promis
             base={matchBase(open.id)}
             cardUid={one(sp.card)}
             unitHref={withReturn(`/evals/${encodeURIComponent(open.id)}?unit=1`, here)}
-            sizeRows={materials.sizeRows}
+            estimate={open ? (estOf.get(open.id) ?? null) : null}
           />
         ) : undefined
       }
@@ -148,14 +151,24 @@ export default async function EvalsPage({ searchParams }: { searchParams: Promis
                   </td>
                   <td className={`${T.td} font-mono text-ui text-muted-2`}>{r.u.pages !== null ? `${r.u.pages}쪽` : "—"}</td>
                   <td className={`${T.td} font-mono text-ui text-muted-2`}>{r.u.evals.length}개</td>
-                  <td className={`${T.td} font-mono text-ui text-muted-2`} title={`이 지표 파일 ${r.files}개 (평가구분 공통 ${common}개는 따로)`}>
+                  <td className={`${T.td} font-mono text-ui text-muted-2`} title={`범위에 이 지표가 든 지표 지정 파일 ${r.files}개 (평가구분 공통 ${common}개는 따로)`}>
                     {r.files}개
                   </td>
                   <td
-                    className={`${T.td} font-mono text-ui ${r.meter.level === "ok" ? "text-muted-2" : "text-warn"}`}
-                    title={`지표 파일 ${r.meter.unit.toLocaleString("ko-KR")}자 · 공통 파일 ${r.meter.common.toLocaleString("ko-KR")}자(AI에 보내지 않음 제외) · 확정 과제 원장 글자는 작업대 「자료」 창에서`}
+                    className={`${T.td} font-mono text-ui ${!r.est || r.est.level === "ok" ? "text-muted-2" : "text-warn"}`}
+                    title={
+                      r.est
+                        ? `프롬프트·요청 ${man(r.est.parts.fixed)} · 공통 파일 ${man(r.est.parts.common)} · 지표 파일 ${man(r.est.parts.own)} · 확정 과제 원장 ${man(r.est.parts.ledgers)} — 구성안·집필 중 큰 요청 기준(작업대 「자료」 창과 같은 값)`
+                        : "요청 크기를 읽지 못했습니다"
+                    }
                   >
-                    {man(r.meter.total)}자 <span className="text-xs">({Math.round(r.meter.ratio * 100)}%)</span>
+                    {r.est ? (
+                      <>
+                        {man(r.est.total)}자 <span className="text-xs">({Math.round(r.est.ratio * 100)}%)</span>
+                      </>
+                    ) : (
+                      "—"
+                    )}
                   </td>
                   <td className={`${T.td} font-mono text-ui`}>
                     <Link href={matchBase(r.u.id)} scroll={false} title="눌러서 과제 매칭 열기" className="text-link no-underline hover:underline">

@@ -15,8 +15,8 @@ import { requireEvalManager, requireEvalReader } from "../../../../lib/evals/acc
 import { UNIT_GUIDE } from "../../../../lib/evals/guide-view.ts";
 import { EVAL_YEAR, evalKindOfUnit, isEvalUnitId } from "../../../../lib/evals/kinds.ts";
 import { loadEvalMaterialItems, loadStoredMatches } from "../settings/data.ts";
-import { ledgerChars, materialMeter } from "../settings/match-model.ts";
-import { materialSizes } from "../../../../lib/evals/files.ts";
+import { loadKindEstimates } from "../estimate-load.ts";
+import { inScope } from "../../../../lib/evals/scope.ts";
 import { confirmedLedgers, evCardJson } from "../../../../lib/evals/unit-card.ts";
 import { GUIDE_MAX, PAGES_MAX, TITLE_MAX, loadKindSettings, loadUnitSettings } from "../../../../lib/evals/settings.ts";
 import { unitKey } from "../../../../lib/evals/subject.ts";
@@ -31,9 +31,9 @@ import { createClient } from "../../../../lib/supabase/server.ts";
 import { checkNeedsOf, outlineDataOf, threadOf } from "../../reports/cards/[uid]/derive.ts";
 import { ReportCardPreview } from "../../reports/cards/[uid]/report-card-preview";
 import { ReportToolbar } from "../../reports/cards/[uid]/report-card-toolbar";
-import { CONFIRMED_NOTE, sourceFilesOfUnit, unitHeadButtons, unitMenuOf, unitPeekHrefs, unitPeekOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
+import { CONFIRMED_NOTE, fileAreaUnitOf, sourceFilesOfUnit, unitHeadButtons, unitMenuOf, unitPeekHrefs, unitPeekOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
 import { loadUnitChanges } from "../prepare-unit.ts";
-import { loadMatchedLedgers, loadSentChars, loadUnitDraft, loadUnitEdits, loadUnitBuild, loadUnitLens } from "./load.ts";
+import { loadMatchedLedgers, loadUnitDraft, loadUnitEdits, loadUnitBuild, loadUnitLens } from "./load.ts";
 
 export const metadata: Metadata = { title: "지표 초안 · 경평AI비서" };
 // 구성안·집필·고치기 AI 요청이 이 라우트의 서버 액션으로 돌므로 카드 초안 화면과 같은 한도(Vercel Pro 최대 800초)
@@ -92,13 +92,14 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const stored = { unknown: draft?.unknown_numbers, warnings: Array.isArray(draft?.warnings) ? draft.warnings.map(String) : [] };
   // 없는 숫자 다시 세기: 저장 경로와 같은 근거(근거 목록이 가리키는 자료·원장 + 만들 때와 같은 조립) — 던지지 않고 실패하면 막힘
   // 집필 뒤 재료가 바뀜 알림은 lib/evals/changed.ts(참고 등급 — 글은 안 바꿈, 못 읽으면 빈 목록)
-  const [recount, lens, changed, sent] = await Promise.all([
+  const [recount, lens, changed, estimates] = await Promise.all([
     spec ? loadUnitBuild(supabase, spec).then((build) => recountUnitStored(supabase, unitId, spec, EVAL_YEAR, stored, build)) : Promise.resolve(brokenSpec ? recountFailed(stored, brokenSpec) : null),
     loadUnitLens(supabase, unit, kind, EVAL_YEAR),
     loadUnitChanges(supabase, unitId, spec),
-    // 재료 목록·재료 크기의 글자 수 = 요청 때 보내는 글(절 나누기 + 표 평탄화). 못 읽으면 null(저장된 글자 수)
-    loadSentChars(supabase, unit, kind, EVAL_YEAR, materials.items),
+    // 재료 크기·재료 목록의 글자 수 = 실제 요청을 만드는 함수로 센 값(확정 과제 원장·절 나누기·표 평탄화 포함). 못 읽으면 estimate null(저장된 글자 수)
+    loadKindEstimates(supabase, kind, EVAL_YEAR, undefined, [unitId]),
   ]);
+  const est = estimates.before.find((e) => e.unitId === unitId) ?? null;
   const warnings: string[] = recount?.warnings ?? stored.warnings;
   const unknown: string[] = recount?.unknown ?? [];
 
@@ -112,14 +113,13 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const baseThread = threadOf({ uid: key, composition, outline, draft, spec, stale: false, edits, needs, warnings, comments: [], year: EVAL_YEAR, locked: false, staff: true, deptView: false, teamQs: "", report: null });
   const thread = confirmed ? { ...baseThread, status: CONFIRMED_NOTE } : baseThread;
 
-  const files = sourceFilesOfUnit(materials.items, unitId, sent);
-  const sizes = materialSizes(sent ? materials.items.map((m) => ({ eval_unit_id: m.unitId, parsed_chars: sent.get(m.id) ?? m.chars, ai_excluded: m.aiExcluded })) : materials.sizeRows, [unitId]);
-  const meter = materialMeter(sizes[unitId], ledgers.reduce((n, l) => n + ledgerChars(l.data), 0));
+  const files = sourceFilesOfUnit(materials.items, unitId, est?.files ?? null);
   const volume = volumeLine(spec, unit.pages, fmt);
   const label = unit.officialNo ?? unit.id;
-  const fileUnit = { id: unit.id, name: unit.name, itemMode: unit.itemMode, evalNos: unit.evals.map((e) => ({ no: e.no, label: `평가내용 ${e.no} · ${unit.itemNotes[String(e.no)]?.title || e.title}` })) };
-  const heads = unitHeadButtons({ hrefs, peek, matched: ledgers.length, files: materials.items.filter((m) => m.unitId === null || m.unitId === unitId).length });
-  const meterPct = Math.round(meter.ratio * 100);
+  const fileUnits = units.map(fileAreaUnitOf);
+  const fileUnit = fileAreaUnitOf(unit);
+  const heads = unitHeadButtons({ hrefs, peek, matched: ledgers.length, files: materials.items.filter((m) => inScope(m.scope, unitId)).length });
+  const meterPct = est ? Math.round(est.ratio * 100) : 0;
 
   // 앞뒤 지표(‹ ›): 같은 평가구분 안 설정 순서
   const at = units.findIndex((u) => u.id === unitId);
@@ -162,8 +162,8 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
                 집필 뒤 재료가 바뀜 {changed.length}
               </PeekChip>
             )}
-            {meter.level !== "ok" && (
-              <PeekChip href={hrefs.files} title={meter.level === "over" ? "재료가 요청 입력 상한을 넘어 이대로는 집필을 멈춥니다 — 눌러서 자료 창에서 큰 파일을 빼거나 확정 과제를 줄여 주세요" : "재료 크기가 상한의 80%를 넘었습니다 — 눌러서 자료 창 열기"}>
+            {est && est.level !== "ok" && (
+              <PeekChip href={hrefs.files} title={est.level === "over" ? "재료가 요청 입력 상한을 넘어 이대로는 구성안·집필을 멈춥니다 — 눌러서 자료 창에서 범위를 줄이거나 큰 파일을 빼고, 확정 과제를 줄여 주세요" : "재료 크기가 상한의 80%를 넘었습니다 — 눌러서 자료 창 열기"}>
                 재료 크기 {meterPct}%
               </PeekChip>
             )}
@@ -214,10 +214,10 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
           base={hrefs.match}
           cardUid={typeof sp.card === "string" ? sp.card : ""}
           unitHref={hrefs.unit}
-          sizeRows={materials.sizeRows}
+          estimate={est}
         />
       )}
-      {peek === "files" && <FilesPeek kind={kind} label={label} unit={fileUnit} items={materials.items} meter={meter} changed={changed} canEdit={ui.canWrite} note={ui.note} closeHref={hrefs.close} />}
+      {peek === "files" && <FilesPeek kind={kind} label={label} unit={fileUnit} units={fileUnits} items={materials.items} estimate={est} changed={changed} canEdit={ui.canWrite} note={ui.note} closeHref={hrefs.close} />}
     </div>
   );
 }

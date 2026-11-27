@@ -1,10 +1,8 @@
 // 과제 매칭 화면의 순수 모델 — 저장된 매칭 행(eval_unit_cards)과 추천 후보를 슬롯(평가내용 번호)별 화면 모양으로 합치고,
-// 지표마다 재료 크기(공통 파일 + 지표 파일 + 확정 매칭 원장) 어림을 셉니다. 입출력 없음(화면·시험이 import).
+// 확정 매칭 원장 글자 수를 셉니다(재료 크기 어림은 lib/evals/estimate.ts). 입출력 없음(화면·시험이 import).
 // 추천 계산 자체는 lib/evals/match.ts(결정론) — 여기는 그 결과를 받아 그리기 좋게 묶기만 하고, 글자 유사도로 확정하지 않습니다.
 
-import { INPUT_BUDGET, estimateTokens } from "../../../../lib/ai/budget.ts";
 import { compareUnitId } from "../../../../lib/cards/view.ts";
-import type { MaterialSize } from "../../../../lib/evals/files.ts";
 
 /** 평가내용 번호 0 = 지표 전체(사업 방식 지표에서는 「슬롯 모두에 쓰는 과제」) */
 export const ALL_SLOTS = 0;
@@ -172,29 +170,6 @@ export function buildSlots(unit: SlotInput, stored: readonly StoredMatch[], recs
 /** 지표의 확정 매칭 과제(중복 없이) — 원장 글자 수 합의 대상 */
 export function confirmedCardIds(stored: readonly StoredMatch[]): string[] {
   return [...new Set(stored.filter((s) => s.status === "confirmed").map((s) => s.cardId))];
-}
-
-export interface MaterialMeter {
-  /** 공통 파일 글자 수 */
-  common: number;
-  /** 지표 파일 글자 수 */
-  unit: number;
-  /** 확정 매칭 원장 글자 수 */
-  ledgers: number;
-  total: number;
-  /** 상한(토큰) 대비 비율(0~) */
-  ratio: number;
-  /** ok = 여유 · near = 80% 이상 · over = 넘음(집필이 멈춤) */
-  level: "ok" | "near" | "over";
-  /** 아직 안 읽혀 글자 수에 안 든 파일 수 */
-  unread: number;
-}
-
-/** 재료 크기 어림: 공통 파일 + 지표 파일 + 확정 원장. 요청에는 지침·프롬프트·공통 지식이 더 붙으므로 어림일 뿐(자르지 않음 — 넘으면 요청이 멈춤) */
-export function materialMeter(size: MaterialSize, ledgerChars: number): MaterialMeter {
-  const total = size.total + ledgerChars;
-  const ratio = estimateTokens(total) / INPUT_BUDGET;
-  return { common: size.common, unit: size.unit, ledgers: ledgerChars, total, ratio, level: ratio > 1 ? "over" : ratio >= 0.8 ? "near" : "ok", unread: size.unread };
 }
 
 /** 원장 JSON 글자 수 */

@@ -92,6 +92,12 @@ const LEDGERS: Row[] = [
 ];
 const stored = { unknown: [], warnings: [] };
 
+test("loadUnitRecountInputs: 범위(unit_ids)가 있으면 그것으로 — 범위에 이 지표가 든 다른 자리 파일은 이 지표 파일, {}는 공통, 범위에서 빠진 이 자리 파일은 근거에서 빠짐(만들 때와 같은 판정)", async () => {
+  const tables = { ...TABLES, eval_materials: [file("f1", "SG-3", { unit_ids: ["SG-4"] }), file("f2", "SG-4", { unit_ids: [] }), file("f3", "SG-4", { unit_ids: ["SG-3", "SG-4"] })] };
+  const x = await q.loadUnitRecountInputs(fakeDb(tables, LEDGERS).db, "SG-3", unitSpec([]), 2026);
+  assert.deepEqual(x.files.map((r) => [r.id, r.unitId]), [["f3", "SG-3"], ["f2", null]], "f1(범위에서 빠짐) 빠짐 · f3(여러 지표) = 이 지표 · f2({}) = 공통");
+});
+
 test("loadUnitRecountInputs: 근거 목록의 파일 중 이 지표·평가구분 공통·그 연도·읽은 글 있는 것만(근거 목록 순서), 매칭 원장은 근거 목록 순서 + 쓸 때·지금 data_rev", async () => {
   const f = fakeDb(TABLES, LEDGERS);
   const x = await q.loadUnitRecountInputs(f.db, "SG-3", unitSpec([]), 2026);

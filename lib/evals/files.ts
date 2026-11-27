@@ -171,16 +171,18 @@ const isIsoDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(
 
 /**
  * 칸 검사 → DB에 넣을 값 또는 사람이 읽을 문구. 스캔본(scanned)·「AI에 보내지 않음」(aiExcluded)이면 근거를 켤 수 없음.
- * 평가내용 번호는 지표 파일이고 사업 방식(itemMode project)일 때만 1~평가내용 수, 그 밖은 0
+ * 평가내용 번호는 지표 파일이고 사업 방식(itemMode project)일 때만 1~평가내용 수, 그 밖은 0.
+ * units = 범위의 지표 수(lib/evals/scope.ts — 0 공통, 안 주면 예전처럼 target만 봄): 평가내용 번호는 범위가 지표 하나일 때만(2026-11-27 XFILE §14 Q3 — 번호가 지표마다 뜻이 다름)
  */
 export function checkEvalMaterialFields(
   f: EvalMaterialFields,
-  ctx: { scanned: boolean; aiExcluded?: boolean; target: EvalMaterialTarget | null },
+  ctx: { scanned: boolean; aiExcluded?: boolean; target: EvalMaterialTarget | null; units?: number },
 ): { ok: true; value: { doc_type: EvalDocType; is_evidence: boolean; eval_no: number; edition: string | null; as_of: string | null } } | { ok: false; message: string } {
   if (!isEvalDocType(f.docType)) return { ok: false, message: "자료 종류를 골라 주세요." };
   if (f.isEvidence && !evidenceAllowed(f.docType, ctx.scanned, ctx.aiExcluded)) return { ok: false, message: `${evidenceLockReason(f.docType, ctx.scanned, ctx.aiExcluded)}.` };
   if (!Number.isInteger(f.evalNo) || f.evalNo < 0) return { ok: false, message: "평가내용 번호가 올바르지 않습니다." };
   if (f.evalNo > 0) {
+    if (ctx.units !== undefined && ctx.units > 1) return { ok: false, message: "여러 지표에 쓰는 파일은 평가내용을 고르지 않습니다(평가내용 번호는 지표 하나 전용 — 여러 지표에 쓰려면 지표 전체로)." };
     if (!ctx.target) return { ok: false, message: "평가구분 공통 파일은 평가내용을 고르지 않습니다." };
     if (ctx.target.itemMode !== "project") return { ok: false, message: "이 지표는 평가내용별로 파일을 나누지 않습니다." };
     if (f.evalNo > ctx.target.evalCount) return { ok: false, message: `평가내용 ${f.evalNo}이 이 지표에 없습니다.` };
@@ -196,7 +198,7 @@ export function checkEvalMaterialFields(
 export const EVAL_AI_ACK_MSG = "이 파일의 글 전체가 외부 AI로 보내집니다. 개인 연락처·대외비가 없는지 확인했다고 표시해 주세요.";
 
 // ---------------------------------------------------------------------------
-// 재료 크기 어림 — 지표마다 (평가구분 공통 파일 + 지표 파일) 읽은 글자 수 합(화면 표시용, 자르지 않음 — 넘으면 요청이 BudgetError로 멈춤)
+// 재료 크기 어림(옛 계기 — 화면·서버는 lib/evals/estimate.ts로 옮김, 남은 호출은 gitignore된 data/evals/{ce,sg}/upload-materials*.ts 일회용 올리기 스크립트뿐이라 그 스크립트를 정리할 때 함께 지움) — 지표마다 (평가구분 공통 파일 + 지표 파일) 읽은 글자 수 합(화면 표시용, 자르지 않음 — 넘으면 요청이 BudgetError로 멈춤)
 
 export interface MaterialSize {
   /** 평가구분 공통 파일 글자 수 */

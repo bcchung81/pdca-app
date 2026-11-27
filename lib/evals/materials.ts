@@ -38,6 +38,11 @@ export interface EvMaterialsInput {
   actuals: YearActuals;
   /** 요청 때 절 나누기(파일 id → 보기, evFileViews). 없거나 그 파일이 없으면 통째 */
   views?: ReadonlyMap<string, EvFileView>;
+  /**
+   * 어느 요청의 자료 블록인가(구성안 outline · 집필 draft). 없으면 outline = 지금 글. draft면 ⑦ 타 기관 사례 파일은 첨부 줄(번호·이름·표지 files.note.peer.draft)만 남기고 본문을 뺌
+   * (2026-11-27 XFILE C — ⑦은 숫자 근거가 아니고 구성안이 뽑은 재료 한 줄이 집필로 넘어감. 번호는 엔진 첨부 목록과 같아야 해 지킴)
+   */
+  stage?: "outline" | "draft";
 }
 
 /**
@@ -123,6 +128,9 @@ export function evEmptyItemWarnings(parts: readonly Pick<MgPart, "evalNo">[], un
     .map((e) => `재료: 평가내용 ${e.no}에 재료(지표 파일·확정 매칭 원장)가 있는데 구성안에 절이 없습니다 — 구성안을 다시 만들어 주세요.`);
 }
 
+/** ⑦ 타 기관 사례(자료 종류 — lib/evals/files.ts EVAL_DOC_TYPES). 집필 자료 블록에서 본문을 뺌(stage draft — 요청 크기 어림 lib/evals/estimate.ts도 같은 판정) */
+export const PEER_DOC_TYPE = 7;
+
 /** 원장 목록 한 줄(코드가 만드는 자료 줄 — 출처 표지·과제명·부서) */
 const ledgerLine = (l: EvLedger, itemMode: EvUnit["itemMode"]) => `- ${ledgerTag(l, itemMode)} ${dataText(l.title)}${l.team ? ` · ${dataText(l.team)}` : ""}`;
 
@@ -152,10 +160,12 @@ export function evMaterialsPrompt(p: PromptSet, input: EvMaterialsInput, files?:
     const n = views.get(f.id)?.removed.length ?? 0;
     return n ? r("files.trimmed", { count: n }) : null;
   };
-  const item = (f: EvFile) => r("files.item", { n: num.get(f.id)!, name: dataText(f.name), relation: relationOf(p, f, unit.planSubject) });
+  // 집필 요청의 ⑦ 타 기관 사례(stage draft): 첨부 줄 하나만(본문·뺀 절 표지 없음 — 사업 방식 몫으로 나뉜 파일도 처음 나오는 묶음에 한 줄)
+  const peerOnly = (f: EvFile) => input.stage === "draft" && f.docType === PEER_DOC_TYPE;
+  const item = (f: EvFile) => r("files.item", { n: num.get(f.id)!, name: dataText(f.name), relation: peerOnly(f) ? r("files.note.peer.draft") : relationOf(p, f, unit.planSubject) });
   // 나누지 않은 파일 한 벌(다른 지표 절을 뺀 글이면 그 글)
   const wholeText = (f: EvFile) => viewText(f, views.get(f.id));
-  const fileLines = (fs: readonly EvFile[]) => fs.flatMap((f) => [item(f), trimmed(f), body(wholeText(f))].filter((x): x is string => x !== null));
+  const fileLines = (fs: readonly EvFile[]) => fs.flatMap((f) => (peerOnly(f) ? [item(f)] : [item(f), trimmed(f), body(wholeText(f))].filter((x): x is string => x !== null)));
   // 평가내용 몫으로 나눈 파일의 몫 한 벌(같은 첨부 번호 — 번호 0 몫에만 뺀 절 표지)
   const partLines = (x: { f: EvFile; evalNo: number; text: string }) => [
     r("files.item.part", { n: num.get(x.f.id)!, name: dataText(x.f.name), relation: relationOf(p, x.f, unit.planSubject), part: x.evalNo ? r("files.part.item", { no: x.evalNo }) : r("files.part.rest") }),
@@ -188,7 +198,14 @@ export function evMaterialsPrompt(p: PromptSet, input: EvMaterialsInput, files?:
       return v?.split ? v.parts.map((x) => ({ f, evalNo: x.evalNo, text: x.text, split: true })) : [{ f, evalNo: f.evalNo ?? 0, text: wholeText(f), split: false }];
     });
     const ownItems = slices.map((x) => ({ ...x.f, evalNo: x.evalNo, text: x.text }));
-    const sliceLines = (no: number) => slices.filter((x) => x.evalNo === no && (!x.split || x.text.trim())).flatMap((x) => (x.split ? partLines(x) : [item(x.f), trimmed(x.f), body(x.text)].filter((y): y is string => y !== null)));
+    const peerShown = new Set<string>();
+    const peerLine = (f: EvFile) => {
+      if (peerShown.has(f.id)) return [];
+      peerShown.add(f.id);
+      return [item(f)];
+    };
+    const sliceLines = (no: number) =>
+      slices.filter((x) => x.evalNo === no && (!x.split || x.text.trim())).flatMap((x) => (peerOnly(x.f) ? peerLine(x.f) : x.split ? partLines(x) : [item(x.f), trimmed(x.f), body(x.text)].filter((y): y is string => y !== null)));
     const slots = [...new Set([0, ...unit.evals.map((e) => e.no), ...slices.map((x) => x.evalNo)])].sort((a, b) => a - b);
     for (const no of slots) {
       const fl = sliceLines(no);

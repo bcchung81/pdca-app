@@ -8,21 +8,22 @@ import { renderCard } from "../../../../lib/cards/render.ts";
 import { type CardLayout, layoutImageKeys } from "../../../../lib/hwp/layout.ts";
 import { EVAL_MATERIALS_BUCKET, isEvalDocType, materialIsEvidence } from "../../../../lib/evals/files.ts";
 import { EVAL_YEAR, type EvalKind } from "../../../../lib/evals/kinds.ts";
+import { scopeOfRow } from "../../../../lib/evals/scope.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { type LedgerCardInfo, type SearchCard, type StoredMatch, isCardUid, ledgerChars } from "./match-model.ts";
 
 /** 이 평가구분의 자료 파일 목록(최신순). 읽은 글 전문은 읽지 않음(글자 수만) */
-export async function loadEvalMaterialItems(kind: EvalKind): Promise<{ items: EvalMaterialItem[]; sizeRows: Array<{ eval_unit_id: string | null; parsed_chars: number | null; ai_excluded: boolean }> }> {
+export async function loadEvalMaterialItems(kind: EvalKind): Promise<{ items: EvalMaterialItem[] }> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("eval_materials")
-    .select("id, eval_unit_id, file_name, bytes, doc_type, is_evidence, eval_no, edition, as_of, scanned, sensitive, ai_excluded, storage_path, parse_status, parse_error, parsed_chars, created_at")
+    .select("id, eval_unit_id, unit_ids, file_name, bytes, doc_type, is_evidence, eval_no, edition, as_of, scanned, sensitive, ai_excluded, storage_path, parse_status, parse_error, parsed_chars, created_at")
     .eq("kind", kind)
     .eq("year", EVAL_YEAR)
     .order("created_at", { ascending: false });
   if (error) {
     console.error("loadEvalMaterialItems", error.code ?? "", error.message);
-    return { items: [], sizeRows: [] };
+    return { items: [] };
   }
   const rows = data ?? [];
   const { data: signed } = rows.length
@@ -33,6 +34,8 @@ export async function loadEvalMaterialItems(kind: EvalKind): Promise<{ items: Ev
     (r): EvalMaterialItem => ({
       id: String(r.id),
       unitId: r.eval_unit_id ?? null,
+      // 범위(unit_ids — null이면 올린 자리 그대로: 공통 null · 지표 하나, lib/evals/scope.ts scopeOfRow)
+      scope: scopeOfRow(r)?.slice() ?? null,
       fileName: r.file_name,
       bytes: r.bytes === null ? null : Number(r.bytes),
       docType: Number(r.doc_type),
@@ -52,7 +55,7 @@ export async function loadEvalMaterialItems(kind: EvalKind): Promise<{ items: Ev
       url: urlOf.get(r.storage_path) ?? null,
     }),
   );
-  return { items, sizeRows: rows.map((r) => ({ eval_unit_id: r.eval_unit_id ?? null, parsed_chars: r.parsed_chars === null ? null : Number(r.parsed_chars), ai_excluded: r.ai_excluded === true })) };
+  return { items };
 }
 
 /** rpc eval_card_ledgers가 돌려주는 한 줄(원장 JSON 포함 — 서버 안에서만 쓰고 화면에는 안 넘김) */

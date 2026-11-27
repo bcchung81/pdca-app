@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { dataEnvelope } from "../ai/envelope.ts";
 import { reportDraftPromptsEv } from "../prompts/sets.ts";
 import { cleanMaterials } from "../reports/composition.ts";
 import { warningLevel } from "../reports/warning-levels.ts";
 import { BIZ_ROW, MG_ROW, UNIT_C, UNIT_P, file } from "./fixtures/ev-dummy.ts";
+import { evBuild, evKnown } from "./known.ts";
 import { type EvMaterialsInput, evDraftFiles, evEmptyItemWarnings, evItemHasMaterial, evMaterialChars, evMaterials, evMaterialsPrompt, evOrderFiles, evSourceIds, evSources, evVolumeItems } from "./materials.ts";
 import { confirmedLedgers, evActuals, evCardJson, evContext } from "./unit-card.ts";
 
@@ -197,4 +199,29 @@ test("평가 기준 방식 재료 없음 표지(2026-11-25): 재료 있는 평�
   assert.ok(!evMaterialsPrompt(p, input()).includes("」 재료 없음 — "));
   assert.ok(!evMaterialsPrompt(p, input(UNIT_C, [file({ id: "c", unitId: null, docType: 2, isEvidence: false, text: "공통" })], [])).includes("」 재료 없음 — "));
   assert.ok(!evMaterialsPrompt(p, input({ ...UNIT_C, planSubject: true }, one, [])).includes("」 재료 없음 — "));
+});
+
+test("⑦ 타 기관 사례는 구성안에만(2026-11-27 XFILE C): stage 없음 = outline = 지금 글(바이트), draft = ⑦ 본문 없이 첨부 줄만 — 번호·첨부 수·다른 파일 글 그대로, 엔진 첨부 목록과 순서 맞음", () => {
+  const files = [file({ id: "c1", unitId: null, docType: 2, isEvidence: false, text: "공통 지침 파일 글" }), file({ id: "u1", text: "지표 실적 글" }), file({ id: "peer", docType: 7, isEvidence: false, text: "타 기관 사례 본문 77억원" })];
+  const inp = input(UNIT_C, files);
+  const outline = evMaterialsPrompt(p, inp);
+  assert.equal(evMaterialsPrompt(p, { ...inp, stage: "outline" }), outline);
+  const draft = evMaterialsPrompt(p, { ...inp, stage: "draft" });
+  const peerOutline = `[첨부 3] peer.pdf — 타 기관 사례 — 짜임 참고(사실·숫자 근거 아님, 그 기관의 문장을 쓰지 않음)\n${dataEnvelope("attachment", "타 기관 사례 본문 77억원")}`;
+  const peerDraft = "[첨부 3] peer.pdf — 타 기관 사례 — 구성안을 만들 때만 읽은 자료입니다(본문 생략, 사실·숫자 근거 아님)";
+  assert.ok(outline.includes(peerOutline), "구성안: 표지 + 본문");
+  assert.equal(draft, outline.replace(peerOutline, peerDraft), "집필: ⑦ 본문만 첨부 줄로 바뀌고 나머지(첨부 수·번호·다른 파일 글)는 같음");
+  assert.ok(draft.includes("「첨부 자료」 3건") && draft.includes("「지표 파일」 2건"));
+  // ⑦이 없으면 stage가 글을 바꾸지 않음 · 엔진이 넘긴 첨부(evDraftFiles — ⑦ 포함)와 순서가 맞아 던지지 않음
+  assert.equal(evMaterialsPrompt(p, { ...input(), stage: "draft" }), evMaterialsPrompt(p, input()));
+  assert.equal(evMaterials(p, { ...inp, stage: "draft" })(evDraftFiles(inp.files), [1]), draft);
+});
+
+test("⑦ 블록 고치기·질문·모양 바꾸기·분량 보강엔 지금도 ⑦ 글이 없음: 그 요청의 근거(숫자 근거 글 evBuild known·지표 재료 카드)에 안 들어가고, 인용 대조 글(quoteOnly)에는 원문 그대로", () => {
+  const files = evOrderFiles([file({ id: "u1", text: "지표 실적 412개사" }), file({ id: "peer", docType: 7, isEvidence: false, text: "타 기관 사례 77억원" })], UNIT_C.id);
+  const made = evBuild({ unit: UNIT_C, files, ledgers: [] });
+  assert.ok(made.known.includes("412개사") && !made.known.includes("77억원"), "블록·보강 요청의 근거 글(p.known)에 ⑦ 없음");
+  assert.ok(!JSON.stringify(made.card).includes("77억원"), "지표 재료 카드(블록 요청의 카드 글)에 ⑦ 없음");
+  assert.ok(evKnown({ files, ledgers: [], planSubject: false }).quoteOnly.includes("77억원"), "인용 대조는 원문 — 구성안이 ⑦에서 뽑은 구절이 집필 뒤에도 「원문 확인」");
+  assert.equal(evDraftFiles(files).find((d) => d.id === "peer")?.numberEvidence, false);
 });

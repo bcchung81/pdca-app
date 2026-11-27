@@ -13,7 +13,7 @@ import type { Block } from "../../../../lib/reports/blocks.ts";
 import { sectionMarkdown } from "../../../../lib/reports/section-md.ts";
 import type { ReportSectionSpec } from "../../../../lib/reports/section.ts";
 import { matchCardHref } from "../settings/match-model.ts";
-import { CONFIRMED_NOTE, VIEWER_NOTE, draftStateOf, sourceFilesOfUnit, unitHeadButtons, unitMenuOf, unitPeekHrefs, unitPeekOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
+import { CONFIRMED_NOTE, VIEWER_NOTE, draftStateOf, fileAreaUnitOf, sourceFilesOfUnit, unitHeadButtons, unitMenuOf, unitPeekHrefs, unitPeekOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const block = (b: Partial<Block> & Pick<Block, "kind">): Block => ({ label: "", title: "", variant: "", text: "", items: [], cells: [], rows: [], series: [], badge: "", ...b });
@@ -141,6 +141,7 @@ test("한글 내려받기 주소: 카드(uuid)는 예전 /reports/cards/<uid>/�
 const item = (id: string, unitId: string | null, extra: Partial<EvalMaterialItem> = {}): EvalMaterialItem => ({
   id,
   unitId,
+  scope: unitId === null ? null : [unitId],
   fileName: `${id}.pdf`,
   bytes: 1000,
   docType: 1,
@@ -170,6 +171,23 @@ test("근거 재료: 이 지표 파일은 cardFiles, 평가구분 공통은 repo
   assert.equal(usedOfUnit(spec(), "t", f), null, "근거 목록(sources)이 없으면 null — 모두 넣음");
   const used = usedOfUnit(spec({ sources: [{ kind: "eval", id: "a", name: "a.pdf" }, { kind: "eval", id: "b", name: "b.pdf" }, { kind: "eval", id: "zzz", name: "다른 지표 파일" }] as any }), "2026-11-23T00:00:00Z", f);
   assert.deepEqual(used, { card: ["a"], report: ["b"], at: "2026-11-23T00:00:00Z" });
+});
+
+test("근거 재료: 범위가 여러 지표인 파일은 범위 안 지표의 cardFiles에 들어가고 범위 밖 지표에는 안 보임(올린 자리가 아니라 범위로 판정), 보내는 글자 수가 있으면 그 값", () => {
+  const items = [item("a", "SG-3"), item("e", "SG-3", { scope: ["SG-3", "SG-4"] }), item("f", "SG-4", { scope: ["SG-4", "SG-5"] }), item("b", null)];
+  assert.deepEqual(sourceFilesOfUnit(items, "SG-3").cardFiles.map((x) => x.id), ["a", "e"]);
+  assert.deepEqual(sourceFilesOfUnit(items, "SG-4").cardFiles.map((x) => x.id), ["e", "f"], "올린 자리가 SG-3인 e도 범위에 SG-4가 있으면 보임");
+  assert.deepEqual(sourceFilesOfUnit(items, "SG-6").cardFiles.map((x) => x.id), []);
+  assert.deepEqual(sourceFilesOfUnit(items, "SG-3").reportFiles.map((x) => x.id), ["b"], "공통은 어느 지표에서나 보고서 추가자료 자리");
+  const sent = sourceFilesOfUnit(items, "SG-3", { a: 120, e: 77 });
+  assert.deepEqual(sent.cardFiles.map((x) => x.chars), [120, 77]);
+  assert.equal(sent.reportFiles[0].chars, 500, "보내는 글자 수가 없는 파일은 저장된 글자 수");
+});
+
+test("범위 고르기 지표 줄: 번호는 공식 번호(없으면 id), 평가내용 이름은 설정에서 적은 사업명이 앞섬", () => {
+  const u = fileAreaUnitOf({ id: "CE-3", officialNo: "3", name: "더미 지표", itemMode: "project", evals: [{ no: 1, title: "평가내용 하나" }, { no: 2, title: "평가내용 둘" }], itemNotes: { "1": { title: "더미 사업 A" } } });
+  assert.deepEqual(u, { id: "CE-3", no: "3", name: "더미 지표", itemMode: "project", evalNos: [{ no: 1, label: "평가내용 1 · 더미 사업 A" }, { no: 2, label: "평가내용 2 · 평가내용 둘" }] });
+  assert.equal(fileAreaUnitOf({ id: "CE-4", officialNo: null, name: "더미", itemMode: "criteria", evals: [], itemNotes: {} }).no, "CE-4");
 });
 
 test("근거 재료: 「AI에 보내지 않음」 파일은 고를 수 없고 이유가 보임(지표·공통 모두), 민감 표시는 그대로 고름 — 켠 파일이 없으면 지금과 같음", () => {

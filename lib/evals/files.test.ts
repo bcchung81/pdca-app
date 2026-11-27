@@ -156,6 +156,18 @@ test("칸 검사: 평가내용 번호는 사업 방식 지표의 지표 파일�
   assert.ok(blank.ok && blank.value.edition === null && blank.value.as_of === null);
 });
 
+test("칸 검사: 평가내용 번호는 범위가 지표 하나일 때만(여러 지표 범위면 거절 — 0은 됨), 범위 수를 안 주면 예전 판정 그대로", () => {
+  const base = { docType: 1, isEvidence: true, evalNo: 2, edition: "", asOf: null };
+  const project = { itemMode: "project" as const, evalCount: 4 };
+  assert.ok(checkEvalMaterialFields(base, { scanned: false, target: project, units: 1 }).ok, "지표 하나");
+  assert.ok(checkEvalMaterialFields(base, { scanned: false, target: project }).ok, "범위 수 없음 = 예전");
+  const multi = checkEvalMaterialFields(base, { scanned: false, target: project, units: 3 });
+  assert.ok(!multi.ok && /여러 지표에 쓰는 파일은 평가내용을 고르지 않습니다/.test(multi.message));
+  assert.ok(checkEvalMaterialFields({ ...base, evalNo: 0 }, { scanned: false, target: null, units: 3 }).ok, "여러 지표 범위 + 지표 전체(0)");
+  const common = checkEvalMaterialFields(base, { scanned: false, target: null, units: 0 });
+  assert.ok(!common.ok && /평가구분 공통 파일은 평가내용을 고르지 않습니다/.test(common.message));
+});
+
 test("재료 크기 어림: 지표마다 공통 + 그 지표 파일, 안 읽은 파일은 수만", () => {
   const sizes = materialSizes(
     [
@@ -191,22 +203,11 @@ test("AI에 보내지 않음: 종류·스캔과 관계없이 근거를 켤 수 �
   assert.equal(materialIsEvidence({ doc_type: 1, is_evidence: true, scanned: false, ai_excluded: false, parsed_text: "실적 120건" }), true);
 });
 
-test("AI에 보내지 않음: 가르기(순서 그대로 · 켠 파일이 없으면 받은 목록), 재료 크기에서 뺌(안 읽은 수에도), 초안 경고는 참고 등급", () => {
+test("AI에 보내지 않음: 가르기(순서 그대로 · 켠 파일이 없으면 받은 목록), 초안 경고는 참고 등급", () => {
   const rows = [{ id: "a", ai_excluded: false }, { id: "b", ai_excluded: true }, { id: "c" }, { id: "d", ai_excluded: null }];
   assert.deepEqual(splitAiExcluded<{ id: string; ai_excluded?: boolean | null }>(rows), { use: [rows[0], rows[2], rows[3]], excluded: [rows[1]] });
   const plain = [{ id: "a", ai_excluded: false }];
   assert.deepEqual(splitAiExcluded(plain), { use: plain, excluded: [] });
-  const base = [
-    { eval_unit_id: null, parsed_chars: 1000 },
-    { eval_unit_id: "SG-1", parsed_chars: 200 },
-  ];
-  const off = [
-    { eval_unit_id: null, parsed_chars: 50, ai_excluded: true },
-    { eval_unit_id: "SG-1", parsed_chars: 70, ai_excluded: true },
-    { eval_unit_id: "SG-1", parsed_chars: null, ai_excluded: true },
-  ];
-  assert.deepEqual(materialSizes([...base, ...off], ["SG-1"]), materialSizes(base, ["SG-1"]));
-  assert.deepEqual(materialSizes(base.map((r) => ({ ...r, ai_excluded: false })), ["SG-1"]), materialSizes(base, ["SG-1"]));
   const w = aiExcludedWarning(["가.pdf", "나.hwpx"]);
   assert.match(w, /^재료: AI에 보내지 않는 파일 2건을 빼고 썼습니다 — 「가\.pdf」 · 「나\.hwpx」/);
   assert.equal(warningLevel(w), "info");

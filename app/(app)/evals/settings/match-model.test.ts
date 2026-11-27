@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { INPUT_BUDGET } from "../../../../lib/ai/budget.ts";
 import type { UnitSettingsView } from "../../../../lib/evals/settings.ts";
 import { recommendFor } from "./match-recs.ts";
-import { type LedgerCardInfo, type Recommendation, type StoredMatch, buildSlots, candidatesOf, confirmedCardIds, isCardUid, ledgerChars, matchCardHref, materialMeter, searchCards, type SearchCard, shownTerms } from "./match-model.ts";
+import { type LedgerCardInfo, type Recommendation, type StoredMatch, buildSlots, candidatesOf, confirmedCardIds, isCardUid, ledgerChars, matchCardHref, searchCards, type SearchCard, shownTerms } from "./match-model.ts";
 
 const card = (id: string, taskNo: string, chars = 1000): [string, LedgerCardInfo] => [id, { id, uid: `u-${id}`, taskNo, title: `더미 과제 ${taskNo}`, team: "가나기획팀", chars }];
 const cards = new Map([card("c1", "1-가"), card("c2", "2-나"), card("c3", "10-다"), card("c4", "3-라")]);
@@ -60,13 +59,6 @@ test("슬롯: 사업 방식은 0번 + 평가내용마다, 사업명이 비면 ne
 
 test("확정 과제 id는 중복 없이, 확정만", () => {
   assert.deepEqual(confirmedCardIds([st("c1", 0, "confirmed"), st("c1", 2, "confirmed"), st("c2", 0, "auto"), st("c3", 1, "rejected")]), ["c1"]);
-});
-
-test("재료 크기: 공통 + 지표 + 확정 원장, 80% 이상 near · 넘으면 over", () => {
-  const size = { common: 100, unit: 200, total: 300, unread: 1 };
-  assert.deepEqual(materialMeter(size, 50), { common: 100, unit: 200, ledgers: 50, total: 350, ratio: 350 / INPUT_BUDGET, level: "ok", unread: 1 });
-  assert.equal(materialMeter(size, INPUT_BUDGET * 0.8).level, "near");
-  assert.equal(materialMeter(size, INPUT_BUDGET).level, "over");
 });
 
 test("원장 글자 수: JSON 길이, 깨진 값은 0", () => {

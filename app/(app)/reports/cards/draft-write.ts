@@ -219,7 +219,7 @@ async function writeDraftWork(r: ReportJob, plan?: Composition, revise?: PlanRev
 
 // ---------------------------------------------------------------------------
 // 평가구분 지표 초안(주체 열쇠 unit:<지표 id> — app/(app)/evals/prepare-unit.ts): writeMgDraft와 같은 흐름(승인된 구성안대로 한 번 → 1차 저장 → 분량 채움 보강)에
-// -ev 묶음·지표 재료 글·상한·평가내용별 쪽(p.unit.engine)을 넘기고, 저장은 eval_unit_drafts·호출 기록은 card_id null + mode 앞머리. 공통 지식은 넘기지 않음(D8)
+// -ev 묶음·지표 재료 글·상한·평가내용별 쪽(p.unit.engine — 집필은 자료 블록 stage draft인 p.unit.engineDraft)을 넘기고, 저장은 eval_unit_drafts·호출 기록은 card_id null + mode 앞머리. 공통 지식은 넘기지 않음(D8)
 
 /** prepareDraft가 지표 열쇠로 부르면 unit 칸이 있음 */
 const isUnitPrepared = (p: Prepared): p is UnitPrepared => "unit" in p;
@@ -256,7 +256,7 @@ async function writeUnitDraftWork(r: UnitJob, plan: Composition & { mg: NonNulla
   const ai = r.ai;
   const t0 = Date.now();
   try {
-    const call = await callReportDraftMg({ card: card.data, ctx: p.mg, year, files, lens, actuals, plan, revise, engine: p.unit.engine });
+    const call = await callReportDraftMg({ card: card.data, ctx: p.mg, year, files, lens, actuals, plan, revise, engine: p.unit.engineDraft });
     const firstMs = Date.now() - t0;
     await ai.finish({ status: "ok", model: call.provider === "cli" ? `cli/${call.model}` : call.model, usage: call.usage, timings: { call: firstMs } });
     const v = verifyMgDraft(call.output, card.data, plan, p.mg, known, quoteOnly, year, actuals.today);

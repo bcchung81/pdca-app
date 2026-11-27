@@ -36,6 +36,7 @@ const SOURCES = [
   "lib/evals/plan-check.ts",
   "lib/evals/changed.ts",
   "app/(app)/evals/prepare-unit.ts",
+  "lib/evals/assemble.ts",
 ];
 
 /** 코드에 「머리: 」로 시작하는 글이 있지만 경고 앞머리가 아닌 것 — 다른 글의 일부(프롬프트 표 머리·올해 실적 아래 중첩 문구·지표 이름·「분량 보강」 경고 안 마디 등) */

@@ -12,6 +12,7 @@ import { EVAL_KINDS, EVAL_YEAR, isEvalKind } from "../../../../lib/evals/kinds.t
 import { GUIDE_MAX, PAGES_MAX, TITLE_MAX, loadKindSettings, loadUnitSettings } from "../../../../lib/evals/settings.ts";
 import { getView, visibleEvalKinds } from "../../../../lib/tracks/current.ts";
 import { fmtDateTime } from "../../../../lib/format.ts";
+import { fileAreaUnitOf } from "../[unit]/derive.ts";
 import { loadEvalMaterialItems } from "./data.ts";
 import { legacySettingsTarget } from "./legacy.ts";
 
@@ -20,7 +21,7 @@ export const metadata: Metadata = { title: "평가구분 설정 · 경평AI비�
 const LIMITS = { pagesMax: PAGES_MAX, guideMax: GUIDE_MAX, titleMax: TITLE_MAX };
 
 /**
- * 평가구분 설정 — 평가구분 공통만(공통 지침·지표 작성 지침 목록·판형·공통 자료 파일·실적 기간). 지표 하나의 일(지표 설정·과제 매칭)은
+ * 평가구분 설정 — 평가구분 공통만(공통 지침·지표 작성 지침 목록·판형·공통·여러 지표 자료 파일·실적 기간). 지표 하나의 일(지표 설정·과제 매칭)은
  * 지표 초안 작업대(/evals/<지표>)의 옆 창, 지표 목록은 /evals 하나(2026-11-26). 옛 탭 주소는 legacySettingsTarget이 새 자리로 넘김
  */
 export default async function EvalSettingsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -110,9 +111,9 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
               )}
             </div>
           </Panel>
-          <Panel title="공통 자료 파일" aside="이 평가구분의 모든 지표에 쓰입니다">
+          <Panel title="공통·여러 지표 자료 파일" aside="공통은 모든 지표에, 지표 지정은 고른 지표에만 쓰입니다">
             <div className="p-5 max-md:p-4">
-              <FileArea kind={kind} unit={null} items={materials.items} canEdit={canManage} />
+              <FileArea kind={kind} unit={null} units={units.map(fileAreaUnitOf)} items={materials.items} canEdit={canManage} />
             </div>
           </Panel>
           <Panel title="실적 기간·기한 등" aside="적재 원문">

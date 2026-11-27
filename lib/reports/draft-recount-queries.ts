@@ -12,6 +12,7 @@ import { loadCardBundle } from "../ai/context.ts";
 import { runPool } from "../ai/pool.ts";
 import { isMgmtCard } from "../cards/mgmt-card.ts";
 import { type EvalKind, evalKindOfUnit } from "../evals/kinds.ts";
+import { scopeOfRow, unitIdFor } from "../evals/scope.ts";
 import { type KindSettingsDbRow, type KindSettingsView, type UnitSettingsDbRow, type UnitSettingsView, toKindView, toUnitView } from "../evals/settings.ts";
 import { isoDay } from "../format.ts";
 import { relevantRefs } from "../knowledge/bundle.ts";
@@ -243,7 +244,7 @@ export async function recountLayoutItems(supabase: SupabaseClient, unit: string,
 // 숫자 근거 글(known)·엔진 카드 JSON은 지표 준비 함수(app/(app)/evals/prepare-unit.ts)가 만들 때 쓴 순수 조립(lib/evals/known.ts evKnown 등)을 build로 받아 같게 만듦.
 // 공통 지식·카드 전용 자료·경평 초안은 읽지 않음(금기 4 — 원장은 rpc eval_card_ledgers의 JSON만)
 
-/** 지표 초안 근거 파일 한 개(eval_materials — 읽어 둔 글이 있는 것만, 이 지표 또는 평가구분 공통) */
+/** 지표 초안 근거 파일 한 개(eval_materials — 읽어 둔 글이 있는 것만, 범위에 이 지표가 든 것 또는 평가구분 공통) */
 export interface UnitRecountFile {
   id: string;
   name: string;
@@ -301,6 +302,7 @@ interface EvalFileRow {
   is_evidence: boolean;
   scanned: boolean;
   eval_unit_id: string | null;
+  unit_ids?: string[] | null;
 }
 
 interface LedgerRow {
@@ -329,16 +331,17 @@ export async function loadUnitRecountInputs(supabase: SupabaseClient, unitId: st
     supabase.from("eval_unit_settings").select(UNIT_SETTINGS_COLS).eq("eval_unit_id", unitId).eq("year", year).maybeSingle().then((r) => must(r, "지표 설정")),
     supabase.from("eval_kind_settings").select("guide, page_format, meta, updated_by, updated_at").eq("kind", evalKind).eq("year", year).maybeSingle().then((r) => must(r, "평가구분 설정")),
     src.files.length
-      ? supabase.from("eval_materials").select("id, file_name, parsed_text, parse_status, doc_type, is_evidence, scanned, eval_unit_id").eq("kind", evalKind).eq("year", year).in("id", src.files).then((r) => must(r, "자료 파일"))
+      ? supabase.from("eval_materials").select("id, file_name, parsed_text, parse_status, doc_type, is_evidence, scanned, eval_unit_id, unit_ids").eq("kind", evalKind).eq("year", year).in("id", src.files).then((r) => must(r, "자료 파일"))
       : Promise.resolve([]),
     src.cards.length ? supabase.rpc("eval_card_ledgers", { p_ids: src.cards.map((c) => c.id) }).then((r) => must(r, "매칭 원장")) : Promise.resolve([]),
   ]);
   const fileOf = new Map(((fileRows ?? []) as EvalFileRow[]).map((r) => [String(r.id), r]));
   const files = src.files.flatMap((id): UnitRecountFile[] => {
     const r = fileOf.get(id);
-    // 다른 지표의 파일 id는 근거가 아님(이 지표 + 평가구분 공통만), 읽기 실패·읽은 글 없음은 prepareDraft처럼 뺌
-    if (!r || (r.eval_unit_id !== null && r.eval_unit_id !== unitId) || r.parse_status === "failed" || typeof r.parsed_text !== "string") return [];
-    return [{ id, name: r.file_name, text: r.parsed_text, docType: Number(r.doc_type), isEvidence: r.is_evidence === true, scanned: r.scanned === true, unitId: r.eval_unit_id }];
+    // 범위 밖 파일 id는 근거가 아님(범위에 이 지표가 든 것 + 평가구분 공통만 — 만들 때 prepareUnitDraft와 같은 unitIdFor), 읽기 실패·읽은 글 없음은 prepareDraft처럼 뺌
+    const at = r ? unitIdFor(scopeOfRow(r), unitId) : undefined;
+    if (!r || at === undefined || r.parse_status === "failed" || typeof r.parsed_text !== "string") return [];
+    return [{ id, name: r.file_name, text: r.parsed_text, docType: Number(r.doc_type), isEvidence: r.is_evidence === true, scanned: r.scanned === true, unitId: at }];
   });
   const ledgerOf = new Map(((ledgerRows ?? []) as LedgerRow[]).map((r) => [String(r.id), r]));
   const ledgers = src.cards.flatMap((c): UnitRecountLedger[] => {

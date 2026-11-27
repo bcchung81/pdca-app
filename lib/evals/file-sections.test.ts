@@ -184,3 +184,20 @@ test("자료 블록: 파일 글은 표 평탄화(HTML 표 → 「칸 | 칸」), 
   // 「자료 필요」 판정은 나눠도 같음(나눈 파일의 번호 0 몫이 남음)
   assert.deepEqual(evVolumeItems(unit, evViewFiles(files, views), []), evVolumeItems(unit, files, []));
 });
+
+test("집필 자료 블록(stage draft)의 ⑦ 타 기관 사례: 평가내용 몫으로 나뉜 파일도 처음 나오는 묶음에 첨부 줄 하나만(몫 줄·뺀 절 표지·본문 없음), 묶음 머리(「자료 필요」 판정)는 구성안과 같음", () => {
+  const p = reportDraftPromptsEv().prompts;
+  const unit = UNIT_P;
+  const files = evOrderFiles([file({ id: "p1", unitId: "SG-92", docType: 7, isEvidence: false, text: UNIT_FILE })], "SG-92");
+  const base = { unit, guides: {}, files, ledgers: [], card: evCardJson(unit, []), ctx: evContext({ unit, ledgers: [], format: {} }), year: 2026, lens: [], actuals: evActuals([], "2026-11-26", unit.itemMode) };
+  const views = evFileViews(files, unit, [A, B, { ...P, id: "SG-92" }]);
+  assert.equal(views.get("p1")?.split, true);
+  const outline = evMaterialsPrompt(p, { ...base, views });
+  const draft = evMaterialsPrompt(p, { ...base, views, stage: "draft" });
+  assert.equal((outline.match(/\[첨부 1\] p1\.pdf/g) ?? []).length, 3, "구성안은 몫마다(묶음 0·1·2)");
+  assert.equal((draft.match(/\[첨부 1\] p1\.pdf/g) ?? []).length, 1, "집필은 한 줄");
+  assert.match(draft, /「지표 공통」[^\n]*\n\[첨부 1\] p1\.pdf — 타 기관 사례 — 구성안을 만들 때만 읽은 자료입니다\(본문 생략, 사실·숫자 근거 아님\)\n/);
+  assert.ok(!draft.includes("사업 하나 글 12") && !draft.includes("앱이 이 파일에서 다른 지표를 다룬 절"));
+  const heads = (t: string) => t.split("\n").filter((l) => l.startsWith("「평가내용 ") || l.startsWith("「지표 공통」"));
+  assert.deepEqual(heads(draft), heads(outline));
+});

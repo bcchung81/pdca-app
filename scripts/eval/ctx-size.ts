@@ -257,11 +257,15 @@ async function child() {
     const { evItemPages } = await R("lib/evals/unit-card.ts");
     const { readSection } = await R("lib/reports/section.ts");
     const { readComposition } = await R("lib/reports/composition.ts");
+    const { scopeOfRow, unitIdFor } = await R("lib/evals/scope.ts");
     for (const id of job.units) {
       const kind = id.startsWith("SG-") ? "동반성장" : "기관장평가";
       const key = unitKey(id);
-      const { data: mats } = await db.from("eval_materials").select("id, eval_unit_id").eq("kind", kind).eq("year", YEAR).or(`eval_unit_id.eq.${id},eval_unit_id.is.null`);
-      const sources = { card: (mats ?? []).filter((m: { eval_unit_id: unknown }) => m.eval_unit_id).map((m: { id: unknown }) => String(m.id)), report: (mats ?? []).filter((m: { eval_unit_id: unknown }) => !m.eval_unit_id).map((m: { id: unknown }) => String(m.id)) };
+      // 범위(unit_ids — 2026-11-27 XFILE)에 이 지표가 든 파일 = card 자리, 평가구분 공통 = report 자리(지표 화면 근거 자료 창과 같은 자리). 범위가 없으면(null) 예전과 같은 결과
+      const { data: rows, error: matErr } = await db.from("eval_materials").select("id, eval_unit_id, unit_ids").eq("kind", kind).eq("year", YEAR);
+      if (matErr) throw new Error(`자료 파일 목록을 읽지 못함(${id}): ${matErr.message}`);
+      const mats = (rows ?? []).map((m: { id: unknown; eval_unit_id: string | null; unit_ids?: string[] | null }) => ({ id: String(m.id), at: unitIdFor(scopeOfRow(m), id) })).filter((m: { at: unknown }) => m.at !== undefined);
+      const sources = { card: mats.filter((m: { at: unknown }) => m.at !== null).map((m: { id: string }) => m.id), report: mats.filter((m: { at: unknown }) => m.at === null).map((m: { id: string }) => m.id) };
       const out: UnitOut = { id, kind, files: sources.card.length + sources.report.length, actions: {} };
       ctxStore.own("eval_unit_drafts", id, null);
       out.actions.outline = await act(`${id}/outline`, () => outlineA.runReportOutline(key, sources));

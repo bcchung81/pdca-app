@@ -93,6 +93,27 @@ test("이음매: 근거 자료 창은 지표면 전년 절 칸을 감추고 원�
   assert.ok(wb.includes("selectionLine = (sel: DraftSelection, unit = false) => unit ? unitSelectionLine(sel.count) : `카드 · 첨부"));
 });
 
+test("이음매: 자료 화면은 옛 재료 크기 식(materialSizes·materialMeter·ledgerChars·loadSentChars)을 쓰지 않고 지표별 요청 크기(UnitEstimate)를 씀", () => {
+  const old = /materialSizes|materialMeter|MaterialMeter|ledgerChars|loadSentChars|sizeRows/;
+  for (const p of [
+    "components/evals/file-area.tsx",
+    "components/evals/file-row.tsx",
+    "components/evals/files-peek.tsx",
+    "components/evals/size-meter.tsx",
+    "components/evals/match-peek.tsx",
+    "components/evals/size-preview.tsx",
+    "components/evals/scope-pick.tsx",
+    "app/(app)/evals/page.tsx",
+    "app/(app)/evals/[unit]/page.tsx",
+    "app/(app)/evals/settings/page.tsx",
+  ])
+    assert.ok(!old.test(src(p)), `${p}: 옛 재료 크기 식`);
+  assert.match(src("app/(app)/evals/[unit]/page.tsx"), /loadKindEstimates\(supabase, kind, EVAL_YEAR, undefined, \[unitId\]\)/, "작업대는 그 지표 하나만 어림");
+  assert.match(src("app/(app)/evals/page.tsx"), /loadKindEstimates\(supabase, kind, EVAL_YEAR\)/, "목록은 평가구분 전체");
+  assert.match(src("components/evals/files-peek.tsx"), /<SizeMeter est=\{estimate\} \/>/);
+  assert.match(src("components/evals/match-peek.tsx"), /<SizeMeter est=\{estimate\} \/>/);
+});
+
 test("이음매: 도구줄·미리보기·할 일은 지표면 unit 인자로 지표 글, 카드 글은 그대로", () => {
   const page = src("app/(app)/evals/[unit]/page.tsx");
   assert.match(page, /<ReportToolbar [^\n]*broken=\{Boolean\(brokenSpec\)\} unit \/>/);

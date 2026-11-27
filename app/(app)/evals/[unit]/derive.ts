@@ -1,12 +1,14 @@
 // 지표 초안 화면·목록의 파생 값(순수 — 조회는 load.ts, 그리기는 page.tsx·components/evals/*.tsx). 읽기 전용 판정·상태 표지·분량 한 줄·옆 창 주소·머리 단추·더보기 메뉴.
 // 입출력·server-only 없음(시험이 import) — 카드 초안 화면(app/(app)/reports/cards/[uid]/derive.ts)의 지표판.
 
+import type { FileAreaUnit } from "../../../../components/evals/file-area";
 import type { EvalMaterialItem } from "../../../../components/evals/file-row";
 import type { SourceFile } from "../../../../components/reports/draft-workbench";
 import type { MenuItem } from "../../../../components/reports/draft-workspace";
 import { AI_EXCLUDED_REASON } from "../../../../lib/evals/files.ts";
 import { type PageFormat, volumeScale } from "../../../../lib/evals/page-format.ts";
 import { UNIT_GUIDE } from "../../../../lib/evals/guide-view.ts";
+import { inScope } from "../../../../lib/evals/scope.ts";
 import { unitKey } from "../../../../lib/evals/subject.ts";
 import { evPageMm } from "../../../../lib/evals/engine.ts";
 import { withReturn } from "../../../../lib/nav/return-to.ts";
@@ -155,14 +157,26 @@ export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: strin
 }
 
 /**
- * 근거 고르기 재료: 이 지표 자료 파일 → 「카드 전용 자료」 자리(cardFiles), 평가구분 공통 파일 → 「보고서 추가자료」 자리(reportFiles).
- * 요청에 보내는 근거 id는 두 갈래 모두 eval_materials.id(서버 prepare가 이 지표 + 공통만 받음 — 다른 지표 파일은 거절).
+ * 근거 고르기 재료: 범위에 이 지표가 든 지표 지정 파일(이 지표만·여러 지표) → 「카드 전용 자료」 자리(cardFiles), 평가구분 공통 파일 → 「보고서 추가자료」 자리(reportFiles).
+ * 요청에 보내는 근거 id는 두 갈래 모두 eval_materials.id(서버 prepare가 범위에 이 지표가 든 파일만 받음 — 범위 밖 파일은 거절). 판정은 inScope(m.scope, unitId)뿐(올린 자리 unitId는 안 봄).
  * 「AI에 보내지 않음」 파일은 고를 수 없고 이유를 읽기 실패 자리(parseError)로 보임(서버도 뺌).
- * 글자 수는 sent(요청 때 보내는 글 — 절 나누기 + 표 평탄화, load.ts loadSentChars)가 있으면 그 값, 없으면 저장된 글자 수
+ * 글자 수는 sent(요청 때 보내는 글 — 절 나누기 + 표 평탄화, UnitEstimate.files)가 있으면 그 값, 없으면 저장된 글자 수
  */
-export function sourceFilesOfUnit(items: readonly EvalMaterialItem[], unitId: string, sent?: ReadonlyMap<string, number> | null): { cardFiles: SourceFile[]; reportFiles: SourceFile[] } {
-  const of = (m: EvalMaterialItem): SourceFile => ({ id: m.id, fileName: m.fileName, bytes: m.bytes, url: m.url, createdAt: m.createdAt, attachable: !m.aiExcluded && m.parseStatus !== "failed", parseError: m.aiExcluded ? AI_EXCLUDED_REASON : m.parseError, chars: sent?.get(m.id) ?? m.chars, ...(m.aiExcluded ? { aiExcluded: true } : {}) });
-  return { cardFiles: items.filter((m) => m.unitId === unitId).map(of), reportFiles: items.filter((m) => m.unitId === null).map(of) };
+export function sourceFilesOfUnit(items: readonly EvalMaterialItem[], unitId: string, sent?: Readonly<Record<string, number>> | null): { cardFiles: SourceFile[]; reportFiles: SourceFile[] } {
+  const of = (m: EvalMaterialItem): SourceFile => ({ id: m.id, fileName: m.fileName, bytes: m.bytes, url: m.url, createdAt: m.createdAt, attachable: !m.aiExcluded && m.parseStatus !== "failed", parseError: m.aiExcluded ? AI_EXCLUDED_REASON : m.parseError, chars: sent?.[m.id] ?? m.chars, ...(m.aiExcluded ? { aiExcluded: true } : {}) });
+  return { cardFiles: items.filter((m) => m.scope !== null && inScope(m.scope, unitId)).map(of), reportFiles: items.filter((m) => m.scope === null).map(of) };
+}
+
+/** 범위 고르기·평가내용 칸에 넘기는 지표 한 줄(번호는 공식 번호, 없으면 id · 평가내용 이름은 설정에서 적은 사업명이 앞섬) */
+export function fileAreaUnitOf(u: {
+  id: string;
+  officialNo: string | null;
+  name: string;
+  itemMode: "criteria" | "project";
+  evals: ReadonlyArray<{ no: number; title: string }>;
+  itemNotes: Readonly<Record<string, { title?: string } | undefined>>;
+}): FileAreaUnit {
+  return { id: u.id, no: u.officialNo ?? u.id, name: u.name, itemMode: u.itemMode, evalNos: u.evals.map((e) => ({ no: e.no, label: `평가내용 ${e.no} · ${u.itemNotes[String(e.no)]?.title || e.title}` })) };
 }
 
 /** 이 초안이 쓴 자료(spec.sources의 eval) 중 이 지표 파일·공통 파일 id — 근거 창의 「지난 초안에 넣은 자료」. 집필본이 없거나 근거 목록이 없으면 null(모두 넣음) */

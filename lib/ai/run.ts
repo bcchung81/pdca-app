@@ -637,16 +637,16 @@ export function mgSiblingsAsk(p: PromptSet, siblings: MgSibling[]): string {
 }
 
 /**
- * 경영관리 구성안 한 번 — 자료 블록(report-draft-mg/request.md, 추천 평가내용의 전년 절 글) 뒤에 구성안 요청(report-outline-mg task)과 담당자 메모.
- * 시스템 프롬프트 = report-outline-mg/system.md
+ * 경영관리 구성안 요청 글 만들기(callReportOutlineMg·평가구분 요청 크기 어림 공용 — 첨부 글 목록을 받아 요청 글, reportOutlineAsk의 경영관리판):
+ * 자료 블록(평가구분은 engine.materials) 뒤에 평가 항목·도식 후보·형제 짜임·점검 보완·구성안 요청(또는 절 다시 짜기)·갈래 축·틀 후보·분량·닫기·성과 재료·수치 묶음·담당자 메모
  */
-export async function callReportOutlineMg(input: MgReportInput & { memo?: string; part?: MgPartRedo }): Promise<{ output: MgOutlineOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }> {
+export function mgOutlineAsk(input: MgReportInput & { memo?: string; part?: MgPartRedo }): (files: ReportFile[]) => string {
   // 평가구분 지표 초안은 넘긴 묶음(input.engine.sets — -ev), 없으면 경영관리 묶음
   const draft = (input.engine?.sets?.draft ?? reportDraftPromptsMg()).prompts;
-  const { prompts, schema } = input.engine?.sets?.outline ?? reportOutlinePromptsMg();
+  const { prompts } = input.engine?.sets?.outline ?? reportOutlinePromptsMg();
   const limits = input.engine?.limits ?? MG_LIMITS;
   const materials = input.engine?.materials;
-  const ask = (files: ReportFile[]) =>
+  return (files: ReportFile[]) =>
     [
       materials ? materials(files, input.ctx.evals) : mgMaterialsPrompt(draft, input.card, input.ctx, input.year, input.ctx.evals, files, input.lens ?? [], input.actuals),
       // '26 편람 평가 항목(B1 — 항목 id·착안사항·담당, 답 coverage — 2026-11-19): 전체 구성안만(절 다시 짜기는 그 절만 바꿈). 편람 조각 글이라 봉투 이름 태그만 무력화(dataText)
@@ -673,10 +673,33 @@ export async function callReportOutlineMg(input: MgReportInput & { memo?: string
     ]
       .filter(Boolean)
       .join("\n\n");
+}
+
+/**
+ * 경영관리 구성안 한 번 — 자료 블록(report-draft-mg/request.md, 추천 평가내용의 전년 절 글) 뒤에 구성안 요청(report-outline-mg task)과 담당자 메모.
+ * 시스템 프롬프트 = report-outline-mg/system.md
+ */
+export async function callReportOutlineMg(input: MgReportInput & { memo?: string; part?: MgPartRedo }): Promise<{ output: MgOutlineOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }> {
+  // 평가구분 지표 초안은 넘긴 묶음(input.engine.sets — -ev), 없으면 경영관리 묶음
+  const draft = (input.engine?.sets?.draft ?? reportDraftPromptsMg()).prompts;
+  const { prompts, schema } = input.engine?.sets?.outline ?? reportOutlinePromptsMg();
+  const ask = mgOutlineAsk(input);
   // 요청이 주요사업의 약 두 배(지표 공통 지식 ③에 전년 보고서·실사 답변이 다 들어감 — 8-1 실측 약 17.7만 자)라 CLI 제한을 집필과 같게
   // CLI 제한 15분 — 2026-11-12 측정: 참고 없음 구성안 출력 약 6만 토큰으로 10분 근처, 주요사업 2건 참고 시 10분 초과 2회·900초 제한으로 총 633.8초 성공 — 로컬 CLI만, Vercel은 api(환경변수 CLAUDE_CLI_TIMEOUT_MS가 앞섬)
   const r = await reportStructured("report_outline", outlineSystem(prompts), schema, input.files ?? [], ask, input.kb, { kbp: draft, timeoutMs: 900_000, effort: outlineEffortOverride(!!input.engine) });
   return { ...r, promptVersion: prompts.version };
+}
+
+/**
+ * 경영관리 집필 요청 글 만들기(callReportDraftMg·평가구분 요청 크기 어림 공용 — 첨부 글 목록을 받아 요청 글): 자료 블록(승인된 구성안의 평가내용 — 평가구분은 engine.materials) 뒤에 「승인된 구성안」
+ */
+export function mgDraftAsk(input: MgReportInput & { plan: Composition; revise?: PlanRevise | null }): (files: ReportFile[]) => string {
+  // 평가구분 지표 초안은 넘긴 집필 묶음(input.engine.sets.draft — report-draft-ev)·자료 블록 글·평가내용별 쪽 목표, 없으면 경영관리 그대로
+  const { prompts } = input.engine?.sets?.draft ?? reportDraftPromptsMg();
+  const evals = [...new Set((input.plan.mg?.parts ?? []).map((p) => p.evalNo))];
+  const materials = input.engine?.materials;
+  const use = evals.length ? evals : input.ctx.evals;
+  return (files: ReportFile[]) => `${materials ? materials(files, use) : mgMaterialsPrompt(prompts, input.card, input.ctx, input.year, use, files, input.lens ?? [], input.actuals)}\n\n${mgPlanPrompt(prompts, input.plan, input.ctx, input.revise, input.engine?.volume?.items)}`;
 }
 
 /**
@@ -686,10 +709,7 @@ export async function callReportOutlineMg(input: MgReportInput & { memo?: string
 export async function callReportDraftMg(input: MgReportInput & { plan: Composition; revise?: PlanRevise | null }): Promise<{ output: MgDraftOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }> {
   // 평가구분 지표 초안은 넘긴 집필 묶음(input.engine.sets.draft — report-draft-ev)·자료 블록 글·평가내용별 쪽 목표, 없으면 경영관리 그대로
   const { prompts, schema } = input.engine?.sets?.draft ?? reportDraftPromptsMg();
-  const evals = [...new Set((input.plan.mg?.parts ?? []).map((p) => p.evalNo))];
-  const materials = input.engine?.materials;
-  const use = evals.length ? evals : input.ctx.evals;
-  const ask = (files: ReportFile[]) => `${materials ? materials(files, use) : mgMaterialsPrompt(prompts, input.card, input.ctx, input.year, use, files, input.lens ?? [], input.actuals)}\n\n${mgPlanPrompt(prompts, input.plan, input.ctx, input.revise, input.engine?.volume?.items)}`;
+  const ask = mgDraftAsk(input);
   // CLI 제한 15분 — 2026-11-12 측정: 참고 없음 구성안 출력 약 6만 토큰으로 10분 근처, 주요사업 2건 참고 시 10분 초과 2회·900초 제한으로 총 633.8초 성공 — 로컬 CLI만, Vercel은 api(환경변수 CLAUDE_CLI_TIMEOUT_MS가 앞섬)
   const r = await reportStructured("report_section", reportSystem(prompts), schema, input.files ?? [], ask, input.kb, { kbp: prompts, timeoutMs: 900_000 });
   return { ...r, promptVersion: prompts.version };

@@ -342,6 +342,33 @@ test("지표 갈래 거절: 다른 지표의 자료 파일 id · 확정 중 쓰�
   assert.equal(off.ok, false);
 });
 
+test("지표 갈래: 여러 지표 범위(unit_ids) 파일은 범위 안 지표에서 「이 지표 파일」(card 자리), {}는 공통(report 자리), 범위 밖 지표에서는 「찾을 수 없음」·저장된 근거(loose)면 빠짐 — 다시 셀 때도 같은 판정", async () => {
+  const MISSING = "고른 자료 중 찾을 수 없는 것이 있습니다. 화면을 새로 고친 뒤 다시 골라 주세요.";
+  seamWith(
+    UNIT_TABLES({
+      eval_materials: [
+        efile("f-multi", "SG-92", { unit_ids: ["SG-92", "SG-91"] }),
+        efile("f-wide", "SG-91", { unit_ids: [], doc_type: 2, is_evidence: false }),
+        efile("f-out", "SG-91", { unit_ids: ["SG-92"] }),
+      ],
+    }),
+  );
+  const p = (await unitPrep.prepareUnitDraft("SG-91", { card: ["f-multi"], report: ["f-wide"] })) as UnitOk;
+  assert.equal(p.ok, true, p.ok ? "" : (p as unknown as { message: string }).message);
+  assert.deepEqual(p.unit.files.map((f) => [f.id, f.unitId]), [["f-wide", null], ["f-multi", "SG-91"]], "요청 순서 = 공통 → 이 지표(여러 지표 파일은 이 지표 파일로)");
+  assert.deepEqual(unitPrep.unitCompositionSources(p), { card: ["f-multi"], report: ["f-wide"], prior: [], eval: ["f-multi", "f-wide"] });
+  assert.ok(p.known.includes("f-multi 글 협력사 지원 345곳"), "여러 지표 파일도 이 지표의 숫자 근거");
+  // 범위 밖: 고른 것은 거절, 저장된 근거(loose)에 있던 것은 빼고 씀
+  assert.deepEqual(await unitPrep.prepareUnitDraft("SG-91", { card: ["f-out"], report: [] }), { ok: false, message: MISSING });
+  const loose = (await unitPrep.prepareUnitDraft("SG-91", { card: ["f-multi", "f-out"], report: [] }, { loose: { card: ["f-out"], report: [] } })) as UnitOk;
+  assert.deepEqual(loose.unit.files.map((f) => f.id), ["f-multi"]);
+  // 다시 셀 때(loadUnitRecountInputs)도 같은 판정 — 범위 밖 근거 파일은 빠지고 숫자 근거가 만들 때와 같음
+  const spec = { version: 3, sources: [...unitPrep.unitSpecSources(p), { kind: "eval", id: "f-out", name: "f-out.hwpx" }], ev: p.unit.meta, mg: { indicator: "더미", parts: [], at: [] } };
+  const inputs = await loadUnitRecountInputs(g.__seam.db as never, "SG-91", spec as never, 2026);
+  assert.deepEqual(inputs.files.map((f) => [f.id, f.unitId]), [["f-wide", null], ["f-multi", "SG-91"]]);
+  assert.equal(evBuild({ unit: inputs.unit, files: inputs.files, ledgers: inputs.ledgers }).known, p.known);
+});
+
 test("지표 구성안 승인: 구성안 뒤 근거 자료가 지워졌으면(자료를 새로 고르지 않음) 구성안 다시 만들기 문구로 막고, 지운 것이 없으면 자료 확인을 통과", async () => {
   const GONE = "구성안을 만든 뒤 근거 자료가 지워졌거나 바뀌었습니다 — 구성안을 다시 만들어 주세요.";
   const row = (sources: unknown) => ({ eval_unit_id: "SG-91", year: 2026, spec: UNIT_SPEC, outline: { version: 1, blocks: [], materials: [], sources }, updated_at: "2026-11-22T00:00:00Z", confirmed_at: null });

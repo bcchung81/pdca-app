@@ -4133,6 +4133,83 @@ test("평가구분 자료 「AI에 보내지 않음」(ai_excluded — 202611252
   });
 });
 
+test("평가구분 자료 범위(unit_ids — 20261127110000): 기본 null(옛 꼴 넣기 그대로), 그 평가구분 평가담당·관리자만 넣고 고침(성과관리팀·다른 평가구분 평가담당 거절·0행, 표지 없으면 거절), 다른 평가구분·없는 지표·중복은 트리거가, null 원소·다차원·접두·60개 초과는 check가 거절, {}(공통) 허용, 평가내용 번호는 범위가 지표 하나일 때만, 확정된 지표 초안의 근거 파일은 범위도 못 고치고 풀면 고침", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalDrafts(async () => {
+    await db.exec("insert into public.eval_units (id, track, name, sort) values ('SG-92', '동반성장', '더미 지표 둘', 92)");
+    try {
+      await grantEval("동반성장", "inspector");
+      await grantEval("기관장평가", "license");
+      /** 넣기(올린 자리 SG-91 또는 공통) — units는 unit_ids 값 */
+      const ins = (who: keyof typeof users, n: number, units: Array<string | null> | null, o: { home?: string | null; no?: number; mark?: string | null } = {}) => {
+        const home = o.home === undefined ? "SG-91" : o.home;
+        return as(
+          who,
+          () => db.query<{ id: string }>("insert into public.eval_materials (kind, year, eval_unit_id, eval_no, storage_path, file_name, doc_type, unit_ids) values ('동반성장', 2026, $1, $2, $3, 'a.pdf', 1, $4) returning id", [home, o.no ?? 0, evPath(home ? `sg/${home}` : "sg/common", n), units]),
+          o.mark === undefined ? TEST_WRITE_KEY : o.mark,
+        ).then((r) => r.rows[0].id);
+      };
+      const set = (who: keyof typeof users, id: string, units: string[] | null, mark: string | null = TEST_WRITE_KEY) => as(who, () => db.query("update public.eval_materials set unit_ids = $2 where id = $1", [id, units]), mark).then((r) => r.affectedRows ?? 0);
+      const get = async (id: string) => (await db.query<{ v: string[] | null }>("select unit_ids as v from public.eval_materials where id = $1", [id])).rows[0].v;
+      // 옛 꼴(칸 없이 넣기 — db:push 뒤 배포 전의 옛 코드)은 null = 예전 뜻
+      const legacy = (await db.query<{ id: string; v: unknown }>("insert into public.eval_materials (kind, year, eval_unit_id, storage_path, file_name, doc_type) values ('동반성장', 2026, 'SG-91', $1, 'b.pdf', 1) returning id, unit_ids as v", [evPath("sg/SG-91", 80)])).rows[0];
+      assert.equal(legacy.v, null, "기본 null");
+      // 넣기: 평가담당·관리자, 여러 지표·공통({})
+      const multi = await ins("inspector", 81, ["SG-91", "SG-92"]);
+      assert.deepEqual(await get(multi), ["SG-91", "SG-92"]);
+      const common = await ins("admin", 82, [], { home: "SG-91" });
+      assert.deepEqual(await get(common), [], "{} = 평가구분 공통(올린 자리가 지표여도)");
+      for (const who of ["pmo", "license"] as const) await rejects(() => ins(who, 83, ["SG-91"]), /row-level security/);
+      for (const mark of [null, "wrong"]) await rejects(() => ins("inspector", 84, ["SG-91"], { mark }), /row-level security/);
+      // 트리거: 다른 평가구분 지표·없는 지표·중복
+      await rejects(() => ins("inspector", 85, ["CE-91"]), /이 평가구분\(동반성장\)의 지표가 아닙니다/);
+      await rejects(() => ins("inspector", 86, ["SG-91", "SG-999"]), /이 평가구분\(동반성장\)의 지표가 아닙니다/);
+      await rejects(() => ins("inspector", 87, ["SG-92", "SG-92"]), /같은 지표가 두 번/);
+      // check: null 원소·다차원(트리거를 지나도), 접두·60개 초과(트리거를 끈 직접 연결로 check만)
+      await rejects(() => ins("inspector", 88, ["SG-91", null]), /eval_materials_unit_ids/);
+      await rejects(() => db.query("insert into public.eval_materials (kind, year, eval_unit_id, storage_path, file_name, doc_type, unit_ids) values ('동반성장', 2026, 'SG-91', $1, 'a.pdf', 1, '{{SG-91},{SG-92}}')", [evPath("sg/SG-91", 89)]), /eval_materials_unit_ids/);
+      await db.exec("set session_replication_role = replica");
+      try {
+        for (const [n, units] of [[90, ["CE-91"]], [91, ["sg-91"]], [92, ["SG-91 "]], [93, Array.from({ length: 61 }, (_, i) => `SG-${i + 1}`)]] as const) {
+          await rejects(() => db.query("insert into public.eval_materials (kind, year, eval_unit_id, storage_path, file_name, doc_type, unit_ids) values ('동반성장', 2026, 'SG-91', $1, 'a.pdf', 1, $2)", [evPath("sg/SG-91", n), units]), /eval_materials_unit_ids/);
+        }
+      } finally {
+        await db.exec("set session_replication_role = default");
+      }
+      // 평가내용 번호: 범위가 지표 하나(또는 옛 꼴 — 올린 자리 하나)일 때만, 공통 자리는 예전 check가 막음
+      await rejects(() => ins("inspector", 94, ["SG-91", "SG-92"], { no: 1 }), /eval_materials_units_slot/);
+      await rejects(() => ins("inspector", 95, [], { no: 1 }), /eval_materials_units_slot/);
+      await ins("inspector", 96, ["SG-92"], { no: 1 });
+      await ins("inspector", 97, null, { no: 2 });
+      await rejects(() => ins("inspector", 98, ["SG-91"], { home: null, no: 1 }), /eval_materials_common_slot/);
+      // 고치기: 평가담당·관리자만, 표지 필요, 트리거도 걸림, null로 되돌림
+      assert.equal(await set("inspector", legacy.id, ["SG-92"]), 1);
+      assert.deepEqual(await get(legacy.id), ["SG-92"]);
+      assert.equal(await set("admin", legacy.id, []), 1, "관리자");
+      assert.equal(await set("pmo", legacy.id, ["SG-91"]), 0, "성과관리팀은 보기만");
+      assert.equal(await set("license", legacy.id, ["SG-91"]), 0, "다른 평가구분 평가담당");
+      for (const mark of [null, "wrong"]) await rejects(() => set("inspector", legacy.id, ["SG-91"], mark), /row-level security/);
+      await rejects(() => set("inspector", legacy.id, ["SG-91", "SG-91"]), /같은 지표가 두 번/);
+      assert.deepEqual(await get(legacy.id), []);
+      assert.equal(await set("inspector", legacy.id, null), 1, "예전 뜻으로 되돌림");
+      assert.equal(await get(legacy.id), null);
+      // 확정한 지표의 근거 파일: 범위도 잠김(근거가 아닌 파일은 됨), 풀면 다시 됨
+      await db.query("insert into public.eval_unit_drafts (eval_unit_id, year, spec) values ('SG-91', 2026, $1::jsonb)", [JSON.stringify({ version: 3, blocks: [], sources: [{ kind: "eval", id: multi, name: "a.pdf" }] })]);
+      await as("inspector", () => db.query("select public.eval_unit_confirm('SG-91', 2026, true)"));
+      for (const who of ["inspector", "admin"] as const) assert.equal(await set(who, multi, ["SG-91"]), 0, `${who}: 확정본 근거`);
+      assert.deepEqual(await get(multi), ["SG-91", "SG-92"]);
+      assert.equal(await set("inspector", common, ["SG-92"]), 1, "확정본 근거가 아닌 파일");
+      await as("admin", () => db.query("select public.eval_unit_confirm('SG-91', 2026, false)"));
+      assert.equal(await set("inspector", multi, ["SG-91"]), 1);
+    } finally {
+      await db.exec(`
+        update public.eval_unit_drafts set confirmed_at = null, confirmed_by = null where confirmed_at is not null;
+        delete from public.eval_materials;
+        delete from public.eval_units where id = 'SG-92';
+      `);
+    }
+  });
+});
+
 test("보고서 추가자료 잠금(20261125201000): 작성 전·작성 중은 팀·성과관리팀·관리자가 지우고, 제출·승인은 부서·성과관리팀·관리자 누구도 행·저장소 객체를 못 지움, 되돌리면 다시 지움 — 남의 부서·표지 없음은 늘 거절, 보고서 삭제(연쇄)·서비스 키는 막지 않음", { skip: NO_SEED_CARDS }, async () => {
   await withReportFixture(async ({ mine }) => {
     const objs: string[] = [];

@@ -78,6 +78,18 @@ test("재료 바뀜: 근거 파일을 AI 제외로 바꾸면 지움과 구분한
   assert.deepEqual(changedLines(spec(), { ...same, files: same.files.map((f) => ({ ...f, aiExcluded: false })) }), []);
 });
 
+test("재료 바뀜: 근거 파일이 이 지표 범위에서 빠지면 한 줄(AI 제외 줄 다음·다시 읽음 줄에는 넣지 않음), AI 제외이기도 하면 AI 제외 줄에만 · 범위 안이면 알림 없음", () => {
+  const files = [
+    { id: "f1", name: "더미 결과.hwpx", stamp: "v2#120", outOfScope: true },
+    { id: "f2", name: "더미 공통.pdf", stamp: "v1#50", outOfScope: true, aiExcluded: true },
+  ];
+  assert.deepEqual(changedLines(spec(), { ...same, files }), [
+    "재료 바뀜: 근거 파일 1건이 AI 제외로 바뀌었습니다 — 「더미 공통.pdf」(다음 요청에 넣지 않고, 다시 셀 때 그 파일의 숫자는 근거에서 빠짐).",
+    "재료 바뀜: 근거 파일 1건이 이 지표 범위에서 빠졌습니다 — 「더미 결과.hwpx」(다음 요청에 넣지 않고, 다시 셀 때 그 파일의 숫자는 근거에서 빠짐).",
+  ]);
+  assert.deepEqual(changedLines(spec(), { ...same, files: same.files.map((f) => ({ ...f, outOfScope: false })) }), []);
+});
+
 test("재료 바뀜: 참고 등급(초안을 막지 않음)", () => {
   assert.equal(warningLevel(`${CHANGED_HEAD}: 지표 작성 지침이 집필 뒤 바뀌었습니다.`), "info");
 });

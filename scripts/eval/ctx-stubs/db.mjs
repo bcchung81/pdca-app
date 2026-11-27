@@ -2,7 +2,7 @@
 //  - 그 밖의 표 쓰기는 던짐. 첨부 표(card_materials·report_materials·eval_materials)의 쓰기(읽은 글 채우기)는 쓰지 않고 지나감(그 글은 그 프로세스에서만 씀)
 //  - rpc: eval_card_ledgers(서비스 키로 같은 행 — 권한 판정만 빠짐), mark_ai_request_phase(아무것도 안 함). 그 밖은 던짐
 //  - CTX_STORE_FILE이 있으면 저장소가 바뀔 때마다 맡은 행 전부를 그 파일에 씀(지표 비교 실행 — data/evals/ctx/run/<팔>/<지표>-r<회차>.json)
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { appWriteHeaders } from "pdca-root:/lib/supabase/app-write.ts";
 import { routeToStore, runOps, stampClock } from "../ctx-store-core.ts";
@@ -82,6 +82,33 @@ async function ledgers(db, ids) {
   return { data: rows, error: null };
 }
 
+/**
+ * 측정 전용 「확정 매칭」 가정(2026-11-27 컨텍스트 한도 점검): CTX_FAKE_MATCHES = JSON 파일 {"<지표 id>": ["<cards.id>", …], "*": [...]}.
+ * eval_unit_cards 읽기를 그 목록(status confirmed, eval_no 0 = 지표 전체)으로 바꿔 돌려줌 — 운영 DB에는 쓰지 않음. 쓰기 사슬은 던짐
+ */
+function fakeMatches(path) {
+  const spec = JSON.parse(readFileSync(path, "utf8"));
+  const ops = [];
+  const exec = () => {
+    if (ops.some((o) => ["insert", "update", "upsert", "delete"].includes(o.m))) return Promise.reject(new Error("ctx: 가정 매칭 표에 쓰기"));
+    const unit = ops.find((o) => o.m === "eq" && o.a[0] === "eval_unit_id")?.a[1];
+    const ids = (unit && spec[unit]) || spec["*"] || [];
+    return Promise.resolve({ data: ids.map((id) => ({ card_id: id, eval_unit_id: unit ?? null, eval_no: 0, status: "confirmed", method: "human" })), error: null });
+  };
+  const proxy = new Proxy({}, {
+    get(_, prop) {
+      if (prop === "then") return (res, rej) => exec().then(res, rej);
+      if (prop === "catch") return (rej) => exec().catch(rej);
+      if (prop === "finally") return (f) => exec().finally(f);
+      return (...a) => {
+        ops.push({ m: String(prop), a });
+        return proxy;
+      };
+    },
+  });
+  return proxy;
+}
+
 let client = null;
 let rawFrom = null;
 /** 실행기가 운영 행을 읽을 때(저장소를 거치지 않음 — 읽기만) */
@@ -109,6 +136,7 @@ export function ctxDb() {
   };
   db.from = (t) => {
     if (STORE[t]) return hybrid(t, realFrom);
+    if (t === "eval_unit_cards" && process.env.CTX_FAKE_MATCHES) return fakeMatches(process.env.CTX_FAKE_MATCHES);
     const b = realFrom(t);
     for (const m of ["insert", "update", "upsert", "delete"]) {
       b[m] = () => {

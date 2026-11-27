@@ -2,6 +2,7 @@
 경영관리 report-draft-mg/request.md와 같은 절(코드가 같은 값으로 채움 — 자리표시는 경영관리 절의 것만 씀)에 평가구분 절(guide.*·files.common.head·files.unit.head·ledgers.head·files.note.*·items.group*·mode.*·volume.items·volume.item·volume.min)을 더했습니다.
 카드·경영관리 낱말이 없는 절은 경영관리 글을 끼우고, 있는 절은 일반 문구로 새로 썼습니다. 지침 글({{kindGuide}}·{{indicatorGuide}})은 비면 코드가 그 절을 넣지 않습니다(lib/evals/guide.ts).
 지침 두 자리(guide.kind·guide.indicator)는 재료(파일·원장·지표 재료·올해 실적·평가 관점) 뒤, 작업 요청 앞에 옵니다(lib/evals/materials.ts). guide.fill은 분량 채움 보강 요청 맨 앞(「이번 요청」 바로 앞)에 붙는 지표 작성 지침입니다(lib/reports/mg-fill.ts MgFillDeps.lead).
+files.note.peer.draft는 집필 요청의 자료 블록에서 타 기관 사례(⑦) 파일 본문 대신 남기는 첨부 줄 표지입니다(구성안 요청에는 본문을 넣음 — lib/evals/materials.ts stage draft).
 
 <!-- @header -->
 보고서: {{year}}년도 「{{indicator}}」 지표 실적보고서 초안 — 승인된 구성안의 평가내용·대주제·절
@@ -293,6 +294,9 @@ P 문제·계획({{count}}줄) — 전년 평가의견·보완점과 그 개선�
 
 <!-- @files.note.peer -->
 타 기관 사례 — 짜임 참고(사실·숫자 근거 아님, 그 기관의 문장을 쓰지 않음)
+
+<!-- @files.note.peer.draft -->
+타 기관 사례 — 구성안을 만들 때만 읽은 자료입니다(본문 생략, 사실·숫자 근거 아님)
 
 <!-- @files.note.reference -->
 참고 — 숫자 근거 아님(평가담당이 근거로 쓰지 않기로 했거나 스캔본이라 원문이 아닌 자료 — 맥락만 참고하고 그 수치를 이 지표 실적으로 쓰지 않음)
