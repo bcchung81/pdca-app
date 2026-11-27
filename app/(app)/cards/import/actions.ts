@@ -304,7 +304,8 @@ async function applyToLedger(supabase: Supabase, me: { id: string }, item: Loade
   }
   await moveImages(supabase, after, item.import_id, item.new_uid, row.uid, item.layout);
   const patch: Record<string, unknown> = { data: after, title: String(after.title).trim(), original_html: html, data_rev: row.data_rev + 1, updated_by: me.id, edition: editionOf(fileName) };
-  // 원본 배치: 이 파일 모양으로(HWP에서 뗀 경우만 — HWPX는 전 배치 그대로)
+  // 원본 배치: 읽을 때 이 파일(HWP·HWPX 모두)에서 배치를 떼어 그림까지 올렸으면 그 모양으로 바꿈, 못 뗐으면(item.layout 없음) 전 배치 그대로
+  // (2026-11-27 6-나: 앱에서 내려받은 HWPX를 다시 올려도 배치가 새 파일 것으로 바뀜 — 그림 키·용지가 같으면 화면은 같음)
   if (item.layout) patch.layout = item.layout;
   if (applied.includes("basic")) {
     patch.hq = after.department ?? null;

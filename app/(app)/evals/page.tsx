@@ -1,17 +1,19 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { MatchPeek } from "../../../components/evals/match-peek";
+import { man } from "../../../components/evals/size-meter";
 import { Empty, PageHeader, Screen, StatPanel, T, Tag, Toolbar } from "../../../components/ui/kit";
 import { requireUser } from "../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../lib/evals/access.ts";
 import { EVAL_YEAR, isEvalKind } from "../../../lib/evals/kinds.ts";
+import { materialSizes } from "../../../lib/evals/files.ts";
 import { loadUnitSettings } from "../../../lib/evals/settings.ts";
 import { withReturn } from "../../../lib/nav/return-to.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import { getView, visibleEvalKinds } from "../../../lib/tracks/current.ts";
 import { type DraftState, DRAFT_STATE_LABEL, draftStateOf } from "./[unit]/derive.ts";
 import { loadEvalMaterialItems, loadStoredMatches } from "./settings/data.ts";
-import { confirmedCardIds } from "./settings/match-model.ts";
+import { confirmedCardIds, materialMeter } from "./settings/match-model.ts";
 
 export const metadata: Metadata = { title: "지표 초안 · 경평AI비서" };
 
@@ -58,8 +60,11 @@ export default async function EvalsPage({ searchParams }: { searchParams: Promis
   const stateOf = new Map<string, DraftState>((drafts ?? []).map((d) => [d.eval_unit_id, draftStateOf({ confirmed_at: d.confirmed_at, has_spec: d.ver !== null, outline_status: d.outline_status })]));
   const priority = new Set((metas ?? []).filter((m) => typeof m.meta === "object" && m.meta !== null && (m.meta as { priority?: unknown }).priority === true).map((m) => m.eval_unit_id));
   const common = materials.items.filter((m) => m.unitId === null).length;
+  // 재료 크기: 작업대 「자료」 창과 같은 함수(확정 과제 원장 글자는 rpc가 무거워 목록에선 0 — 작업대에서)
+  const sizes = materialSizes(materials.sizeRows, ids);
   const rows = units.map((u) => ({
     u,
+    meter: materialMeter(sizes[u.id], 0),
     state: stateOf.get(u.id) ?? ("none" as DraftState),
     files: materials.items.filter((m) => m.unitId === u.id).length,
     matched: confirmedCardIds(stored[u.id] ?? []).length,
@@ -110,19 +115,20 @@ export default async function EvalsPage({ searchParams }: { searchParams: Promis
       )}
       <section aria-label="지표 목록" className={T.wrap}>
         <div className="overflow-x-auto">
-          <table className={`${T.table} min-w-[860px]`}>
+          <table className={`${T.table} min-w-[960px]`}>
             <colgroup>
               <col className="w-[72px]" />
               <col />
               <col className="w-[72px]" />
               <col className="w-[84px]" />
               <col className="w-[84px]" />
+              <col className="w-[116px]" />
               <col className="w-[96px]" />
               <col className="w-[84px]" />
             </colgroup>
             <thead>
               <tr className={T.headRow}>
-                {["번호", "지표", "쪽수", "평가내용", "자료 파일", "확정 매칭", "초안"].map((h, i) => (
+                {["번호", "지표", "쪽수", "평가내용", "자료 파일", "재료 크기", "확정 매칭", "초안"].map((h, i) => (
                   <th key={h} scope="col" className={`${T.th} ${i === 0 ? T.stickTh : ""}`}>
                     {h}
                   </th>
@@ -145,6 +151,12 @@ export default async function EvalsPage({ searchParams }: { searchParams: Promis
                   <td className={`${T.td} font-mono text-ui text-muted-2`} title={`이 지표 파일 ${r.files}개 (평가구분 공통 ${common}개는 따로)`}>
                     {r.files}개
                   </td>
+                  <td
+                    className={`${T.td} font-mono text-ui ${r.meter.level === "ok" ? "text-muted-2" : "text-warn"}`}
+                    title={`지표 파일 ${r.meter.unit.toLocaleString("ko-KR")}자 · 공통 파일 ${r.meter.common.toLocaleString("ko-KR")}자(AI에 보내지 않음 제외) · 확정 과제 원장 글자는 작업대 「자료」 창에서`}
+                  >
+                    {man(r.meter.total)}자 <span className="text-xs">({Math.round(r.meter.ratio * 100)}%)</span>
+                  </td>
                   <td className={`${T.td} font-mono text-ui`}>
                     <Link href={matchBase(r.u.id)} scroll={false} title="눌러서 과제 매칭 열기" className="text-link no-underline hover:underline">
                       {r.matched}건
@@ -157,7 +169,7 @@ export default async function EvalsPage({ searchParams }: { searchParams: Promis
               ))}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-3 py-8 text-center text-sm text-muted">
+                  <td colSpan={8} className="px-3 py-8 text-center text-sm text-muted">
                     {EVAL_YEAR}년에 쓰는 지표가 없습니다.
                   </td>
                 </tr>

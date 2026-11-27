@@ -1,7 +1,8 @@
 import type { MaterialMeter } from "../../app/(app)/evals/settings/match-model.ts";
 import { INPUT_BUDGET } from "../../lib/ai/budget.ts";
 
-const man = (n: number) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)}만` : n.toLocaleString("ko-KR"));
+/** 글자 수 표기(1만 이상은 「6.0만」) — 지표 목록 「재료 크기」 칸도 씀 */
+export const man = (n: number) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)}만` : n.toLocaleString("ko-KR"));
 
 /** 재료 크기 어림 막대: 공통 파일 + 지표 파일 + 확정 매칭 원장 글자 수 ÷ 요청 입력 상한. 넘으면 집필이 멈춤을 미리 알림(자르지 않음) */
 export function SizeMeter({ meter, compact }: { meter: MaterialMeter; compact?: boolean }) {
