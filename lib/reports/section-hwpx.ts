@@ -1587,7 +1587,7 @@ export function sectionHwpxInput(spec: ReportSectionSpec, opts: { title?: string
   w.mg = Boolean(spec.mg);
   const paras: Para[] = [...w.heads(spec)];
   if (spec.version === 3 && Array.isArray(spec.blocks)) {
-    if (spec.mg) w.warnings.push("경영관리 초안은 한글(개조식)으로 내려받습니다 — 이 양식은 절 머리 없이 블록만 차례로 그렸습니다.");
+    if (spec.mg) w.warnings.push("경영관리 초안은 「화면 그대로」로 내려받습니다 — 이 양식은 절 머리 없이 블록만 차례로 그렸습니다.");
     paras.push(...w.blocksBody(spec.blocks, !spec.mg && ownResult(spec)));
   } else {
     w.warnings.push(`옛 초안 형식(v${spec.version}) — 행·도식을 화면과 같은 단순한 표 모양으로 옮겼습니다.`);

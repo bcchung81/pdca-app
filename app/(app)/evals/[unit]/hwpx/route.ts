@@ -3,15 +3,13 @@ import { getCurrentUser } from "../../../../../lib/auth/dal.ts";
 import { HWPX_MIME, hwpxFileName } from "../../../../../lib/cards/hwp/export.ts";
 import { requireEvalReader } from "../../../../../lib/evals/access.ts";
 import { EVAL_YEAR, evalKindOfUnit } from "../../../../../lib/evals/kinds.ts";
-import { gongmunOverride, pageDefOf } from "../../../../../lib/evals/page-format.ts";
+import { pageDefOf } from "../../../../../lib/evals/page-format.ts";
 import { loadKindSettings, loadUnitSettings } from "../../../../../lib/evals/settings.ts";
-import { draftToKcaHwpx } from "../../../../../lib/hwpx/generate.ts";
 import { logAccess } from "../../../../../lib/ops/access-log.ts";
 import { snapshotToHwpx } from "../../../../../lib/reports/dom-hwpx/convert.ts";
 import { OVERFLOW_HEADER, judgeDomHwpx, parseDomHwpxPost, spacingUndoFor } from "../../../../../lib/reports/dom-hwpx/policy.ts";
 import { readSnapshotText } from "../../../../../lib/reports/dom-hwpx/read-body.ts";
 import { REPORT_PAGE_MM } from "../../../../../lib/reports/section-hwpx.ts";
-import { sectionMarkdown } from "../../../../../lib/reports/section-md.ts";
 import { readSection } from "../../../../../lib/reports/section.ts";
 import { createClient } from "../../../../../lib/supabase/server.ts";
 
@@ -37,28 +35,6 @@ async function loadForDownload(unitId: string) {
   ]);
   const unit = units.find((u) => u.id === unitId);
   return { supabase, kind, draft, spec: readSection(draft?.spec), unit, no: unit?.officialNo ?? unitId, fmt: kindView?.pageFormat ?? {} } as const;
-}
-
-/**
- * 지표 초안 한글(HWPX) 내려받기 — 개조식 원고(GET). 판형이 있으면 그 여백·본문 글자(gongmunOverride), 없으면 KCA 양식 그대로(경영관리와 같음).
- * 볼 수 있는 사람만(평가담당·성과관리팀·관리자 — 읽기만 하므로 성과관리팀도 됨)
- */
-export async function GET(_request: NextRequest, { params }: { params: Promise<{ unit: string }> }) {
-  const { unit: unitId } = await params;
-  const r = await loadForDownload(unitId);
-  if ("res" in r) return r.res;
-  if (!r.spec) return new Response("초안이 없습니다.", { status: 404 });
-  try {
-    const { md, warnings } = sectionMarkdown(r.spec);
-    if (warnings.length) console.warn("eval hwpx", warnings);
-    const { bytes } = await draftToKcaHwpx(md, gongmunOverride(r.fmt));
-    const name = hwpxFileName(r.no, r.spec.card.title || r.unit?.name || unitId);
-    await logAccess(r.supabase, { action: "download", target: unitId, detail: { kind: "eval_hwpx", name } });
-    return new Response(Buffer.from(bytes), { headers: hwpxHeaders(name) });
-  } catch (e) {
-    console.error("eval hwpx", e);
-    return new Response("한글 파일을 만들지 못했습니다.", { status: 500 });
-  }
 }
 
 /**

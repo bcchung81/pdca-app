@@ -165,14 +165,13 @@ export function bizStaleLabel(items: BizStaleItem[]): { text: string; title: str
 
 /**
  * 머리 더보기 메뉴. HWPX 내려받기(2026-10-28): 두 트랙 모두 「화면 그대로」(DOM 방식 — 초안 판 version이 있을 때)가 기본이고,
- * 실패하면 기존 양식을 안내(주요사업 A안 ?form=a — 메뉴 항목은 없고 대체 안내로만, 경영관리는 개조식).
- * 메뉴의 HWPX 항목은 두 트랙 모두 「HWPX 내려받기」·「HWPX(개조식)」 2개
+ * 실패하면 주요사업만 기존 양식(A안 ?form=a — 메뉴 항목은 없고 대체 안내로만)을 안내, 경영관리는 대체 없이 까닭만(2026-12-01 — 개조식 내려받기는 뺌).
+ * 메뉴의 HWPX 항목은 두 트랙 모두 「HWPX 내려받기」 하나
  */
 export function menuOf(o: { uid: string; teamQs: string; selfHref: string; reportId: number | null; staffView: boolean; mg: boolean; evalUnitId: string; hasSpec: boolean; version: string | null; module: number }): MenuItem[] {
   const { uid, teamQs, selfHref } = o;
   const hwpxHref = `/reports/cards/${uid}/hwpx`;
   const formA = { href: `${hwpxHref}?form=a`, label: "HWPX(기존 양식)" };
-  const gaejo = { href: `${hwpxHref}?form=gaejo`, label: "HWPX(개조식)" };
   const dom: MenuItem[] =
     o.hasSpec && o.version
       ? [
@@ -180,7 +179,7 @@ export function menuOf(o: { uid: string; teamQs: string; selfHref: string; repor
             href: hwpxHref,
             label: "HWPX 내려받기",
             hint: o.mg ? "화면 그대로(HWPX) — 미리보기 배치대로 옮김, 여러 쪽은 한글이 나눔" : "화면 그대로(HWPX) — 미리보기 배치대로 상자·표·그림을 옮김",
-            dom: { uid, version: o.version, limitMm: overflowLimitMm({ mg: o.mg, module: o.module }), fallback: o.mg ? gaejo : formA },
+            dom: { uid, version: o.version, limitMm: overflowLimitMm({ mg: o.mg, module: o.module }), fallback: o.mg ? null : formA },
           },
         ]
       : [];
@@ -189,9 +188,8 @@ export function menuOf(o: { uid: string; teamQs: string; selfHref: string; repor
     ...(o.reportId !== null ? [{ href: withReturn(`/reports/${o.reportId}${teamQs}#평가내용2`, selfHref), label: "보고서에서 보기", hint: "이 사업·부서 보고서의 평가내용2에 모아 보기" }] : []),
     // 사업 조판은 성과관리팀 화면(부서 담당자는 열 수 없음 — 부서 화면 보기에서도 숨김)
     ...(o.staffView && !o.mg ? [{ href: withReturn(`/reports/business/${encodeURIComponent(o.evalUnitId)}#bz-${uid}`, selfHref), label: "사업 조판에서 보기", hint: "주요사업 전체를 쪽에 이어 붙인 모습에서 이 과제" }] : []),
-    // 한글: 화면 그대로(기본) + 개조식 원고(route.ts). 기존 양식(?form=a)은 메뉴에서 뺌 — 화면 그대로 실패 때 대체로만
+    // 한글: 화면 그대로 하나. 기존 양식(?form=a)은 메뉴에서 뺌 — 주요사업 화면 그대로 실패 때 대체로만
     ...dom,
-    ...(o.hasSpec ? [{ ...gaejo, hint: "개조식 원고(HWPX) — 도식은 표·목록으로 펼침, 그림은 자리표시 줄", download: true }] : []),
     { href: "/help#report-fonts", label: "글꼴 안내", hint: "화면·한글을 같은 글꼴로 — KoPub 2.0 설치" },
   ];
 }

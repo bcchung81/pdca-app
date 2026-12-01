@@ -16,7 +16,7 @@ import { UNIT_WORDS, isUnitKey } from "./unit-words.ts";
 // → (경평 초안이면) 글꼴·판면 넘침을 확인한 뒤 → 변환 라우트에 POST(서버가 변환) → 파일 저장.
 //  · 경평 초안(DomHwpxItem — start): 사본 /reports/cards/<uid>/html?for=hwpx · 라우트 POST /reports/cards/<uid>/hwpx · 글꼴 표지 data-kfont · 글꼴 정책
 //  · 과제관리카드(cardDomTarget — startTarget): 사본 /cards/<uid>/hwpx-copy · 라우트 POST /cards/<uid>/hwpx · 글자 맞춤 표지 data-hwfit · 본문 gzip(스냅숏이 수 MB)
-// 판정은 lib/reports/dom-hwpx/policy.ts(서버와 같은 함수). 실패하면(글꼴 막힘·크기 초과·추출 실패·서버 오류) 까닭을 보이고 기존 양식 내려받기를 안내합니다.
+// 판정은 lib/reports/dom-hwpx/policy.ts(서버와 같은 함수). 실패하면(글꼴 막힘·크기 초과·추출 실패·서버 오류) 까닭을 보이고, fallback이 있으면 기존 양식 내려받기를 안내합니다(null이면 까닭만).
 // 변환기(convert.ts)는 서버에만 — 이 파일은 추출기·판정(가벼운 순수 함수)만 불러옴
 
 /** 더보기 메뉴 항목의 화면 그대로 내려받기 재료(서버가 채움 — app/(app)/reports/cards/[uid]/derive.ts menuOf) */
@@ -27,8 +27,8 @@ export interface DomHwpxItem {
   version: string;
   /** 판면 넘침을 재는 한도(mm) — 없으면 재지 않음(경영관리) */
   limitMm: number | null;
-  /** 실패할 때 안내하는 기존 양식 내려받기 */
-  fallback: { href: string; label: string };
+  /** 실패할 때 안내하는 기존 양식 내려받기(null이면 대체 없이 까닭만) */
+  fallback: { href: string; label: string } | null;
 }
 
 /** 경평 초안 본문 틀(앱 쪽 코드에만 — 추출기·변환기는 화면 클래스 이름을 모름) */
@@ -61,8 +61,8 @@ export interface DomHwpxTarget {
   limitMm: number | null;
   /** 본문을 gzip으로 줄여 보냄(브라우저가 CompressionStream을 지원할 때) */
   gzip: boolean;
-  /** 실패할 때 안내하는 기존 내려받기 */
-  fallback: { href: string; label: string };
+  /** 실패할 때 안내하는 기존 내려받기(null이면 대체 없이 까닭만) */
+  fallback: { href: string; label: string } | null;
   /** 사본을 열기 전에(편집 중인 글 저장 등) — false면 멈춤 */
   before?: () => Promise<boolean>;
   /** 평가구분 지표 초안(글꼴 확인 글에 대상사업·과제 번호 딱지 말이 없음 — unit-words.ts) */
@@ -201,7 +201,7 @@ export function useDomHwpx(): { start: (it: DomHwpxItem) => void; startTarget: (
       if (gate.blocked.length) {
         setFail({
           title: "글꼴이 없어 화면 그대로 내려받을 수 없습니다",
-          body: [`이 PC에 ${gate.blocked.map((k) => FONT_GROUP_NAME[k]).join("·")} 글꼴이 없어 화면이 대체 글꼴로 그려졌습니다. 화면 배치를 그대로 옮기면 한글에서 줄바꿈이 크게 달라집니다.`, "글꼴을 설치하고 브라우저를 다시 열거나, 기존 양식으로 내려받으세요."],
+          body: [`이 PC에 ${gate.blocked.map((k) => FONT_GROUP_NAME[k]).join("·")} 글꼴이 없어 화면이 대체 글꼴로 그려졌습니다. 화면 배치를 그대로 옮기면 한글에서 줄바꿈이 크게 달라집니다.`, it.fallback ? "글꼴을 설치하고 브라우저를 다시 열거나, 기존 양식으로 내려받으세요." : "글꼴을 설치하고 브라우저를 다시 연 뒤 내려받으세요."],
           fonts: true,
           fallback: it.fallback,
         });
@@ -235,10 +235,11 @@ export function useDomHwpx(): { start: (it: DomHwpxItem) => void; startTarget: (
         onOpenChange={(v) => {
           if (!v) setFail(null);
         }}
-        confirmLabel={fail ? `${fail.fallback.label} 내려받기` : "내려받기"}
+        confirmLabel={fail?.fallback ? `${fail.fallback.label} 내려받기` : "내려받기"}
+        noConfirm={!fail?.fallback}
         pending={false}
         onConfirm={() => {
-          if (fail) download(fail.fallback.href);
+          if (fail?.fallback) download(fail.fallback.href);
           setFail(null);
         }}
       >
@@ -256,7 +257,7 @@ export function useDomHwpx(): { start: (it: DomHwpxItem) => void; startTarget: (
               {" · "}
             </>
           )}
-          기존 양식은 아래 단추로 내려받을 수 있습니다.
+          {fail?.fallback && "기존 양식은 아래 단추로 내려받을 수 있습니다."}
         </p>
       </ConfirmDialog>
       {busy && (

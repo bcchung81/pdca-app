@@ -52,6 +52,8 @@
 //   (한글 파일은 진짜 글꼴 이름을 적으므로 흉내 자간이 남으면 한글에서 글이 좁아짐). 어떤 별칭·값인지는 부르는 쪽이 정함
 // 빠진 글꼴 딱지 여유(2026-11-17 — badgeGrow): 되돌리기 표에 있는 갈래(그 PC에 없는 글꼴)의 한 줄 글만 든 딱지 칸(열 나눔 표에서 띠 높이를 채운 꾸민 상자)은
 //   글 폭 × MISSING_FONT_SLACK만큼 넓히고 뒤 열을 밂(표 폭 그대로) — 그 글꼴이 없는 PC의 한글은 substFont(함초롬돋움)로 그려 화면보다 넓음. 되돌리기 표가 없으면 예전과 바이트까지 같음
+// 쪽 나눔(2026-12-01 — 사업 조판 묶음): 맨 위 흐름에서 break-before가 강제 쪽 나눔(page 등)인 상자(스냅숏 style.breakBefore — 예전 스냅숏엔 없음)의 첫 문단에
+//   한글 쪽 나눔(Para.pageBreak). 묶음 안은 한글이 흐름대로 나눔. 칸이 없으면 예전과 바이트까지 같음(convert.test.ts)
 
 import { BORDER_WIDTH_MM } from "../../hwp/hwp5.ts";
 import { type HwpxImage, type HwpxInput, hwpxFiles } from "../../hwp/hwpx-write.ts";
@@ -671,6 +673,8 @@ interface POut {
   table?: TableIR;
   pic?: PicSrc;
   rect?: Rect;
+  /** 이 문단 앞에서 쪽을 나눔(맨 위 흐름에서 break-before: page 상자의 첫 문단 — 2026-12-01) */
+  pageBreak?: boolean;
 }
 
 /** 줄(화면에서 잰 것): 시작 글자 위치(문단 글 기준)·글 상자 */
@@ -731,6 +735,8 @@ function drawnExtent(nodes: SnapNode[], textOnly: boolean): Rect | null {
   return Number.isFinite(x0) ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
 }
 const BLOCKISH = new Set(["block", "list-item", "table-cell", "flow-root", "table-caption"]);
+/** 강제 쪽 나눔인 break-before 계산값(page-break-before: always도 브라우저가 page로 계산함) */
+const PAGE_BREAKS = new Set(["page", "left", "right", "recto", "verso"]);
 
 /** 가까운 값끼리 묶은 경계(묶음 평균) */
 function snapEdges(vals: number[]): number[] {
@@ -1901,19 +1907,48 @@ class Converter {
     return [...items].filter((i) => i.t !== "rule").sort((a, b) => a.ord - b.ord).flatMap((it) => this.bandOuts({ items: [it], y0: it.rect.y, y1: bottom(it.rect) }, region));
   }
 
-  /** 영역 안 항목 → 위에서 아래로 쌓은 문단들(띠 사이 빈틈은 문단 위 간격) */
-  layout(items: Item[], region: Region): POut[] {
+  /**
+   * 영역 안 항목 → 위에서 아래로 쌓은 문단들(띠 사이 빈틈은 문단 위 간격).
+   * breaks(맨 위 흐름만 — pageBreaksOf): 쪽 나눔 상자의 위쪽(mm, 오름차순) — 그 자리에서 시작하는 첫 띠의 첫 문단에 쪽 나눔(맨 첫 문단은 빼고). 비면 예전과 같음
+   */
+  layout(items: Item[], region: Region, breaks: readonly number[] = []): POut[] {
     const out: POut[] = [];
     let prev = region.y0;
+    let bi = 0;
+    let pend = false;
     for (const band of this.bands(items)) {
+      while (bi < breaks.length && breaks[bi] <= band.y0 + EPS) {
+        pend = true;
+        bi += 1;
+      }
       const outs = this.bandOuts(band, region);
       if (!outs.length) continue;
       const gap = band.y0 - prev;
       if (gap > 0.05) outs[0].ps = { ...outs[0].ps, before: outs[0].ps.before + hu(gap) };
+      if (pend && out.length) outs[0].pageBreak = true;
+      pend = false;
       out.push(...outs);
       prev = band.y1;
     }
     return out;
+  }
+
+  /**
+   * 맨 위 흐름의 쪽 나눔 자리(2026-12-01 — 사업 조판 묶음): 뿌리에서 꾸밈 없는 감싸개를 따라 내려가며(itemsOf가 풀어 올리는 것과 같은 상자) break-before가
+   * 강제 쪽 나눔 값(page·left·right·recto·verso)인 상자의 위쪽 mm. 꾸민 상자(→ 표)·대체 대상 안은 보지 않음(표 칸 안 쪽 나눔은 옮기지 않음)
+   */
+  pageBreaksOf(root: SnapBox): number[] {
+    const ys: number[] = [];
+    const walk = (b: SnapBox) => {
+      for (const k of b.children) {
+        if (k.kind !== "box" || inlineLevel(k) || k.replaced) continue;
+        if (k.style.display !== "contents" && this.decoBox(k)) continue;
+        if (k.style.display !== "contents" && PAGE_BREAKS.has(k.style.breakBefore ?? "")) ys.push(k.rect.y);
+        walk(k);
+      }
+    };
+    walk(root);
+    return ys.sort((a, b) => a - b);
   }
 
   // ── 마무리(모양 id 확정)
@@ -1937,7 +1972,7 @@ class Converter {
       pos += it.kind === "text" ? it.text.length : it.kind === "br" ? 1 : 8;
       return x;
     });
-    return { paraPr: this.sh.para(ps), style: 0, items: its, lines: o.lines, length: pos + 1, pageBreak: false, endCharPr: o.end };
+    return { paraPr: this.sh.para(ps), style: 0, items: its, lines: o.lines, length: pos + 1, pageBreak: o.pageBreak === true, endCharPr: o.end };
   }
   emptyPara(): Para {
     return { paraPr: this.sh.para({ align: "LEFT", line: 100, left: 0, right: 0, indent: 0, before: 0, after: 0, breakLatin: "KEEP_WORD", breakNonLatin: "BREAK_WORD", wrap: "BREAK", bullet: 0 }), style: 0, items: [], lines: [], length: 1, pageBreak: false, endCharPr: this.tiny() };
@@ -2276,7 +2311,7 @@ export function snapshotHwpxInput(snap: LayoutSnapshot, opts: DomHwpxOptions): D
   const region: Region = { x0: 0, x1: snap.frame.w, y0: 0, y1: snap.frame.h };
   const root = snap.root;
   cv.index(root);
-  const outs = cv.decoBox(root) ? [cv.host(cv.boxTable(root), root.rect, region)] : cv.layout(cv.itemsOf(root, false), region);
+  const outs = cv.decoBox(root) ? [cv.host(cv.boxTable(root), root.rect, region)] : cv.layout(cv.itemsOf(root, false), region, cv.pageBreaksOf(root));
   const paras = outs.map((o) => cv.para(o, 0));
   if (!paras.length) paras.push(cv.emptyPara());
   const ov = overlapCheck({ doc: cv.sh.doc, paras });

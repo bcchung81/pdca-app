@@ -1,7 +1,7 @@
 // 「한글 내려받기(화면 그대로)」 판정 테스트 — 합성 스냅숏 고정 자료(fixtures/ — 합성 글만, 기관 자료·실명 없음).
 // 지키는 것: 스냅숏 검사(판·틀 폭 170±0.5mm·노드 수·깊이·PNG 서명·IHDR 크기·모양·style 글 칸 길이 상한) · 라우트 판정(401·413·400·404·409·200 — 순서 포함) ·
 // 글꼴 정책(본문·돋움 없으면 막음, 라벨·제목만 없으면 경고) · 판면 넘침(주요사업 분량 쪽 올림 × 255mm, 경영관리 재지 않음) ·
-// 흉내 자간 되돌리기 표(빠진 갈래의 별칭·--k-ls 값) · 쪽 본문 상수 = section-hwpx.ts REPORT_PAGE_MM · 맨 위 표 나눔 높이 ·
+// 선택 칸 breakBefore(쪽 나눔 — 글·길이) · 흉내 자간 되돌리기 표(빠진 갈래의 별칭·--k-ls 값) · 쪽 본문 상수 = section-hwpx.ts REPORT_PAGE_MM · 맨 위 표 나눔 높이 ·
 // 변환기 쪽 정의 인자(용지·여백이 그대로 한글 용지로)·여러 쪽 표 나눔(글자처럼 취급 안 함 + TABLE/CELL)·흉내 자간 되돌리기 · 고정 자료 둘 다 validateHwpx 통과
 
 import assert from "node:assert/strict";
@@ -66,7 +66,7 @@ test("validateSnapshot: 고정 자료 둘 통과 · 판·틀 폭(±0.5mm)·노�
 
 test("validateSnapshot: style 글 칸 길이 상한(2026-11-17) — 칸마다 상한 길이는 통과(모두 한꺼번에도) · 한 자 넘으면 거절(상자·의사요소·테두리) · 라우트는 400", () => {
   const one = fixture("one-page.snapshot.json");
-  const keys = ["display", "position", "bg", "bgImage", "radius", "shadow", "clipPath", "fontFamily", "fontStyle", "color", "textAlign", "textAlignLast", "textJustify", "verticalAlign", "textDecoration", "whiteSpace", "wordBreak", "bgSize", "bgPosition", "bgRepeat"];
+  const keys = ["display", "position", "bg", "bgImage", "radius", "shadow", "clipPath", "fontFamily", "fontStyle", "color", "textAlign", "textAlignLast", "textJustify", "verticalAlign", "textDecoration", "whiteSpace", "wordBreak", "bgSize", "bgPosition", "bgRepeat", "breakBefore"];
   const maxOf = (k: string) => (STYLE_STR_MAX as Record<string, number>)[k] ?? STYLE_STR_MAX.other;
   const check = (f: (st: any, s: any) => void) => {
     const s = clone(one) as any;
@@ -80,6 +80,9 @@ test("validateSnapshot: style 글 칸 길이 상한(2026-11-17) — 칸마다 �
     if (!v.ok) assert.match(v.reason, /상자 노드/);
   }
   assert.equal(check((st) => keys.forEach((k) => (st[k] = "x".repeat(maxOf(k))))).ok, true, "모든 칸이 상한 길이여도 통과");
+  // 선택 칸 breakBefore(2026-12-01 쪽 나눔): 없어도(예전 스냅숏)·글이면 통과, 글이 아니면 거절
+  assert.equal(check((st) => (st.breakBefore = "page")).ok, true);
+  assert.equal(check((st) => (st.breakBefore = 1)).ok, false, "breakBefore가 글이 아니면 거절");
   for (const at of ["style", "color"] as const) {
     assert.equal(check((st) => (st.border[2][at] = "x".repeat(STYLE_STR_MAX.other))).ok, true);
     assert.equal(check((st) => (st.border[2][at] = "x".repeat(STYLE_STR_MAX.other + 1))).ok, false, `테두리 ${at} 상한 + 1자는 거절`);

@@ -1,20 +1,23 @@
-import { ClipboardList, FileDown, SquarePen } from "lucide-react";
+import { ClipboardList, SquarePen } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { BusinessHwpxDownload } from "../../../../../components/reports/business-hwpx-download";
 import { BusinessZoom, BusinessZoomColumn, BusinessZoomControl, BusinessZoomSheet } from "../../../../../components/reports/business-zoom";
 import { WarningList } from "../../../../../components/reports/warning-list";
 import { Empty, NoAccess, PageHeader, Panel, Screen, T, Tag, type Tone } from "../../../../../components/ui/kit";
 import { requireAtLeast } from "../../../../../lib/auth/dal.ts";
 import { compareUnitId, currentPeriod } from "../../../../../lib/cards/view.ts";
 import { withReturn } from "../../../../../lib/nav/return-to.ts";
+import { businessCopy } from "../../../../../lib/reports/business-copy.ts";
+import { unitCopySearch } from "../../../../../lib/reports/business-copy-marks.ts";
 import { BUSINESS_CSS, outsideSheetHtml, sheetHtml } from "../../../../../lib/reports/business-html.ts";
-import { type HeadMode, type LaidOutside, type LaidSection, OUTSIDE_FILL_MAX, SAME_TEXT_MIN, layoutBusiness, sheetsOf } from "../../../../../lib/reports/business-layout.ts";
+import { type HeadMode, type LaidOutside, type LaidSection, OUTSIDE_FILL_MAX, SAME_TEXT_MIN, type layoutBusiness, sheetsOf } from "../../../../../lib/reports/business-layout.ts";
 import { recountFailNote } from "../../../../../lib/reports/draft-recount.ts";
 import { FIT_BAND, PAGE_MM } from "../../../../../lib/reports/fit.ts";
 import { PAGE_BUDGET } from "../../../../../lib/reports/outline.ts";
 import { REPORT_CSS, UNIT_PARTS_CSS } from "../../../../../lib/reports/section-css.ts";
-import { loadBusinessItems, loadMgUnitLayout } from "../../../../../lib/reports/unit-layout-queries.ts";
+import { loadUnitLayout } from "../../../../../lib/reports/unit-layout-queries.ts";
 import { unitPartChapterHtml } from "../../../../../lib/reports/unit-parts-html.ts";
 import { createClient } from "../../../../../lib/supabase/server.ts";
 import { loadUnitParts } from "./parts/actions";
@@ -70,13 +73,13 @@ export default async function BusinessLayoutPage({ params, searchParams }: PageP
   const selfHref = `/reports/business/${encodeURIComponent(unit)}${mapOn ? "?map=1" : ""}${mg && startQuery > 0 ? `?start=${startQuery}` : ""}`;
   const view = partsR?.ok ? partsR.view : null;
   // 붉은 점선(없는 숫자)은 저장값 대신 다시 센 값(2026-11-17 3차 — 동시 4장, 실패한 장은 저장값 + 조판 알림 「없는 숫자 확인 불가」)
-  const loaded = mg ? await loadMgUnitLayout(supabase, unit, year, view, startQuery > 0 ? startQuery : null, { recount: true }) : null;
-  const items = loaded?.items ?? (await loadBusinessItems(supabase, unit, year, { recount: true }));
+  // 조판은 HWPX 사본·변환 라우트와 같은 함수(loadUnitLayout — 같은 재료·같은 조판이어야 사본 판이 맞음)
+  const copyQuery = { map: mapOn, start: mg && startQuery > 0 ? startQuery : null };
+  const { items, layout, loaded } = await loadUnitLayout(supabase, unit, year, { mg, view, ...copyQuery, recount: true });
   const inOutline = new Set(items.map((it) => it.cardId));
   const notInOutline = (unitCards ?? []).filter((c) => !inOutline.has(c.id as string)).length;
   // 경영관리 쪽 수 기준: 그 지표 본문 예산(작성분량 기준) 중 카드가 맡은 평가내용(목차·쪽 배정 화면과 같은 값 — mgCardPages)
   const ref = loaded?.ref;
-  const layout = loaded?.layout ?? layoutBusiness(items, mapOn ? { map: true } : {});
   const { summary: sum, checks, outside } = layout;
   const sheets = sheetsOf(layout.pages);
   const byUid = new Map(layout.items.map((it) => [it.cardId, it.uid]));
@@ -92,6 +95,9 @@ export default async function BusinessLayoutPage({ params, searchParams }: PageP
   const coverHtml = view?.cover ? `<div class="kca-dg-doc"><div class="k-paper"><div class="k-frame">${unitPartChapterHtml(view, "cover")}</div></div></div>` : "";
   const outsideHtml = (o: LaidOutside) => (view && o.pages ? outsideSheetHtml(o.firstPage, o.pages, o.chapters.map((c) => unitPartChapterHtml(view, c.key as "findings" | "prior" | "outcome", partOpts)).join("\n")) : "");
   const partsHref = withReturn(`/reports/business/${encodeURIComponent(unit)}/parts`, selfHref);
+  // HWPX 내려받기(화면 그대로 — 두 트랙): 표지 없는 사본 묶음과 판(사본·변환 라우트와 같은 함수). 초안이 하나도 없으면 단추를 그리지 않음
+  const copy = businessCopy({ layout, view, remarks: loaded?.remarks ?? {}, mg });
+  const copySearch = unitCopySearch(copyQuery);
 
   return (
     <Screen
@@ -109,17 +115,9 @@ export default async function BusinessLayoutPage({ params, searchParams }: PageP
               <span className={T.deskOnly}>카드 밖 부분</span>
             </Link>
           )}
-          {/* 경영관리 지표만: 지표 한 파일 HWPX 내려받기(R5d) — 파일을 받는 주소라 Link(미리 불러오기) 대신 a */}
-          {mg && (
-            <a
-              href={`/reports/business/${encodeURIComponent(unit)}/hwpx${startQuery > 0 ? `?start=${startQuery}` : ""}`}
-              aria-label="HWPX 내려받기"
-              title="HWPX 내려받기 — 표지·지적사항 조치실적·전년 대비·과제별 초안(목차 순)·성과분석 및 환류를 한 파일로. 한글에서 다듬는 출발 원고이며 장 사이 쪽 나눔은 한글에서"
-              className={`${T.iconLabelBtn} border-field-line text-ink hover:border-navy`}
-            >
-              <FileDown size={16} aria-hidden />
-              <span className={T.deskOnly}>HWPX 내려받기</span>
-            </a>
+          {/* 두 트랙: 사업 조판 HWPX 내려받기 — 화면 그대로(DOM 방식, 2026-12-01). 개조식 원고 내려받기는 뺌 */}
+          {copy.drafts > 0 && (
+            <BusinessHwpxDownload copyHref={`/reports/business/${encodeURIComponent(unit)}/html${copySearch}`} postHref={`/reports/business/${encodeURIComponent(unit)}/hwpx${copySearch}`} version={copy.version} skipped={copy.skipped} />
           )}
         </PageHeader>
       }

@@ -140,16 +140,14 @@ export function unitHeadButtons(o: { hrefs: UnitPeekHrefs; peek: UnitPeek | null
 }
 
 /**
- * 머리 더보기 메뉴(지표에 없는 기능 — 카드 보기·보고서·사업 조판 — 은 없음). 기본은 개조식 원고, 둘째가 화면 그대로(dom — 초안 판 version이 있을 때).
- * 화면 그대로가 실패하면 개조식으로 안내. 지침·과제 매칭은 머리 단추(unitHeadButtons)에 있어 메뉴에는 지표 설정만.
+ * 머리 더보기 메뉴(지표에 없는 기능 — 카드 보기·보고서·사업 조판 — 은 없음). HWPX는 화면 그대로(dom — 초안 판 version이 있을 때) 하나.
+ * 실패하면 대체 없이 까닭만(2026-12-01 — 개조식 내려받기는 뺌). 지침·과제 매칭은 머리 단추(unitHeadButtons)에 있어 메뉴에는 지표 설정만.
  */
 export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: string | null; hrefs: Pick<UnitPeekHrefs, "unit"> }): MenuItem[] {
   const hwpx = `/evals/${o.unitId}/hwpx`;
-  const gaejo = { href: hwpx, label: "HWPX(개조식)" };
   return [
-    ...(o.hasSpec ? [{ ...gaejo, hint: "개조식 원고(HWPX) — 도식은 표·목록으로 펼침, 판형이 있으면 그 여백·글자", download: true }] : []),
     ...(o.hasSpec && o.version
-      ? [{ href: hwpx, label: "HWPX(화면 그대로)", hint: "화면 그대로(HWPX) — 미리보기 배치대로 옮김, 여러 쪽은 한글이 나눔", dom: { uid: unitKey(o.unitId), version: o.version, limitMm: null, fallback: gaejo } }]
+      ? [{ href: hwpx, label: "HWPX 내려받기", hint: "화면 그대로(HWPX) — 미리보기 배치대로 옮김, 여러 쪽은 한글이 나눔", dom: { uid: unitKey(o.unitId), version: o.version, limitMm: null, fallback: null } }]
       : []),
     { href: o.hrefs.unit, label: "지표 설정", hint: "쪽수·사업명·평가 기준" },
     { href: "/help#report-fonts", label: "글꼴 안내", hint: "화면·한글을 같은 글꼴로 — KoPub 2.0 설치" },

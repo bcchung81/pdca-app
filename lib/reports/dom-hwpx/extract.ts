@@ -66,6 +66,8 @@ export async function extractLayout(frame: Element): Promise<LayoutSnapshot> {
       textDecoration: cs.textDecorationLine,
       whiteSpace: cs.whiteSpace,
       wordBreak: cs.wordBreak,
+      // 쪽 나눔(2026-12-01): auto(거의 모든 요소)는 싣지 않음 — 이 칸을 쓰지 않는 사본의 스냅숏은 예전과 같음
+      ...(cs.breakBefore && cs.breakBefore !== "auto" ? { breakBefore: cs.breakBefore } : {}),
     };
   };
 

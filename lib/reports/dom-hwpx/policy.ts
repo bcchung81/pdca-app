@@ -35,7 +35,7 @@ const isStr = (x: unknown): x is string => typeof x === "string";
 const isRect = (x: unknown) => isObj(x) && isNum(x.x) && isNum(x.y) && isNum(x.w) && isNum(x.h);
 const STYLE_STR = ["display", "position", "bg", "bgImage", "radius", "shadow", "clipPath", "fontFamily", "fontStyle", "color", "textAlign", "textAlignLast", "textJustify", "verticalAlign", "textDecoration", "whiteSpace", "wordBreak"] as const;
 const STYLE_NUM = ["opacity", "fontSize", "fontWeight", "letterSpacing", "wordSpacing", "textIndent"] as const;
-const STYLE_OPT_STR = ["bgSize", "bgPosition", "bgRepeat"] as const;
+const STYLE_OPT_STR = ["bgSize", "bgPosition", "bgRepeat", "breakBefore"] as const;
 /**
  * style 글 칸 길이 상한(글자 — 2026-11-17 웹 취약점 재점검 N1: 변환기가 글 조각마다 부모 style을 읽으므로 긴 글꼴 목록 × 많은 글 조각이 처리 시간을 곱으로 키웠음).
  * 정상 화면 최대의 10배 이상으로 넉넉히 잡음. 근거: 경평 초안 스냅숏 103장 계산값 실측 + 과제관리카드 261103판 103장 원본 배치 HTML(lib/hwp/html.ts)의 인라인 값 어림

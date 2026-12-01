@@ -441,7 +441,7 @@ export function layoutBusiness(all: BusinessItem[], opts: { mg?: { budget: numbe
     const busy = page.pieces.length > 0;
     const single = s.height <= H + PAGE_TOLERANCE_MM;
     // ①② 대상사업·실행과제 경계는 새 쪽(경영관리는 평가내용 경계만), ③ 이어 쓰되 안 들어가면 다음 쪽, ④ 한 쪽보다 큰 소항목은 새 쪽에서 시작
-    const boundary = mg ? s.head === "all" : s.head !== "sub";
+    const boundary = pageBoundary(s.head, Boolean(mg));
     if (busy && (boundary || !single || page.used + s.height > H + PAGE_TOLERANCE_MM)) page = newPage();
     let top = page.used;
     let rest = s.height;
@@ -629,6 +629,14 @@ export function businessChecks(items: BusinessItem[]): BusinessChecks {
     stale: items.filter(stale).map(brief),
     unestimated: items.filter((it) => it.spec && !specHeight(it.spec)).map(brief),
   };
+}
+
+/**
+ * 조판 규칙이 정한 새 쪽인가(머리 모드로 판정 — layoutBusiness ①②와 HWPX 사본 묶음 business-copy.ts가 같이 씀):
+ * 주요사업은 대상사업·실행과제가 바뀔 때(머리 모드 all·task), 경영관리는 평가내용이 바뀔 때(all)
+ */
+export function pageBoundary(head: HeadMode, mg: boolean): boolean {
+  return mg ? head === "all" : head !== "sub";
 }
 
 /** 쪽 묶음(화면): 소항목이 다음 쪽으로 이어지는 쪽끼리 한 장으로 — 걸친 소항목을 끊지 않고 한 번에 그리고 쪽 경계를 선으로 표시 */

@@ -71,6 +71,8 @@ export interface SnapStyle {
   textDecoration: string;
   whiteSpace: string;
   wordBreak: string;
+  /** break-before 계산값 — auto가 아닐 때만 실음(page면 변환기가 그 상자 첫 문단에 쪽 나눔 — 2026-12-01 사업 조판). 예전 스냅숏에는 없음 */
+  breakBefore?: string;
 }
 
 /** 글 조각의 한 줄 부분: 글(접은 글) 안 시작 글자 위치 at과 그 줄 부분의 상자(mm) */

@@ -1,9 +1,9 @@
 import "server-only";
 
-// 사업 조판(화면)과 지표 한 파일 한글 내려받기(route)가 같이 쓰는 읽기 — 로그인 사용자 권한(RLS). 조판 과제 읽기(목차 + 과제별 초안)와
+// 사업 조판(화면)과 한글 내려받기(화면 그대로 — html 사본·hwpx 변환 route)가 같이 쓰는 읽기 — 로그인 사용자 권한(RLS). 조판 과제 읽기(목차 + 과제별 초안)와
 // 경영관리 지표의 카드 밖 부분 끼움(R5d): 쪽 기준·카드 밖 장 높이·조판·비고 쪽을 한 곳에서 만들어 두 곳의 쪽·글이 어긋나지 않게 함.
 // 초안 모양 검사(2026-11-17 3차): 앱 밖에서 깨뜨린 초안은 초안 없음처럼 조판하고(그리기가 던지지 않게) recountFail에 까닭. 화면만 opts.recount로
-// 없는 숫자를 다시 셈(저장값 대신 — 붉은 점선, draft-recount-queries.ts recountLayoutItems, 동시 4장) — 한글 내려받기는 점선을 안 써 다시 세지 않음
+// 없는 숫자를 다시 셈(저장값 대신 — 붉은 점선, draft-recount-queries.ts recountLayoutItems, 동시 4장) — 한글 내려받기 사본은 점선을 안 써 다시 세지 않음
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { type BusinessItem, type BusinessLayout, layoutBusiness } from "./business-layout.ts";
 import { readDraftSpec } from "./draft-recount.ts";
@@ -135,4 +135,21 @@ export async function loadMgUnitLayout(supabase: SupabaseClient, unit: string, y
     });
   }
   return { items, layout, ref, budget, remarks, start, startIsDefault };
+}
+
+/**
+ * 사업 조판 화면·HWPX 사본·변환 라우트 공용 조판(같은 재료·같은 조판이어야 사본 판이 화면 판과 맞음 — business-copy.ts):
+ * 경영관리면 카드 밖 부분을 끼운 지표 조판(start = 비고 시작 쪽), 주요사업이면 과제 조판(map = 대상사업 머리 지도)
+ */
+export async function loadUnitLayout(
+  supabase: SupabaseClient,
+  unit: string,
+  year: number,
+  o: { mg: boolean; view: UnitPartsMg | null; map: boolean; start: number | null; recount?: boolean },
+): Promise<{ items: LayoutItem[]; layout: BusinessLayout; loaded: MgUnitLayout | null }> {
+  const opts = o.recount ? { recount: true } : {};
+  const loaded = o.mg ? await loadMgUnitLayout(supabase, unit, year, o.view, o.start, opts) : null;
+  const items = loaded?.items ?? (await loadBusinessItems(supabase, unit, year, opts));
+  const layout = loaded?.layout ?? layoutBusiness(items, o.map ? { map: true } : {});
+  return { items, layout, loaded };
 }

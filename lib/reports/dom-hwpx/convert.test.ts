@@ -16,6 +16,8 @@
 // 격자에서 칸을 얻지 못하는 글 흐름(상자 높이가 거의 0이고 글이 상자 밖으로 넘침) → 버리지 않고 차례로 쌓음 · 딱지 아래 줄로 감긴 글은 옆 상자가 아님(글 보존) ·
 // 소스 규칙: 추출기·변환기·스냅숏·사본 뜨기(capture)·판정(policy)·그림 받기(pictures)에 화면 클래스(k-…)·블록 종류 이름·클래스 선택자가 없음(범용성) ·
 // 글꼴 판정 기억(2026-11-17): 같은 style 아래 글 조각이 많아도 글꼴 목록은 style마다 한 번 — 글자 모양·근사 기록 횟수 그대로, 시간은 글 조각 수에 비례.
+// 쪽 나눔(2026-12-01 — 사업 조판 묶음): 맨 위 흐름의 break-before: page 상자 → 그 첫 문단에 쪽 나눔(맨 첫 문단·꾸민 상자 안·비강제 값은 아님) ·
+// 칸이 없거나 강제가 아니면 예전과 바이트까지 같음 · 고정 자료(예전 스냅숏)는 쪽 나눔 0.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -878,4 +880,59 @@ test("글꼴 판정 기억(2026-11-17): 같은 style 아래 글 조각이 많아
   assert.equal(approx.find((a) => a.kind.startsWith("빠진 글꼴 갈래의 흉내 자간"))?.count, 2001, "근사 기록 횟수는 기억 전 코드와 같음(글 조각마다)");
   // 시간 상한은 넉넉히(기억 전에는 이 입력이 수 초 걸림)
   assert.ok(ms < 2000, `${Math.round(ms)}ms`);
+});
+
+// ───────────────────────── 쪽 나눔(2026-12-01)
+
+const pLine = (y: number, t: string) => box("p", rect(0, y, 170, 6), [text(t, rect(0, y + 0.5, 20, 4))]);
+const sectionXml = async (bytes: Uint8Array) => (await JSZip.loadAsync(bytes)).file("Contents/section0.xml")!.async("string");
+
+test("쪽 나눔: 맨 위 흐름의 break-before: page 상자 → 그 상자 첫 문단에 쪽 나눔 · 맨 첫 문단은 빼고 · 감싸개 안 깊은 상자도 · 꾸민 상자 안·비강제 값은 무시", async () => {
+  const s = snap(
+    [
+      box("div", rect(0, 0, 170, 6), [pLine(0, "표지")], { breakBefore: "page" }),
+      box("div", rect(0, 10, 170, 16), [pLine(10, "앞 장 첫"), pLine(20, "앞 장 둘")], { breakBefore: "page" }),
+      box("div", rect(0, 30, 170, 6), [box("div", rect(0, 30, 170, 6), [pLine(30, "본문 첫")], { breakBefore: "page" })]),
+      box("div", rect(0, 40, 170, 6), [pLine(40, "이어짐")], { breakBefore: "avoid" }),
+      box("div", rect(0, 50, 170, 10), [box("p", rect(1, 51, 168, 6), [text("칸 안", rect(1, 51.5, 20, 4))], { breakBefore: "page" })], { border: allBorder(0.3, "rgb(0, 0, 0)") }),
+    ],
+    60,
+  );
+  const opts = { lines: false, page: PAGE };
+  const { input } = snapshotHwpxInput(s, opts);
+  assert.deepEqual(
+    input.paras.filter((p) => !p.items.some((it) => it.kind === "obj")).map((p) => [texts(p), p.pageBreak]),
+    [
+      ["표지", false],
+      ["앞 장 첫", true],
+      ["앞 장 둘", false],
+      ["본문 첫", true],
+      ["이어짐", false],
+    ],
+  );
+  const host = input.paras.find((p) => p.items.some((it) => it.kind === "obj"))!;
+  assert.equal(host.pageBreak, false, "꾸민 상자(표) 안의 쪽 나눔은 옮기지 않음");
+  assert.equal(tablesIn([host])[0].cells[0].paras.some((p) => p.pageBreak), false);
+  const { bytes } = await snapshotToHwpx(s, opts);
+  assert.equal(((await sectionXml(bytes)).match(/<hp:p [^>]*pageBreak="1"/g) ?? []).length, 2);
+  const v: any = await (validateHwpx as any)(Buffer.from(bytes));
+  assert.ok(v.ok, JSON.stringify(v.issues ?? v));
+});
+
+test("쪽 나눔 칸이 없거나 강제가 아니면(avoid) 예전과 바이트까지 같음 · 고정 자료(예전 스냅숏 — 칸 없음)는 쪽 나눔 문단 0", async () => {
+  const opts = { lines: false, page: PAGE };
+  const kids = (st: Partial<SnapStyle>) => [pLine(0, "가"), box("div", rect(0, 10, 170, 6), [pLine(10, "나")], st)];
+  const plain = await snapshotToHwpx(snap(kids({})), opts);
+  const avoid = await snapshotToHwpx(snap(kids({ breakBefore: "avoid" })), opts);
+  assert.deepEqual(Buffer.from(avoid.bytes), Buffer.from(plain.bytes));
+  const paged = await snapshotToHwpx(snap(kids({ breakBefore: "page" })), opts);
+  assert.notDeepEqual(Buffer.from(paged.bytes), Buffer.from(plain.bytes), "강제 값이면 달라짐(시험이 헛돌지 않음)");
+  for (const f of ["one-page.snapshot.json", "multi-page.snapshot.json"]) {
+    const raw = readFileSync(new URL(`./fixtures/${f}`, import.meta.url), "utf8");
+    assert.ok(!raw.includes("breakBefore"), `${f}: 예전 스냅숏에는 칸이 없음`);
+    const fx = JSON.parse(raw) as LayoutSnapshot;
+    assert.equal(snapshotHwpxInput(fx, opts).input.paras.filter((p) => p.pageBreak).length, 0);
+    const { bytes } = await snapshotToHwpx(fx, opts);
+    assert.doesNotMatch(await sectionXml(bytes), /<hp:p [^>]*pageBreak="1"/);
+  }
 });

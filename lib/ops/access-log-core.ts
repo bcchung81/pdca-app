@@ -10,8 +10,8 @@ export type AccessAction = (typeof ACCESS_ACTIONS)[number];
 /** 칸 상한(DB 상한 이하 — target 200자·ip 100자·ua 200자·detail 4 KiB). 앱은 이보다 길면 잘라 보냄(기록이 거절되지 않게) */
 export const ACCESS_LIMITS = { target: 200, ip: 100, ua: 80, detailBytes: 2048 } as const;
 
-/** 내려받기 종류(detail.kind) — 화면이 한국어로 풀어 씀(lib/ops/access-log-view.ts) */
-export type DownloadKind = "card_hwpx" | "card_hwpx_screen" | "report_hwpx" | "report_hwpx_screen" | "report_html" | "unit_hwpx" | "inspection_summary_md" | "cards_csv" | "inspections_csv";
+/** 내려받기 종류(detail.kind) — 화면이 한국어로 풀어 씀(lib/ops/access-log-view.ts). unit_hwpx(지표 한 파일 개조식)는 2026-12-01에 뺀 경로 — 옛 기록 이름으로만 둠 */
+export type DownloadKind = "card_hwpx" | "card_hwpx_screen" | "report_hwpx" | "report_hwpx_screen" | "report_html" | "unit_hwpx" | "unit_hwpx_screen" | "inspection_summary_md" | "cards_csv" | "inspections_csv";
 
 export interface AccessInput {
   action: AccessAction;

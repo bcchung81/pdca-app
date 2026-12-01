@@ -8,7 +8,7 @@ export const primary = T.btnPrimary;
 export const plain = T.btn;
 
 /** 단추 옆에 뜨는 확인 창(네이티브 dialog — 배경 누르면 닫힘, Esc는 기본 동작) */
-export function ConfirmDialog(props: { label: string; title: string; open: boolean; onOpenChange: (v: boolean) => void; children: ReactNode; confirmLabel: string; confirmDisabled?: boolean; pending: boolean; onConfirm: () => void }) {
+export function ConfirmDialog(props: { label: string; title: string; open: boolean; onOpenChange: (v: boolean) => void; children: ReactNode; confirmLabel: string; confirmDisabled?: boolean; /** 확인 단추 없이 닫기만 */ noConfirm?: boolean; pending: boolean; onConfirm: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -29,11 +29,13 @@ export function ConfirmDialog(props: { label: string; title: string; open: boole
         {props.children}
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" onClick={() => ref.current?.close()} className={plain}>
-            취소
+            {props.noConfirm ? "닫기" : "취소"}
           </button>
-          <button type="button" disabled={props.confirmDisabled || props.pending} onClick={props.onConfirm} className={primary}>
-            {props.confirmLabel}
-          </button>
+          {!props.noConfirm && (
+            <button type="button" disabled={props.confirmDisabled || props.pending} onClick={props.onConfirm} className={primary}>
+              {props.confirmLabel}
+            </button>
+          )}
         </div>
       </div>
     </dialog>

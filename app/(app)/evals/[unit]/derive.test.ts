@@ -2,15 +2,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import JSZip from "jszip";
-import { parse, validateHwpx } from "kordoc";
 import { draftHrefs } from "../../../../components/evals/unit-hrefs.ts";
 import type { EvalMaterialItem } from "../../../../components/evals/file-row";
 import { AI_EXCLUDED_REASON } from "../../../../lib/evals/files.ts";
-import { gongmunOverride, pageDefOf, readPageFormat } from "../../../../lib/evals/page-format.ts";
-import { draftToKcaHwpx } from "../../../../lib/hwpx/generate.ts";
+import { readPageFormat } from "../../../../lib/evals/page-format.ts";
 import type { Block } from "../../../../lib/reports/blocks.ts";
-import { sectionMarkdown } from "../../../../lib/reports/section-md.ts";
 import type { ReportSectionSpec } from "../../../../lib/reports/section.ts";
 import { matchCardHref } from "../settings/match-model.ts";
 import { CONFIRMED_NOTE, VIEWER_NOTE, draftStateOf, fileAreaUnitOf, sourceFilesOfUnit, unitHeadButtons, unitMenuOf, unitPeekHrefs, unitPeekOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
@@ -65,21 +61,20 @@ test("분량 한 줄: 배정 쪽 기준(어림 / 배정), 판형이 있으면 �
   assert.match(withFmt?.title ?? "", /2026-11-01/);
 });
 
-test("더보기 메뉴: 개조식 원고가 첫째, 화면 그대로(dom)는 판이 있을 때 둘째 — 지표 열쇠·실패 대체는 개조식, 카드 보기·보고서·사업 조판 항목은 없음, 머리 단추와 겹치는 지침·과제 매칭은 없고 지표 설정만", () => {
+test("더보기 메뉴: HWPX 내려받기(화면 그대로 dom)는 초안 판이 있을 때만 — 지표 열쇠·실패 대체 없음(null), 카드 보기·보고서·사업 조판 항목은 없음, 머리 단추와 겹치는 지침·과제 매칭은 없고 지표 설정만", () => {
   const m = unitMenuOf({ unitId: "SG-3", hasSpec: true, version: "2026-11-23T00:00:00Z", hrefs: unitPeekHrefs("SG-3", null) });
-  assert.deepEqual(m.map((x) => x.label), ["HWPX(개조식)", "HWPX(화면 그대로)", "지표 설정", "글꼴 안내"]);
-  assert.equal(m[2].href, "/evals/SG-3?unit=1", "지표 설정은 같은 작업대 옆 창");
-  assert.equal(m[2].hint, "쪽수·사업명·평가 기준");
+  assert.deepEqual(m.map((x) => x.label), ["HWPX 내려받기", "지표 설정", "글꼴 안내"]);
+  assert.equal(m[1].href, "/evals/SG-3?unit=1", "지표 설정은 같은 작업대 옆 창");
+  assert.equal(m[1].hint, "쪽수·사업명·평가 기준");
   assert.ok(m.every((x) => !/[?&](guide|match|files)=1/.test(x.href)), "지침·과제 매칭·자료 창은 머리 단추에만");
   assert.ok(m.every((x) => !x.href.startsWith("/evals/settings")), "작업대를 떠나 설정으로 가는 항목 없음");
   assert.equal(m[0].href, "/evals/SG-3/hwpx");
-  assert.equal(m[0].download, true);
-  assert.equal(m[1].dom?.uid, "unit:SG-3");
-  assert.equal(m[1].dom?.limitMm, null);
-  assert.equal(m[1].dom?.fallback.href, "/evals/SG-3/hwpx");
+  assert.equal(m[0].dom?.uid, "unit:SG-3");
+  assert.equal(m[0].dom?.limitMm, null);
+  assert.equal(m[0].dom?.fallback, null);
   const h = { unit: "/u" };
   assert.deepEqual(unitMenuOf({ unitId: "SG-3", hasSpec: false, version: null, hrefs: h }).map((x) => x.label), ["지표 설정", "글꼴 안내"]);
-  assert.deepEqual(unitMenuOf({ unitId: "SG-3", hasSpec: true, version: null, hrefs: h }).map((x) => x.label), ["HWPX(개조식)", "지표 설정", "글꼴 안내"], "초안 판이 없으면 화면 그대로 항목 없음");
+  assert.deepEqual(unitMenuOf({ unitId: "SG-3", hasSpec: true, version: null, hrefs: h }).map((x) => x.label), ["지표 설정", "글꼴 안내"], "초안 판이 없으면 HWPX 항목 없음");
 });
 
 test("작업대 옆 창 주소: 지침·지표 설정·과제 매칭·자료·닫기 모두 같은 화면 /evals/<지표>, 돌아갈 주소(from)는 열 때·닫을 때 모두 이어 둠(앱 밖 주소는 버림)", () => {
@@ -196,32 +191,4 @@ test("근거 재료: 「AI에 보내지 않음」 파일은 고를 수 없고 �
   assert.deepEqual(f.reportFiles.map((x) => [x.id, x.attachable, x.parseError]), [["b", false, AI_EXCLUDED_REASON]]);
   const plain = sourceFilesOfUnit([item("a", "SG-3")], "SG-3").cardFiles[0];
   assert.deepEqual(plain, { id: "a", fileName: "a.pdf", bytes: 1000, url: null, createdAt: "2026-11-01T00:00:00Z", attachable: true, parseError: null, chars: 500 });
-});
-
-/** HWPX 안 첫 구역 XML(여백 값 확인용) */
-async function sectionXml(bytes: Uint8Array): Promise<string> {
-  const zip = await JSZip.loadAsync(bytes);
-  return zip.file("Contents/section0.xml")!.async("string");
-}
-
-test("지표 초안 → 개조식 원고 → 한글 파일 → 다시 읽기: 판형 없음(KCA 그대로)과 판형 있음(여백·글자 덮어씀) 둘 다 글이 남고 validateHwpx 통과", async () => {
-  const s = spec();
-  const { md, warnings } = sectionMarkdown(s);
-  assert.deepEqual(warnings, []);
-  assert.match(md, /더미 사업을 120건 운영함/);
-
-  const plain = await draftToKcaHwpx(md, gongmunOverride({}));
-  const fmt = readPageFormat({ paper: { name: "A4", widthMm: 210, heightMm: 297 }, margins: { top: 20, bottom: 20, left: 30, right: 30, header: 10, footer: 10 }, body: { pt: 12, lineSpacingPct: 160 } });
-  assert.ok(gongmunOverride(fmt) && pageDefOf(fmt), "판형 값이 있으면 덮어쓰기·쪽 정의가 나옴");
-  const custom = await draftToKcaHwpx(md, gongmunOverride(fmt));
-  for (const bytes of [plain.bytes, custom.bytes]) {
-    const v: any = await (validateHwpx as any)(Buffer.from(bytes));
-    assert.equal(v.ok, true, JSON.stringify(v.issues));
-    const back: any = await parse(Buffer.from(bytes));
-    assert.ok(back.success);
-    assert.ok(back.markdown.includes("더미 사업을 120건 운영함"), "되읽은 글에 본문이 남음");
-  }
-  assert.notEqual(await sectionXml(plain.bytes), await sectionXml(custom.bytes), "판형이 있으면 쪽 설정·글자 크기가 달라짐");
-  const again = await draftToKcaHwpx(md, gongmunOverride({}));
-  assert.equal(await sectionXml(again.bytes), await sectionXml(plain.bytes), "판형이 없으면 늘 같은 출력(KCA 양식 그대로)");
 });
