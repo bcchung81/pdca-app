@@ -6,6 +6,7 @@ import { withReturn } from "../nav/return-to.ts";
 import { BIZ_MAP_MM, BIZ_MAP_TITLE, type BizMapRow, type BusinessItem, type BusinessLayout, type LaidPage, SUB_GAP_MM } from "./business-layout.ts";
 import { PAGE_MM } from "./fit.ts";
 import { sectionBodyHtml } from "./section-html.ts";
+import { outlineName } from "./outline.ts";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const fmtPages = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)}쪽`;
@@ -51,7 +52,7 @@ export function bizMapHtml(rows: BizMapRow[]): string {
 
 /** 초안 없는 자리(배정 쪽수만큼 점선 빈 칸). from은 연 곳(사업 조판 화면)으로 돌아갈 주소(작성 화면 링크의 목록 아이콘) */
 function emptyHtml(it: BusinessItem, from?: string | null): string {
-  const where = [it.section, it.subsection].filter(Boolean).join(" · ");
+  const where = [it.section, it.subsection].filter(Boolean).map((x) => outlineName(x!)).join(" · ");
   const href = withReturn(`/reports/cards/${encodeURIComponent(it.uid)}`, from);
   return `<p><b>${esc(it.taskNo)} ${esc(it.title)}</b></p>${where ? `<p>${esc(where)}</p>` : ""}<p>초안 없음 · 배정 ${fmtPages(it.pages)}</p><p><a href="${esc(href)}">작성 화면으로</a></p>`;
 }

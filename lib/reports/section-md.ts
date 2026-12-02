@@ -6,6 +6,7 @@
 import { type Block, type BlockCell, FIGURE_LABEL, type Figure, MATRIX_LEAD, MATRIX_NO, ROADMAP_PLAN, blockTexts, caseLabel, isLadderTable, isPanelCompare, ladderGroups, layerMark, matrixCorner, matrixRows, pdcaMark, resultHeads, resultPerRow, resultTimeText, roadmapCols, roadmapPlanMark } from "./blocks.ts";
 import { layoutGroups } from "./layout.ts";
 import type { Diagram, LadderRow, ReportSectionSpec } from "./section.ts";
+import { outlineName } from "./outline.ts";
 
 const KNOWN_KINDS = new Set(["bullets", "cards", "compare", "steps", "timeline", "hub", "voices", "define", "band", "banner", "quotes", "case", "chart", "subhead", "stats", "qa", "table", "strategy", "pdca", "matrix", "remap"]);
 
@@ -354,8 +355,8 @@ export function sectionMarkdown(spec: ReportSectionSpec, opts: { mgCont?: MgCont
   } else {
     out.push(
       ...table([
-        [`대상사업${spec.business.no}`, t(spec.business.name)],
-        [`실행과제 ${t(spec.task.no)}`, `${t(spec.task.title)}${spec.task.bp ? " [BP]" : ""}`],
+        [`대상사업${spec.business.no}`, t(outlineName(spec.business.name))],
+        [`실행과제 ${t(spec.task.no)}`, `${t(outlineName(spec.task.title))}${spec.task.bp ? " [BP]" : ""}`],
         [`${t(spec.sub.mark)}.`, `${spec.sub.chip ? `[${t(spec.sub.chip)}] ` : ""}${t(spec.sub.title)}${MARKER_LABEL(spec.sub.markers)}`],
       ]),
     );

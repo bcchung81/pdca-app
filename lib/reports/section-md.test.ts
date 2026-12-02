@@ -289,3 +289,9 @@ test("글 한 줄(mdText): 줄바꿈이 낀 공백 덩어리 → 공백 하나, 
   assert.equal(mdText(`가${" ".repeat(100000)}나`), "가 나");
   assert.ok(performance.now() - t0 < 200, "긴 공백");
 });
+
+test("머리: 저장된 대상사업·실행과제 이름의 원장 목차 메모(「(N개)」·「[Np]」)는 뗌(2026-12-02)", () => {
+  const l = lines([block({ kind: "bullets", items: ["문장"] })], { business: { no: 2, name: "가상 사업 (3개) [4p]" }, task: { no: "2-1", title: "가상 실행[1.5p]", bp: false } });
+  assert.ok(l.includes("| 대상사업2 | 가상 사업 |"));
+  assert.ok(l.includes("| 실행과제 2-1 | 가상 실행 |"));
+});

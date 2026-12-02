@@ -27,7 +27,7 @@
 import { blockSignature } from "./blocks.ts";
 import { FIT_BAND, HEAD_PART_MM, type HeadMode, LINE_MM, PAGE_MM, chipTitle, fitReport, headCut, lineCount, plainText, titleMm } from "./fit.ts";
 import { bigramSet, groundedSentences, textSimilarity } from "./ground.ts";
-import { PAGE_BUDGET, budgetState } from "./outline.ts";
+import { PAGE_BUDGET, budgetState, outlineName } from "./outline.ts";
 import { evalNoOf } from "./mg-page-plan.ts";
 import type { ReportSectionSpec } from "./section.ts";
 import { SAME_TEXT_MIN, SAME_TEXT_MIN_BIGRAMS } from "./same-text.ts";
@@ -361,12 +361,13 @@ export function bizMapRows(items: BusinessItem[], heads: HeadMode[], start: numb
     let row = at.get(k);
     if (!row) {
       const t = it.spec?.task ? { no: it.spec.task.no, name: it.spec.task.title } : splitTask(it.subsection ?? "");
-      row = { no: t.no.trim(), name: plainText(t.name).trim(), subs: [] };
+      // 이름은 원장 목차 메모를 뗀 글(outlineName — 2026-12-02), 묶음 열쇠는 목차 글 그대로
+      row = { no: t.no.trim(), name: outlineName(plainText(t.name).trim()), subs: [] };
       at.set(k, row);
       rows.push(row);
     } else if (!row.no && it.spec?.task) {
       row.no = it.spec.task.no.trim();
-      row.name = plainText(it.spec.task.title).trim();
+      row.name = outlineName(plainText(it.spec.task.title).trim());
     }
     // 소항목 제목 앞 갈래 칩(sub.chip — 화면 제목과 같은 「[값] 」, fit.ts chipTitle)이 있으면 지도 줄에도 함께(실행과제 단위 하이퍼링크 — 2026-11-09). 칩이 없으면 예전 글 그대로
     const sub = it.spec ? `${it.spec.sub.mark}. ${chipTitle(plainText(it.spec.sub.title).trim(), it.spec.sub.chip?.trim() || undefined)}` : it.title.trim();

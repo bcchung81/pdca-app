@@ -18,6 +18,7 @@ import { buildMaterialRequests } from "../../../../lib/reports/material-requests
 import { type HubSteps, hubSteps } from "../../../../lib/reports/hub-steps.ts";
 import { kpiGaps, yearActuals } from "../../../../lib/reports/actuals.ts";
 import { REPORT_STATUS_LABEL } from "../../../../lib/reports/model.ts";
+import { outlineName } from "../../../../lib/reports/outline.ts";
 import { listMaterials, listReports, loadSubmitCards, loadTeamSubmitCards, openCommentCounts, submitKey } from "../../../../lib/reports/queries.ts";
 import { DRAFT_STATE_LABEL, SUBMIT_OVER, type CardSubmitRow, type DraftState, type SubmitCard, missingLabel, submitBlockedReason, submitReadiness, withTeamCards } from "../../../../lib/reports/submission.ts";
 import { buildTodoBoard } from "../../../../lib/reports/todo-board.ts";
@@ -200,12 +201,12 @@ function OutlineContext({ rows, lead, unitWord }: { rows: OutlineCtxRow[]; lead:
             const subs = [...new Set(inSec.map((x) => x.subsection ?? ""))];
             return (
               <div key={sec} className="flex min-w-0 flex-col rounded-md border border-line">
-                <div className="border-b border-line bg-desk/60 px-3 py-1.5 text-xs font-bold text-navy">{sec}</div>
+                <div className="border-b border-line bg-desk/60 px-3 py-1.5 text-xs font-bold text-navy">{outlineName(sec)}</div>
                 {subs.map((sub) => (
                   <div key={sub || "-"} className="flex flex-col">
                     {sub && (
                       <div className="min-w-0 truncate border-b border-row-line px-3 py-1 pl-6 text-xs font-semibold text-muted-2" title={sub}>
-                        {sub}
+                        {outlineName(sub)}
                       </div>
                     )}
                     {inSec

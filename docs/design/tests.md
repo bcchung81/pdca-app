@@ -630,3 +630,11 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `app/(app)/evals/[unit]/derive.test.ts`(범위) | 여러 지표 파일이 범위 안 지표의 「이 지표 자료」 자리에 안 보이거나 범위 밖에서 보임, `fileAreaUnitOf` |
 | `app/(app)/evals/[unit]/workbench-words.test.ts`(재료 크기) | 자료 화면이 옛 재료 크기 식을 다시 쓰고 `loadKindEstimates`(작업대는 그 지표 하나·목록은 전체)를 안 씀 |
 | `lib/cards/material-size.test.ts`(카드·보고서 자료 올릴 때 크기·같은 파일, 2026-11-27) | 트랙 고정 몫 상수(주요사업 23만·경영관리 32.5만)·평가단위 id 트랙 판정, 자료 글을 표 편 글(`flattenHtmlTables`) 길이로 안 셈, 등급 경계(80%부터 알림·상한 초과 + 이 파일로 커질 때만 거절), 읽은 글 없는 행·방금 올린 행을 셈, 같은 파일(sha256) 판정, 거절·80%·같은 파일 문구가 글자와 다름, 두 올리기 액션(`finishCardMaterialUpload`·`finishMaterialUpload`)이 이 모듈·저장소 지우기·notice를 안 씀 |
+
+## 경평 초안 목차·쪽 배정 개선(2026-12-02)이 더한 시험
+
+| 시험 | 막는 회귀 |
+|---|---|
+| `lib/reports/outline.test.ts` 「outlineMemo」·「buildOutline 원장 [Np]」·「ledgerGaps」 | 원장 목차 메모(이름 끝 「(N개)」·「[Np]」 — 공백·순서·소수)를 못 떼거나 이름 중간 괄호까지 뗌, 메모 없는 이름이 바뀜(바이트), 사업 실행과제 모두 [Np]일 때 실행과제마다 [Np]를 과제 순서로 0.5쪽 단위(과제마다 0.5~3쪽) 나누지 않음, 하나라도 없으면 예전 `splitBudget`과 다름, 목차 글에서 원장 메모가 빠짐(화면이 원장 쪽을 못 읽음), 원장과 배정 합이 다른 대상사업·실행과제를 못 찾거나 뺀 과제를 셈 |
+| `lib/reports/section.test.ts`·`section-html.test.ts`·`section-md.test.ts`·`section-hwpx.test.ts`·`business-layout.test.ts`(원장 메모 떼기) | 새 초안(`sectionContext`)·저장된 초안을 그리는 화면·개조식·한글 머리·머리 지도에 「(N개)」·「[Np]」가 남음, 같은 대상사업·실행과제 판정(번호·머리 모드)이 바뀜, 메모 없는 이름의 출력이 바뀜 |
+| `lib/reports/mg-items.test.ts` 「본보고서 밖 카드」·`mg-page-plan.test.ts` 「본보고서 밖」·「mgEvalShortfalls」 | 11-1(직무급)이 추천 표·평가내용 담당에 남음, 보수 ③이 「자료 필요(후보 11-2)」가 아님, 다른 지표 후보가 지표 이름 없이 보임, 본보고서 밖 행이 맨 뒤·0쪽·included false가 아니거나 다른 행에 included가 붙음, 구성안 추천 평가내용(`evalsFor`)이 비지 않음 · 평가내용별 배정이 걸친 카드 몫(예산 비율, 예산이 모두 0이면 똑같이)을 안 세거나 본보고서 밖·뺀 카드를 셈, 부족(예산 − 1쪽 미만) 판정, 맡은 카드 없는 평가내용이 섞임 |

@@ -5,7 +5,7 @@
 // 목차 1단 = 평가내용(카드의 첫 평가내용), 2단 = 둘 이상 걸칠 때만 「평가내용 1·3에 걸침」. 저장은 주요사업과 같은 report_outline.
 
 import { evalsFor } from "./mg-outline.ts";
-import type { MgItem } from "./mg-items.ts";
+import { MG_OUTSIDE_REPORT, type MgItem } from "./mg-items.ts";
 import type { OutlineRow } from "./outline.ts";
 
 /** 2025 보고서 조각 하나의 쪽 정보(knowledge_chunks — meta.chapter·eval_no·eval_title·printed_pages, pdf_page_start·end) */
@@ -156,11 +156,14 @@ export interface MgOutlinePlan {
 
 /**
  * 배정안: 평가내용마다 쪽(본문 예산 몫 — withMgVolume, 작성분량이 없으면 2025 쪽)을 그 평가내용에 대응한 카드 수로 똑같이 나누고 카드마다 더함 → 0.5쪽 단위(카드당 0.5~10쪽, 큰 나머지 순으로 합을 맞춤).
- * 카드 ↔ 평가내용은 evalsFor(MG_CARD_EVALS ∩ 2025 평가내용, 없으면 그 지표의 평가내용 모두 — 혁신가점 12·13)
+ * 카드 ↔ 평가내용은 evalsFor(MG_CARD_EVALS ∩ 2025 평가내용, 없으면 그 지표의 평가내용 모두 — 혁신가점 12·13).
+ * 본보고서 밖 카드(MG_OUTSIDE_REPORT — 2026-12-02)는 어떤 평가내용도 맡지 않고 맨 뒤 행 「본보고서 밖 — 이름」·0쪽·included false. 그런 카드가 없으면 출력은 예전과 같음
  */
 export function buildMgOutline(unit: string, ref: MgPageRef, cards: Array<{ id: string; taskNo: string }>): MgOutlinePlan {
   const nos = ref.evals.map((e) => e.no);
-  const list = [...cards].sort((a, b) => byTask(a.taskNo, b.taskNo)).map((c) => ({ ...c, evals: evalsFor(c.taskNo, nos) }));
+  const sorted = [...cards].sort((a, b) => byTask(a.taskNo, b.taskNo));
+  const outside = sorted.filter((c) => MG_OUTSIDE_REPORT[c.taskNo]);
+  const list = sorted.filter((c) => !MG_OUTSIDE_REPORT[c.taskNo]).map((c) => ({ ...c, evals: evalsFor(c.taskNo, nos) }));
   const raw = new Map(list.map((c) => [c.id, 0]));
   const orphan: MgEvalPages[] = [];
   for (const e of ref.evals) {
@@ -183,7 +186,7 @@ export function buildMgOutline(unit: string, ref: MgPageRef, cards: Array<{ id: 
   }
   const title = (no: number) => ref.evals.find((e) => e.no === no)?.title ?? "";
   const ordered = [...list].sort((a, b) => (a.evals[0] ?? 0) - (b.evals[0] ?? 0) || byTask(a.taskNo, b.taskNo));
-  const rows = ordered.map((c, i) => {
+  const rows: OutlineRow[] = ordered.map((c, i) => {
     const first = c.evals[0];
     return {
       card_id: c.id,
@@ -194,7 +197,45 @@ export function buildMgOutline(unit: string, ref: MgPageRef, cards: Array<{ id: 
       pages: halves.get(c.id)! / 2,
     };
   });
+  for (const c of outside) rows.push({ card_id: c.id, eval_unit_id: unit, section: `본보고서 밖 — ${MG_OUTSIDE_REPORT[c.taskNo]}`, subsection: null, sort: rows.length, pages: 0, included: false });
   return { rows, orphan };
+}
+
+/** 평가내용 하나의 예산·배정(목차 화면 — mgEvalShortfalls) */
+export interface MgEvalAssign {
+  no: number;
+  title: string;
+  /** 예산(halfPage(평가내용 쪽)) */
+  budget: number;
+  /** 배정(걸친 카드 몫까지 — 0.1쪽 반올림) */
+  assigned: number;
+  /** 그 평가내용을 맡은 카드(목차에서 뺀 카드 포함) 과제번호 */
+  cards: string[];
+  /** 배정 < 예산 − 1(지표 단위 mgBudgetState와 같은 1쪽 관용) */
+  short: boolean;
+}
+
+/**
+ * 평가내용별 예산 vs 배정(2026-12-02 사용자 결정 — 목차 1단은 카드의 첫 평가내용이라 둘 이상 걸친 카드의 뒤 평가내용 몫이 안 보였음): 넣은 카드(included, 본보고서 밖 제외)마다
+ * 그 카드 쪽을 맡은 평가내용들(evalsFor)에 그 평가내용 예산 비율로 나눠(예산이 모두 0이면 똑같이) 평가내용마다 더함. 맡은 카드가 하나도 없는 평가내용(목차 「카드 없는 평가내용」 줄)은 빼고 돌려줌
+ */
+export function mgEvalShortfalls(ref: MgPageRef, cards: Array<{ taskNo: string; pages: number; included: boolean }>): MgEvalAssign[] {
+  const nos = ref.evals.map((e) => e.no);
+  const budget = new Map(ref.evals.map((e) => [e.no, halfPage(e.pages)]));
+  const held = cards.filter((c) => !MG_OUTSIDE_REPORT[c.taskNo]).map((c) => ({ ...c, evals: evalsFor(c.taskNo, nos) }));
+  const sum = new Map<number, number>();
+  for (const c of held) {
+    if (!c.included || !c.evals.length) continue;
+    const w = c.evals.reduce((n, no) => n + budget.get(no)!, 0);
+    for (const no of c.evals) sum.set(no, (sum.get(no) ?? 0) + (w > 0 ? (c.pages * budget.get(no)!) / w : c.pages / c.evals.length));
+  }
+  return ref.evals
+    .map((e) => {
+      const assigned = Math.round((sum.get(e.no) ?? 0) * 10) / 10;
+      const b = budget.get(e.no)!;
+      return { no: e.no, title: e.title, budget: b, assigned, cards: held.filter((c) => c.evals.includes(e.no)).map((c) => c.taskNo), short: assigned < b - 1 };
+    })
+    .filter((x) => x.cards.length > 0);
 }
 
 /** 본문 예산 중 카드가 맡은 쪽(본문 − 카드 없는 평가내용, 0.5쪽 단위) — 목차·쪽 배정과 사업 조판이 같은 값을 씀 */

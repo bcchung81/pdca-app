@@ -5,8 +5,8 @@ import { Empty, NoAccess, PageHeader, Panel, Screen, T, Tag } from "../../../../
 import { requireAtLeast } from "../../../../lib/auth/dal.ts";
 import { currentPeriod } from "../../../../lib/cards/view.ts";
 import { withReturn } from "../../../../lib/nav/return-to.ts";
-import { PAGE_BUDGET, budgetState, halfPageTasks } from "../../../../lib/reports/outline.ts";
-import { type MgEvalPages, type MgPageRef, buildMgOutline, evalNoOf, halfPage, mgBudgetState, mgCardPages, orphanNote } from "../../../../lib/reports/mg-page-plan.ts";
+import { PAGE_BUDGET, budgetState, halfPageTasks, ledgerGaps, outlineMemo, outlineName } from "../../../../lib/reports/outline.ts";
+import { type MgEvalPages, type MgPageRef, buildMgOutline, evalNoOf, halfPage, mgBudgetState, mgCardPages, mgEvalShortfalls, orphanNote } from "../../../../lib/reports/mg-page-plan.ts";
 import { loadMgPageRefs } from "../../../../lib/reports/mg-queries.ts";
 import { MG_VOLUME, mgVolumeLabel } from "../../../../lib/reports/mg-volume.ts";
 import { compareUnitId } from "../../../../lib/cards/view.ts";
@@ -101,6 +101,12 @@ export default async function OutlinePage() {
           const sections = [...new Set(items.map((r) => r.section))];
           // 실행과제는 새 쪽에서 시작(2025 관행) — 배정 합이 X.5쪽이면 반쪽이 빔(주요사업만 — 경영관리 절은 쪽당 2~3개)
           const halves = mg ? [] : halfPageTasks(items);
+          // 주요사업: 원장 목차 쪽 수(대상사업·실행과제 글 끝 「[Np]」)와 배정 합이 다른 단(2026-12-02) — 패널 머리는 실행과제만 셈
+          const gaps = mg ? [] : ledgerGaps(items);
+          const taskGaps = gaps.filter((g) => g.subsection !== null);
+          // 경영관리: 평가내용별 배정(둘 이상 걸친 카드는 평가내용 예산 비율 몫 — 2026-12-02)과 예산
+          const evalAssign = mg && ref ? mgEvalShortfalls(ref, items.map((r) => ({ taskNo: first(r.card)?.task_no ?? "", pages: Number(r.pages), included: r.included }))) : [];
+          const shorts = evalAssign.filter((e) => e.short);
           return (
             <Panel
               key={u.id}
@@ -125,8 +131,18 @@ export default async function OutlinePage() {
                   )}
                   {mg ? ref && <Tag tone={MG_STATE[st][1]}>{MG_STATE[st][0]}</Tag> : <Tag tone={STATE[st][1]}>{STATE[st][0]}</Tag>}
                   {halves.length > 0 && (
-                    <Tag tone="warn" title={`실행과제는 새 쪽에서 시작합니다(2025 최종본 관행) — 배정 합이 반쪽으로 끝나면 그 쪽 반이 비어 조판 쪽 수가 늘어납니다: ${halves.map((h) => `${h.subsection || h.section} ${h.sum}쪽`).join(" · ")}`}>
+                    <Tag tone="warn" title={`실행과제는 새 쪽에서 시작합니다(2025 최종본 관행) — 배정 합이 반쪽으로 끝나면 그 쪽 반이 비어 조판 쪽 수가 늘어납니다: ${halves.map((h) => `${outlineName(h.subsection || h.section)} ${h.sum}쪽`).join(" · ")}`}>
                       실행과제 {halves.length}곳 반쪽 빔
+                    </Tag>
+                  )}
+                  {taskGaps.length > 0 && (
+                    <Tag tone="warn" title={`원장 목차의 실행과제 쪽 수와 배정 합이 다름: ${taskGaps.map((g) => `${outlineName(g.subsection ?? "")} 원장 ${g.ledger}쪽 / 배정 ${g.sum}쪽`).join(" · ")}`}>
+                      원장과 다른 실행과제 {taskGaps.length}곳
+                    </Tag>
+                  )}
+                  {shorts.length > 0 && (
+                    <Tag tone="warn" title={`평가내용 예산보다 배정이 1쪽 넘게 적음(둘 이상 걸친 카드는 평가내용 예산 비율 몫만 셈): ${shorts.map((e) => `평가내용 ${e.no} 배정 ${e.assigned}쪽 / 예산 ${e.budget}쪽`).join(" · ")}`}>
+                      평가내용 {shorts.length}곳 예산보다 적음
                     </Tag>
                   )}
                 </>
@@ -154,21 +170,37 @@ export default async function OutlinePage() {
                     const subs = [...new Set(inSec.map((r) => r.subsection ?? ""))];
                     const secSum = inSec.filter((r) => r.included).reduce((n, r) => n + Number(r.pages), 0);
                     const evalRef = mg ? ref?.evals.find((e) => e.no === evalNoOf(sec)) : undefined;
+                    const assign = evalRef ? evalAssign.find((e) => e.no === evalRef.no) : undefined;
+                    const secLedger = mg ? null : outlineMemo(sec).pages;
+                    const secGap = gaps.find((g) => g.section === sec && g.subsection === null);
                     return (
                       <tbody key={sec}>
                         <tr className="h-9 bg-desk/60">
                           <th colSpan={3} scope="rowgroup" className="min-w-0 truncate border-b border-line px-3 text-left text-xs font-bold text-navy" title={sec}>
-                            {mg ? sec : `대상사업 ${si + 1}. ${sec}`}
+                            {mg ? sec : `대상사업 ${si + 1}. ${outlineName(sec)}`}
                           </th>
                           <td className="border-b border-line px-3 font-mono text-xs text-muted-2">
-                            {secSum}쪽
+                            {assign ? (
+                              <span title={`이 평가내용을 맡은 카드(${assign.cards.join("·")})의 쪽 배정 합 — 평가내용 둘 이상에 걸친 카드는 그 카드 쪽을 맡은 평가내용 예산 비율로 나눈 몫만(목차에서 뺀 과제는 안 셈)`}>{assign.assigned}쪽</span>
+                            ) : (
+                              <>{secSum}쪽</>
+                            )}
+                            {secLedger !== null && <span title="원장 목차의 대상사업 쪽 수"> · 원장 {secLedger}쪽</span>}
+                            {secGap && (
+                              <>
+                                {" "}
+                                <Tag tone="warn" title={`원장 ${secGap.ledger}쪽 vs 배정 ${secGap.sum}쪽`}>
+                                  원장과 다름
+                                </Tag>
+                              </>
+                            )}
                             {evalRef && (
                               <span title={`본문 예산 중 이 평가내용 몫 — 2025 보고서에서 이 평가내용이 차지한 쪽(한 쪽에 평가내용이 둘이면 반씩) ${halfPage(evalRef.pages2025 ?? evalRef.pages)}쪽${evalRef.pages2025 !== undefined ? "을 본문 예산에 맞게 비례로 줄임" : ""}`}> · 예산 {halfPage(evalRef.pages)}쪽</span>
                             )}
                           </td>
                         </tr>
                         {subs.map((sub) => (
-                          <SubRows key={sub || "-"} sub={sub} rows={inSec.filter((r) => (r.subsection ?? "") === sub)} year={year} half={halves.some((h) => h.section === sec && h.subsection === sub)} maxPages={mg ? 10 : 3} />
+                          <SubRows key={sub || "-"} sub={sub} rows={inSec.filter((r) => (r.subsection ?? "") === sub)} year={year} half={halves.some((h) => h.section === sec && h.subsection === sub)} maxPages={mg ? 10 : 3} gap={gaps.find((g) => g.section === sec && g.subsection === sub)} />
                         ))}
                       </tbody>
                     );
@@ -201,17 +233,24 @@ export default async function OutlinePage() {
   );
 }
 
-function SubRows({ sub, rows, year, half, maxPages }: { sub: string; rows: OutlineDbRow[]; year: number; half: boolean; maxPages: number }) {
+function SubRows({ sub, rows, year, half, maxPages, gap }: { sub: string; rows: OutlineDbRow[]; year: number; half: boolean; maxPages: number; gap?: { ledger: number; sum: number } }) {
   const subSum = rows.filter((r) => r.included).reduce((n, r) => n + Number(r.pages), 0);
+  // 실행과제 글 끝 원장 메모(「(N개)」·「[Np]」)는 떼어 보이고 원장 쪽은 따로(2026-12-02) — 메모가 없으면 글 그대로
+  const memo = outlineMemo(sub);
   return (
     <>
       {sub && (
         <tr className="h-8">
           <td colSpan={3} className="min-w-0 truncate border-b border-row-line px-3 pl-6 text-xs font-semibold text-muted-2" title={sub}>
-            {sub}
+            {memo.name}
           </td>
           <td className="border-b border-row-line px-3 font-mono text-xs text-muted-2">
-            {subSum}쪽{" "}
+            {subSum}쪽{memo.pages !== null && <span title="원장 목차의 실행과제 쪽 수"> · 원장 {memo.pages}쪽</span>}{" "}
+            {gap && (
+              <Tag tone="warn" title={`원장 ${gap.ledger}쪽 vs 배정 ${gap.sum}쪽`}>
+                원장과 다름
+              </Tag>
+            )}{" "}
             {half && (
               <Tag tone="warn" title="실행과제는 새 쪽에서 시작 — 배정 합이 반쪽으로 끝나면 그 쪽 반이 빔. 이 실행과제 안에서 0.5쪽을 더하거나 빼 정수 쪽으로 맞춥니다">
                 반쪽 빔

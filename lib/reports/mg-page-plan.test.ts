@@ -7,7 +7,8 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { MGMT_INDICATORS } from "../tracks/mgmt-units.ts";
-import { type MgPageChunk, buildMgOutline, evalNoOf, halfPage, mgBodyBudget, mgBudgetState, mgCardPages, mgPageRef, withMgVolume } from "./mg-page-plan.ts";
+import { type MgPageChunk, buildMgOutline, evalNoOf, halfPage, mgBodyBudget, mgBudgetState, mgCardPages, mgEvalShortfalls, mgPageRef, withMgVolume } from "./mg-page-plan.ts";
+import { evalsFor } from "./mg-outline.ts";
 import { MG_VOLUME, mgVolumeLabel } from "./mg-volume.ts";
 
 const ch = (chapter: string, evalNo: number | null, start: number, end: number, evalTitle = ""): MgPageChunk => ({ chapter, evalNo, evalTitle, start, end });
@@ -191,4 +192,45 @@ test("withMgItems: 일자리 3-1 → 1·3·5·6(D10) — 신설 ⑤⑥은 0쪽�
   const p4 = buildMgOutline("MG-4", mg4, ["4-1", "4-2", "4-3"].map((t) => ({ id: t, taskNo: t })));
   assert.deepEqual(p4.orphan, [], "재난 평가내용 2를 4-1·4-3이 맡음");
   assert.deepEqual(p4.rows.map((x) => [x.card_id, x.pages, x.subsection]), [["4-1", 5.5, "평가내용 1·2에 걸침"], ["4-2", 2.5, null], ["4-3", 3, null]], "재난 6쪽을 4-1·4-3이 3쪽씩");
+});
+
+// ── 본보고서 밖 카드·평가내용별 배정(2026-12-02 사용자 결정)
+test("buildMgOutline: 본보고서 밖 카드(11-1 직무급)는 어떤 평가내용도 맡지 않고 맨 뒤 「본보고서 밖 — …」·0쪽·included false, 보수 ③은 「자료 필요(후보 11-2)」", () => {
+  const mg11 = withMgItems(mgPageRef([1, 2, 3].map((n) => ch("detail", n, n * 2 - 1, n * 2, `가상 ${n}`))), mgItems("MG-11", []).items);
+  const plan = buildMgOutline("MG-11", mg11, ["11-1", "11-2", "11-3", "11-4"].map((t) => ({ id: t, taskNo: t })));
+  const last = plan.rows.at(-1)!;
+  assert.deepEqual([last.card_id, last.section.startsWith("본보고서 밖 — "), last.subsection, last.pages, last.included, last.sort], ["11-1", true, null, 0, false, 3]);
+  assert.ok(plan.rows.slice(0, -1).every((r) => r.included === undefined), "다른 행은 included를 안 둠(예전과 같음)");
+  assert.deepEqual(plan.orphan.map((e) => [e.no, orphanNote(e)]), [[3, "자료 필요 — 담당 카드 없음(후보 11-2)"]]);
+  assert.equal(plan.rows.slice(0, -1).reduce((n, r) => n + r.pages, 0), 4, "본문 6쪽 − ③ 2쪽을 나머지 카드가 나눔");
+  assert.deepEqual(evalsFor("11-1", [1, 2, 3]), [], "구성안 추천 평가내용도 없음(defaultEvals)");
+  const none = buildMgOutline("MG-11", mg11, ["11-2", "11-3"].map((t) => ({ id: t, taskNo: t })));
+  assert.ok(none.rows.every((r) => !r.section.startsWith("본보고서 밖")));
+});
+
+test("mgEvalShortfalls: 평가내용별 배정 = 넣은 카드 쪽을 맡은 평가내용 예산 비율로 나눈 몫의 합(본보고서 밖·뺀 카드 제외), 예산 − 1쪽보다 적으면 부족, 맡은 카드 없는 평가내용은 빠짐", () => {
+  const mg3 = withMgItems(mgPageRef([1, 2, 3, 4].map((n) => ch("detail", n, n * 2 - 1, n * 2, `가상 ${n}`))), mgItems("MG-3", []).items);
+  // 3-1 → 1·3·5·6(예산 2·2·0·0), 3-2 → 2, 3-3·3-4 → 4
+  const rows = mgEvalShortfalls(mg3, [
+    { taskNo: "3-1", pages: 2, included: true },
+    { taskNo: "3-2", pages: 2, included: true },
+    { taskNo: "3-3", pages: 0.5, included: true },
+    { taskNo: "3-4", pages: 3, included: false },
+  ]);
+  assert.deepEqual(
+    rows.map((r) => [r.no, r.budget, r.assigned, r.short]),
+    [
+      [1, 2, 1, false],
+      [2, 2, 2, false],
+      [3, 2, 1, false],
+      [4, 2, 0.5, true],
+      [5, 0, 0, false],
+      [6, 0, 0, false],
+    ],
+    "3-1 2쪽은 1·3에 1쪽씩(⑤⑥ 예산 0), ④는 넣은 3-3 0.5쪽만 — 2 − 1보다 적음",
+  );
+  assert.deepEqual(rows.find((r) => r.no === 4)?.cards, ["3-3", "3-4"]);
+  // 맡은 평가내용 예산이 모두 0이면 똑같이 나눔
+  const zero = mgEvalShortfalls({ total: 0, body: 0, common: 0, content: 0, evals: [{ no: 1, title: "a", pages: 0 }, { no: 3, title: "b", pages: 0 }] }, [{ taskNo: "3-1", pages: 1, included: true }]);
+  assert.deepEqual(zero.map((r) => [r.no, r.assigned]), [[1, 0.5], [3, 0.5]]);
 });

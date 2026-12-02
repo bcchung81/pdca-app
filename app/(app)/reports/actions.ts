@@ -351,7 +351,8 @@ export async function buildReportOutline(year: number, refresh: boolean): Promis
     .filter((r) => refresh || !have.has(r.card_id))
     .map((r) => {
       const old = have.get(r.card_id);
-      return { ...r, year, pages: old ? Number(old.pages) : r.pages, included: old ? old.included : true, updated_by: me.id };
+      // 새 행의 포함 여부는 배정안 값(경영관리 본보고서 밖 카드는 false — mg-page-plan.ts), 없으면 넣음. 기존 행은 사람이 정한 값 유지
+      return { ...r, year, pages: old ? Number(old.pages) : r.pages, included: old ? old.included : (r.included ?? true), updated_by: me.id };
     });
   if (rows.length) {
     const { error } = await supabase.from("report_outline").upsert(rows, { onConflict: "card_id,year" });

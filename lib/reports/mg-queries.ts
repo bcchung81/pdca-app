@@ -52,7 +52,9 @@ export async function loadMgCardPages(supabase: SupabaseClient, card: { id: stri
   const [refs, { data: cards }] = await Promise.all([loadMgPageRefs(supabase), supabase.from("cards").select("id, task_no").eq("eval_unit_id", card.eval_unit_id).eq("status", "active")]);
   const ref = refs.get(card.eval_unit_id);
   if (!ref?.evals.length) return null;
-  return buildMgOutline(card.eval_unit_id, ref, (cards ?? []).map((c) => ({ id: String(c.id), taskNo: String(c.task_no ?? "") }))).rows.find((r) => r.card_id === card.id)?.pages ?? null;
+  // 본보고서 밖 카드(included false·0쪽 — 2026-12-02)는 저장된 행과 같게 분량 목표 없음
+  const planned = buildMgOutline(card.eval_unit_id, ref, (cards ?? []).map((c) => ({ id: String(c.id), taskNo: String(c.task_no ?? "") }))).rows.find((r) => r.card_id === card.id);
+  return planned && planned.included !== false ? planned.pages : null;
 }
 
 /** 그 지표(MG-N)의 2025 보고서 세부평가내용별 장(평가내용 번호는 '26 편람 번호로 옮김 — 2025 번호는 evalNo2025): 절(report_section)과 대주제 본문·도입(report_chapter detail_theme) — 평가내용·대주제·절 순 */

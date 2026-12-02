@@ -5,6 +5,7 @@
 // 뺀 항목(D7): 재무 ④⑤(수립 대상·재무위험기관만), 보수 비계량 1/2 직무급(점검 결과 반영) — 2025 보고서 표지에도 없음.
 
 import type { LooseJson } from "../loose-json.ts";
+import { MGMT_INDICATORS } from "../tracks/mgmt-units.ts";
 
 /** 종류: 같음 · 수정(11.13 수정본이 문구를 바꿈) · 신설26('26 편람 최초 — 2025 보고서에 없음) · 신설2611(11.13 수정본 신설) */
 export type MgItemKind = "같음" | "수정" | "신설26" | "신설2611";
@@ -120,7 +121,6 @@ export const MG_CARD_EVALS: Record<string, number[]> = {
   "10-1": [2],
   "10-2": [1, 2],
   "10-3": [3],
-  "11-1": [3],
   "11-2": [1],
   "11-3": [2],
   "11-4": [2],
@@ -129,8 +129,29 @@ export const MG_CARD_EVALS: Record<string, number[]> = {
 };
 
 /** 담당 카드가 정해지지 않은 항목의 후보 카드(D4·D5 — 추천 기본값에 넣지 않고 목차·항목표에 「후보」로만 보임). 창업 ⑤ 연기금(D6)은 후보 없음.
- * 2026-11-20: 상생 ②(후보 7-3)·기능개혁 ⑤(후보 14-1·1-1)는 담당이 정해져(MG_CARD_EVALS) 비움 */
-export const MG_ITEM_CANDIDATES: Readonly<Record<string, Readonly<Record<number, readonly string[]>>>> = {};
+ * 2026-11-20: 상생 ②(후보 7-3)·기능개혁 ⑤(후보 14-1·1-1)는 담당이 정해져(MG_CARD_EVALS) 비움.
+ * 2026-12-02 사용자 결정: 보수 ③ 통상임금은 11-1이 본보고서 밖(MG_OUTSIDE_REPORT)으로 빠져 후보 11-2, 국정과제 ② 신속투자집행·④ 국민체감도는 담당 카드가 없어
+ * 관련 내용(상반기 신속집행·대국민 서비스 책임과제)이 있는 재무예산관리 8-2를 후보로(다른 지표 카드 — 배정은 하지 않고 표기만 「재무예산관리 8-2」, mgItems) */
+export const MG_ITEM_CANDIDATES: Readonly<Record<string, Readonly<Record<number, readonly string[]>>>> = {
+  "MG-11": { 3: ["11-2"] },
+  "MG-14": { 2: ["8-2"], 4: ["8-2"] },
+};
+
+/**
+ * 본보고서 밖 카드(2026-12-02 사용자 결정): 과제번호 → 목차에 적는 이름. 어떤 평가내용도 맡지 않고(mg-outline.ts evalsFor가 빈 목록) 목차에서는 뺀 행(included false — mg-page-plan.ts buildMgOutline).
+ * 11-1 직무중심 보수체계 개편(직무급): 편람 보수 및 복리후생 비계량 1/2(k1, 「직무중심 보수체계 개편 점검(재경부) 결과 반영」 — 위 D7로 항목표에서 뺀 항목)이고
+ * 관리계획상 본보고서와 따로 내는 직무급 보고서(1월 말 제출) — 카드에 통상임금 ③ 내용이 없어 ③ 담당에서 뺌
+ */
+export const MG_OUTSIDE_REPORT: Readonly<Record<string, string>> = {
+  "11-1": "별도 직무급 보고서(직무중심 보수체계)",
+};
+
+/** 후보 카드 표기: 같은 지표 카드는 과제번호, 다른 지표 카드는 「지표 이름 과제번호」(예: 「재무예산관리 8-2」) */
+function candidateLabel(unit: string, task: string): string {
+  if (unitTasks(unit)(task)) return task;
+  const name = MGMT_INDICATORS.find((x) => x.no === Number(task.split("-")[0]))?.name;
+  return name ? `${name} ${task}` : task;
+}
 
 /** 2025 보고서 평가내용 번호 → '26 번호(항목표에 없는 지표·번호는 그대로) */
 export function to26(unit: string, n: number): number {
@@ -244,7 +265,7 @@ export interface MgItem {
   points: string[];
   /** 추천 카드(MG_CARD_EVALS — 과제번호) */
   cards: string[];
-  /** 후보 카드(담당 미정 — MG_ITEM_CANDIDATES) */
+  /** 후보 카드(담당 미정 — MG_ITEM_CANDIDATES) 표기: 같은 지표 카드는 과제번호, 다른 지표 카드는 「지표 이름 과제번호」(candidateLabel) */
   candidates: string[];
   /** 2025 보고서 평가내용 번호(없으면 null) */
   from2025: number | null;
@@ -322,7 +343,7 @@ export function mgItems(unit: string, handbook: readonly MgHandbookRow[], opts: 
       kind: p.kind,
       points: (t?.points ?? []).slice(0, POINTS_MAX).map((x) => clip(x, POINT_CHARS)),
       cards: Object.entries(MG_CARD_EVALS).filter(([task, nos]) => mine(task) && nos.includes(p.no)).map(([task]) => task),
-      candidates: [...(MG_ITEM_CANDIDATES[unit]?.[p.no] ?? [])],
+      candidates: (MG_ITEM_CANDIDATES[unit]?.[p.no] ?? []).map((t) => candidateLabel(unit, t)),
       from2025: p.from ?? null,
       ref25,
       taken,

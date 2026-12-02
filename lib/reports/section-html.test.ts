@@ -518,3 +518,11 @@ test("저장형 XSS 전수: 모든 블록 종류·모양의 글 칸과 소항목
   const html = sectionBodyHtml(fzBiz);
   assert.ok(html.includes("tkt&lt;i data-fz") && html.includes("bn&lt;i data-fz"));
 });
+
+test("이미 저장된 초안의 대상사업·실행과제 이름에 붙은 원장 목차 메모(「(N개)」·「[Np]」)는 그릴 때 뗌(2026-12-02) — 메모 없는 이름은 그대로", () => {
+  const html = sectionBodyHtml(base({ business: { no: 1, name: "가상 사업 (11개) [8p]" }, task: { no: "1-1", title: "가상 실행 [2p]", bp: false }, rows: [row("추진배경", ["a"])] }));
+  assert.ok(html.includes('<span class="k-biz__no">대상사업1</span><span>가상 사업</span>'));
+  assert.ok(html.includes('<span class="k-task__t">가상 실행</span>'));
+  assert.ok(!html.includes("[8p]") && !html.includes("(11개)") && !html.includes("[2p]"));
+  assert.ok(sectionBodyHtml(base({ rows: [row("추진배경", ["a"])] })).includes("<span>전파&amp;진흥</span>"));
+});

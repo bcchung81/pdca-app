@@ -1521,3 +1521,17 @@ test("첨부 자료 표(2026-11-26): 요청 글에는 HTML 표를 편 글(「칸
   assert.ok(quoteFoundIn(hayKey, "준공검사 구간 | 누적 1,240km"), "편 글 구절도 찾음(evidenceKey)");
   assert.ok(!quoteFoundIn(sourceKey(raw), "준공검사 구간 | 누적 1,240km"), "원문만으로는 못 찾는 구절");
 });
+
+test("sectionContext: 대상사업·실행과제 이름은 원장 목차 메모(「(N개)」·「[Np]」)를 뗀 글, 같은 대상사업·실행과제 판정(번호·머리 모드)은 카드 글 그대로(2026-12-02)", () => {
+  const tb = "가상 사업 (2개) [3p]";
+  const et = "가상 실행[2p]";
+  const sibs = [
+    { id: "a", taskNo: "1-가", targetBusiness: tb, executionTaskNo: "1", executionTask: et },
+    { id: "b", taskNo: "1-나", targetBusiness: tb, executionTaskNo: "1", executionTask: et },
+    { id: "c", taskNo: "2-가", targetBusiness: "다른 가상 사업", executionTaskNo: "1", executionTask: "다른 실행" },
+  ];
+  const ctx = sectionContext({ id: "b", taskNo: "1-나", title: "가상 과제", targetBusiness: tb, executionTaskNo: "1", executionTask: et }, sibs);
+  assert.deepEqual([ctx.business, ctx.task.no, ctx.task.title, ctx.head], [{ no: 1, name: "가상 사업" }, "1-1", "가상 실행", "sub"]);
+  const plain = sectionContext({ id: "c", taskNo: "2-가", title: "가상 과제", targetBusiness: "다른 가상 사업", executionTaskNo: "1", executionTask: "다른 실행" }, sibs);
+  assert.deepEqual([plain.business.name, plain.task.title], ["다른 가상 사업", "다른 실행"], "메모 없으면 그대로");
+});

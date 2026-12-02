@@ -556,3 +556,10 @@ test("판면 높이 상한: 저장된 어림(fit.total)이 터무니없이 커�
   assert.ok(e.sections[0].height > SECTION_PAGES_MAX * H, "높이 값은 어림 그대로(넘침 표시)");
   assert.equal(e.pages.length, SECTION_PAGES_MAX);
 });
+
+test("머리 지도 줄: 실행과제 이름의 원장 목차 메모(「(N개)」·「[Np]」)는 뗌 — 목차 글(초안 없음)·저장된 초안 둘 다, 묶음은 목차 글 그대로(2026-12-02)", () => {
+  const sp = mkSpec("1-나", { total: 100 });
+  const items = [mkItem("1-가", "A (2개) [3p]", "1-1. 가상 실행[2p]", 0.5, null, { title: "가상 과제" }), mkItem("1-나", "A (2개) [3p]", "1-1. 가상 실행[2p]", 0.5, { ...sp, task: { ...sp.task, title: "가상 실행 [2p]" } })];
+  const rows = bizMapRows(items, headModes(items), 0);
+  assert.deepEqual(rows.map((r) => [r.no, r.name]), [["1-1", "가상 실행"]]);
+});

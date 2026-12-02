@@ -10,6 +10,7 @@ import { MATRIX_MM, SHAPE_GAP_MM, STATS_ROW_LABEL, TABLE_SHAPE_MM, blockWidth, f
 import { layoutGroups } from "./layout.ts";
 import { NUM_SRC, type RepeatMarks, UNIT_SRC, figureSpans, repeatMarks } from "./repeat-figures.ts";
 import { type Diagram, type LadderRow, type MiniChart, type ReportSectionSpec, numberTokens } from "./section.ts";
+import { outlineName } from "./outline.ts";
 
 /** 칸 사이 기호 칸(카드 묶음 ✚·▶·시기 흐름 ▶) — grid 열 템플릿에 끼우는 글(REPORT_STYLE.join.gapMm, fit.ts slotOf와 같은 값) */
 const JOIN_GAP = ` ${REPORT_STYLE.join.gapMm}mm `;
@@ -824,8 +825,8 @@ export function sectionBodyHtml(spec: ReportSectionSpec, unknownNumbers: string[
 function sectionBodyInner(spec: ReportSectionSpec, unknownNumbers: string[], opts: SectionHtmlOptions): string {
   const u = marksOf(unknownNumbers, opts.weak, opts.repeats ? repeatMarks(spec) : undefined);
   const head = opts.head ?? "all";
-  const bizHtml = head === "all" ? `<p class="k-biz"><span class="k-biz__no">대상사업${esc(String(spec.business.no))}</span><span>${esc(spec.business.name)}</span></p>${opts.bizMap ? `\n${opts.bizMap}` : ""}` : "";
-  const taskHtml = head !== "sub" ? `<h4 class="k-task"><span class="k-task__no">${esc(spec.task.no)}</span><span class="k-task__t">${esc(spec.task.title)}</span>${spec.task.bp ? MARKER_HTML.BP : ""}</h4>` : "";
+  const bizHtml = head === "all" ? `<p class="k-biz"><span class="k-biz__no">대상사업${esc(String(spec.business.no))}</span><span>${esc(outlineName(spec.business.name))}</span></p>${opts.bizMap ? `\n${opts.bizMap}` : ""}` : "";
+  const taskHtml = head !== "sub" ? `<h4 class="k-task"><span class="k-task__no">${esc(spec.task.no)}</span><span class="k-task__t">${esc(outlineName(spec.task.title))}</span>${spec.task.bp ? MARKER_HTML.BP : ""}</h4>` : "";
   if (spec.version === 3 && spec.blocks && spec.mg) return mgBody(spec, spec.blocks, spec.mg, u, opts);
   if (spec.version === 3 && spec.blocks) {
     return [

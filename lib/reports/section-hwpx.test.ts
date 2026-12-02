@@ -697,3 +697,9 @@ test("경영관리 블록 위 제목(2026-11-03 — 화면 .k-dg-title--mg): 띠
   assert.ok(band && fill(band.cells[0]) === REPORT_STYLE.gray.g2, "상자 안 제목은 띠");
   assert.ok(!paras.some((x) => text(x).startsWith(`${tm.mark} 상자`)));
 });
+
+test("머리: 저장된 대상사업·실행과제 이름의 원장 목차 메모(「(N개)」·「[Np]」)는 뗌(2026-12-02)", async () => {
+  const { text } = await convert(makeSpec([block({ kind: "bullets", items: ["문장"] })], { business: { no: 1, name: "가상 사업 (11개) [8p]" }, task: { no: "1-1", title: "가상 실행 [2p]", bp: false } }));
+  assert.ok(text.includes("가상 사업") && text.includes("가상 실행"));
+  assert.ok(!text.includes("[8p]") && !text.includes("(11개)") && !text.includes("[2p]"));
+});

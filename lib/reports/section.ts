@@ -34,6 +34,7 @@ import { textShapeWarnings } from "./text-shape.ts";
 import { type StoryHint, storyHints } from "./story-hints.ts";
 import { calcExplained } from "./number-calc.ts";
 import { arrowTitleWarnings, bareBoxWarnings, subTitleIssues } from "./title-checks.ts";
+import { outlineName } from "./outline.ts";
 
 type Json = LooseJson;
 
@@ -233,8 +234,9 @@ export function sectionContext(card: Json, siblings: SiblingCard[], pages: numbe
   if (card?.tags?.ax || card?.strategy?.ai?.checked) markers.push("AI");
   const ax = Array.isArray(card?.axAttachments) && card.axAttachments.length > 0;
   return {
-    business: { no: bizNo, name: bizName || "대상사업" },
-    task: { no: `${bizNo}-${m}`, title: clean(card?.executionTask) || clean(card?.title) },
+    // 이름은 원장 목차 메모(「(N개)」·「[Np]」)를 뗀 글(2026-12-02 — 같은 대상사업·실행과제 판정은 위처럼 카드 글 그대로)
+    business: { no: bizNo, name: outlineName(bizName) || "대상사업" },
+    task: { no: `${bizNo}-${m}`, title: outlineName(clean(card?.executionTask)) || clean(card?.title) },
     mark: clean(card?.taskNo).split("-")[1] || "가",
     markers,
     // 목차·쪽 배정(report_outline.pages)이 있으면 그 분량, 없으면 AX 붙임 1쪽·그 밖 0.5쪽

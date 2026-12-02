@@ -20,6 +20,7 @@ import { PAIR_GAP_MM, layoutGroups } from "./layout.ts";
 import { fontName } from "./report-fonts.ts";
 import { REPORT_STYLE } from "./section-css.ts";
 import type { Diagram, LadderRow, MiniChart, ReportSectionSpec } from "./section.ts";
+import { outlineName } from "./outline.ts";
 
 // ───────────────────────── 단위·용지
 
@@ -1498,11 +1499,11 @@ class SectionWriter extends Writer {
   heads(spec: ReportSectionSpec): Para[] {
     // 제목은 두 굵기(2026-12-02): 띠·번호 칩은 화면 400 → 나눔스퀘어 Bold(head), 대주제 제목 글은 화면 900 → ExtraBold(headX) — 같은 글꼴에서 굵게 속성을 겹치지 않음
     const H15: CS = { face: "head", pt: F.head };
-    const biz = this.para({ align: "LEFT", after: px(5), line: pct(LH.biz) }, [this.run(` 대상사업${spec.business.no} `, { face: "head", pt: F.bizNo, box: all(HAIR, G.g2) }), this.run("  ", H15), this.run(flat(spec.business.name), H15)], H15);
+    const biz = this.para({ align: "LEFT", after: px(5), line: pct(LH.biz) }, [this.run(` 대상사업${spec.business.no} `, { face: "head", pt: F.bizNo, box: all(HAIR, G.g2) }), this.run("  ", H15), this.run(flat(outlineName(spec.business.name)), H15)], H15);
     const marker = (m: string) => (MARKER_STYLE[m] ? [this.run(" ", HEAD), this.run(` ${m} `, MARKER_STYLE[m])] : []);
     const task = this.para(
       { align: "LEFT", after: px(4), line: pct(LH.task), box: { fill: G.g1 } },
-      [this.run(` ${flat(spec.task.no)} `, { face: "head", pt: F.taskNo, color: WHITE, shade: G.g4 }), this.run("  ", H15), this.run(flat(spec.task.title), { face: "headX", pt: F.head }), ...(spec.task.bp ? marker("BP") : [])],
+      [this.run(` ${flat(spec.task.no)} `, { face: "head", pt: F.taskNo, color: WHITE, shade: G.g4 }), this.run("  ", H15), this.run(flat(outlineName(spec.task.title)), { face: "headX", pt: F.head }), ...(spec.task.bp ? marker("BP") : [])],
       H15,
     );
     const S14: CS = { face: "dotumB", pt: F.sub };

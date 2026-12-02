@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { MG_CARD_EVALS, MG_ITEM_CANDIDATES, MG_ITEM_PLAN, from26, handbookItems, isNewItem, mgItemTag, mgItems, to26 } from "./mg-items.ts";
+import { MG_CARD_EVALS, MG_ITEM_CANDIDATES, MG_ITEM_PLAN, MG_OUTSIDE_REPORT, from26, handbookItems, isNewItem, mgItemTag, mgItems, to26 } from "./mg-items.ts";
 
 /** 2025 보고서 지표별 평가내용 수(rpt25-mg-01~14 세부평가내용별 장 — 합 39) */
 const EVALS_2025: Record<string, number> = { "MG-1": 2, "MG-2": 3, "MG-3": 4, "MG-4": 2, "MG-5": 1, "MG-6": 4, "MG-7": 3, "MG-8": 3, "MG-9": 5, "MG-10": 3, "MG-11": 3, "MG-12": 1, "MG-13": 1, "MG-14": 4 };
@@ -56,7 +56,7 @@ test("카드 추천 표('26 번호): 3-1 → 1·3·5·6(D10) · 4-3 → 2 재난
   const held = (unit: string, no: number) => Object.entries(MG_CARD_EVALS).some(([t, nos]) => t.startsWith(`${unit.slice(3)}-`) && nos.includes(no));
   assert.ok(held("MG-7", 2) && held("MG-14", 5), "상생 ②·기능개혁은 담당이 정해짐(2026-11-20)");
   assert.ok(!held("MG-6", 5), "연기금은 담당 미정");
-  assert.deepEqual(MG_ITEM_CANDIDATES, {}, "담당이 정해진 항목은 후보에서 뺌 — 연기금은 후보도 없음(「자료 필요」)");
+  assert.deepEqual(MG_ITEM_CANDIDATES, { "MG-11": { 3: ["11-2"] }, "MG-14": { 2: ["8-2"], 4: ["8-2"] } }, "담당이 정해진 항목은 후보에서 뺌 — 연기금은 후보도 없음(「자료 필요」), 2026-12-02 보수 ③·국정과제 ②④만 후보");
 });
 
 // 짧은 픽스처 글(원문 아님 — 편람 조각 「세부평가내용:」 칸의 모양만)
@@ -146,4 +146,20 @@ test("실제 편람 조각: 14지표 45개 항목 모두 편람 글을 읽고(�
   assert.match(mg7[1].title, /지역업체/);
   assert.match(mg7[2].title, /지역인재/);
   assert.ok(mgItems("MG-3", rows).items[5].points.length > 0, "공정채용 착안사항");
+});
+
+test("본보고서 밖 카드(2026-12-02): 11-1 직무급은 추천 표에 없고(맡는 평가내용 없음) 보수 ③ 통상임금은 담당 없음 + 후보 11-2, 국정과제 ②④ 후보는 다른 지표 카드라 「지표 이름 과제번호」 표기", () => {
+  assert.ok(MG_OUTSIDE_REPORT["11-1"], "11-1은 본보고서 밖");
+  assert.equal(MG_CARD_EVALS["11-1"], undefined, "추천 표에서 뺌");
+  for (const t of Object.keys(MG_OUTSIDE_REPORT)) assert.ok(!(t in MG_CARD_EVALS), `${t}: 본보고서 밖 카드는 추천 표에 없음`);
+  // 후보가 있는 항목은 그 지표에 담당(추천) 카드가 없음(후보는 배정하지 않음), 후보는 과제번호 꼴
+  for (const [unit, byNo] of Object.entries(MG_ITEM_CANDIDATES))
+    for (const [no, list] of Object.entries(byNo)) {
+      assert.ok(!Object.entries(MG_CARD_EVALS).some(([t, nos]) => t.startsWith(`${unit.slice(3)}-`) && nos.includes(Number(no))), `${unit} ${no}: 후보가 있는 항목은 담당 카드 없음`);
+      for (const t of list) assert.match(t, /^\d+-\d+$/);
+    }
+  const mg11 = mgItems("MG-11", []).items;
+  assert.deepEqual(mg11.map((x) => [x.no, x.cards, x.candidates]), [[1, ["11-2"], []], [2, ["11-3", "11-4"], []], [3, [], ["11-2"]]]);
+  const mg14 = mgItems("MG-14", []).items;
+  assert.deepEqual(mg14.map((x) => [x.no, x.candidates]), [[1, []], [2, ["재무예산관리 8-2"]], [3, []], [4, ["재무예산관리 8-2"]], [5, []]], "다른 지표 카드는 지표 이름을 앞에");
 });
