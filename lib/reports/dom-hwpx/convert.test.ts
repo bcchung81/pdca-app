@@ -20,6 +20,7 @@
 // 칸이 없거나 강제가 아니면 예전과 바이트까지 같음 · 고정 자료(예전 스냅숏)는 쪽 나눔 0.
 // 2026-12-02: break-after: avoid 상자의 맨 아래 띠 마지막 문단(표면 품은 문단) → keepWithNext(칸 없음·page는 예전 바이트) · 글 든 SVG → 칸 안 글 + 칸 바탕 그림 채우기 ·
 // 원·알약 모양 상자(decoImage) → 칸 바탕 그림 채우기(칠·테두리 없음, 근사 문구) · 딱지 빈칸(기하 — 안쪽·바깥, 공백으로 붙은 글·줄 바뀐 자리는 넣지 않음, 문단 끝·머리여도 남김).
+// 2026-12-02(뷰어 실험 E·⑤·⑥): 첫 문단 커서(글자처럼 취급한 높은 표 → 문단 끝 글자 = 본문 글자) · 긴 영문·숫자 덩어리 양쪽 정렬 → 왼쪽 · 칸 끝 줄 반 여백(아래 안 여백, 가운데는 위에도).
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -136,7 +137,8 @@ test("테두리·배경이 있는 칸 → 칸 테두리/배경(굵기·색·채�
     ["SOLID", 0.5, "#7E7F7E"],
   ]);
   assert.equal(bf.fill?.color, "#D7D8D7");
-  assert.deepEqual(c.margin, [hu(12.5) - hu(10), hu(110) - hu(107.5), hu(1.5), hu(20) - hu(18.5)]);
+  // 아래 안 여백 = 테두리 + 안 여백 + 끝 줄 반 여백((줄 간격 15pt − 글자 10pt) ÷ 2 = 2.5pt = 250 — 2026-12-02 칸 끝 줄 여유)
+  assert.deepEqual(c.margin, [hu(12.5) - hu(10), hu(110) - hu(107.5), hu(1.5), hu(20) - hu(18.5) + 250]);
   // 영역보다 좁은 표: 품은 문단의 왼쪽 여백 = 왼쪽 빈틈
   assert.equal(input.doc.paraPrs[input.paras[0].paraPr].left, hu(10));
 });
@@ -366,8 +368,11 @@ test("어절 단위 양쪽 정렬에서 화면이 어절 가운데(닫는 괄호
   const keep = snapshotHwpxInput(snap([mk("keep-all")]), { lines: false, page: PAGE });
   assert.equal(ppOf(keep.input, keep.input.paras[0]).align, "LEFT");
   assert.ok(keep.approx.some((a) => a.kind.startsWith("어절 단위 양쪽 정렬인데")));
+  // 글자 단위는 어절 가운데 줄바꿈 규칙을 쓰지 않음 — 이 글은 「(’26.9.)」(8자)가 꽉 찬 줄(13자)의 절반을 넘어 긴 덩어리 규칙으로 왼쪽(2026-12-02)
   const norm = snapshotHwpxInput(snap([mk("normal")]), { lines: false, page: PAGE });
-  assert.equal(ppOf(norm.input, norm.input.paras[0]).align, "JUSTIFY");
+  assert.equal(ppOf(norm.input, norm.input.paras[0]).align, "LEFT");
+  assert.ok(!norm.approx.some((a) => a.kind.startsWith("어절 단위 양쪽 정렬인데")));
+  assert.ok(norm.approx.some((a) => a.kind.startsWith("양쪽 정렬 좁은 줄에 끊을 수 없는")));
   // 공백에서 나눈 어절 단위 문단은 양쪽 그대로
   const sp = snapshotHwpxInput(snap([box("li", rect(0, 0, 37, 11), [lined(t, 0, 37, [[0, 0.5], [4, 5.5]])])]), { lines: false, page: PAGE });
   assert.equal(ppOf(sp.input, sp.input.paras[0]).align, "JUSTIFY");
@@ -1091,4 +1096,54 @@ test("딱지 빈칸(기하): 안 여백 0인 가운데 맞춤 딱지 → 안쪽 
       ["시책 시행", null],
     ],
   );
+});
+
+test("양쪽 정렬 글자 단위 문단에 끊을 수 없는 긴 영문·숫자 덩어리(꽉 찬 줄 글자 수의 절반 이상) → 왼쪽 정렬 · 영문도 글자 단위(break-all)·짧은 덩어리는 양쪽 그대로(2026-12-02)", () => {
+  // 4단 도식 좁은 칸(37.8mm): 화면은 영문·숫자 덩어리 「(ISO…)･」 앞에서 줄을 나눴지만 한글은 다른 자리에서 나눠 남은 줄의 글자 사이가 크게 벌어졌음(한컴 뷰어). 시험 글은 지어낸 글
+  const t = "품질경영(ISO90001)･환경경영(ISO14001) 인증 취득 컨설팅";
+  const mk = (s: string, starts: [number, number][], wordBreak = "normal") => box("li", rect(0, 0, 37.8, 16), [lined(s, 0, 34.2, starts)], { wordBreak, fontSize: 10.6, lineHeight: 16.1 });
+  const long = snapshotHwpxInput(snap([mk(t, [[0, 0.5], [15, 6.2], [30, 11.9]])]), { lines: false, page: PAGE });
+  assert.equal(ppOf(long.input, long.input.paras[0]).align, "LEFT");
+  assert.ok(long.approx.some((a) => a.kind.startsWith("양쪽 정렬 좁은 줄에 끊을 수 없는")));
+  const all = snapshotHwpxInput(snap([mk(t, [[0, 0.5], [15, 6.2], [30, 11.9]], "break-all")]), { lines: false, page: PAGE });
+  assert.equal(ppOf(all.input, all.input.paras[0]).align, "JUSTIFY");
+  const s = "만족도조사 핵심지표 처리 지연분야 집중 개선 61.5점 하락";
+  const short = snapshotHwpxInput(snap([mk(s, [[0, 0.5], [14, 6.2], [28, 11.9]])]), { lines: false, page: PAGE });
+  assert.equal(ppOf(short.input, short.input.paras[0]).align, "JUSTIFY");
+  assert.ok(!short.approx.some((a) => a.kind.startsWith("양쪽 정렬 좁은 줄에 끊을 수 없는")));
+});
+
+test("칸 끝 줄 여유(2026-12-02): 글 문단으로 끝나는 칸 → 아래 안 여백 += (줄 간격 − 글자 크기) ÷ 2 · 가운데 정렬은 위에도 · 표로 끝나는 칸·아래 정렬 칸은 그대로", () => {
+  // 한글은 칸 높이를 (줄 수 − 1) × 줄 간격 + 끝 줄 글자 크기로 셈 — 한글 줄이 화면보다 늘면 끝 줄이 아래 테두리에 닿음(한컴 뷰어)
+  const lead = 250; // (15pt − 10pt) ÷ 2 = 2.5pt
+  const bd = { border: allBorder(0.5, "rgb(0, 0, 0)") };
+  const top = box("div", rect(0, 0, 100, 20), [text("위 글", rect(1, 1, 10, 4))], bd);
+  const mid = box("div", rect(0, 30, 100, 20), [text("가운데 글", rect(1, 38, 10, 4))], bd);
+  const low = box("div", rect(0, 60, 100, 20), [text("아래 글", rect(1, 75.5, 10, 4))], bd);
+  const nest = box("div", rect(0, 90, 100, 20), [text("머리", rect(1, 91, 10, 4)), box("div", rect(1, 96, 98, 13), [text("안 표", rect(2, 97, 10, 4))], bd)], bd);
+  const { input } = snapshotHwpxInput(snap([top, mid, low, nest], 120), { lines: false, page: PAGE });
+  const cells = input.paras.map((p) => tablesIn([p])[0].cells[0]);
+  // 테두리 굵기(위·아래 안 여백) — 상자 자리마다 HWPUNIT 반올림이 달라 자리로 셈
+  const bw = (y: number) => [hu(y + 0.5) - hu(y), hu(y + 20) - hu(y + 19.5)];
+  assert.deepEqual([cells[0].vertAlign, cells[0].margin[2], cells[0].margin[3]], ["TOP", bw(0)[0], bw(0)[1] + lead]);
+  assert.deepEqual([cells[1].vertAlign, cells[1].margin[2], cells[1].margin[3]], ["CENTER", bw(30)[0] + lead, bw(30)[1] + lead]);
+  assert.deepEqual([cells[2].vertAlign, cells[2].margin[2], cells[2].margin[3]], ["BOTTOM", bw(60)[0], bw(60)[1]]);
+  assert.equal(cells[3].margin[3], bw(90)[1]);
+});
+
+test("첫 문단 커서(2026-12-02): 첫 문단이 글자처럼 취급한 표이고 본문 글자보다 높으면 문단 끝 글자 = 본문 글자 모양(구역 정의 조종 문자도 — 커서가 1pt 점으로 보이지 않게) · 낮은 표·글 문단은 그대로", async () => {
+  const band = (h: number) => box("div", rect(0, 0, 170, h), [text("평가내용1", rect(1, 0.5, 20, 4))], { border: allBorder(0.3, "rgb(0, 0, 0)") });
+  const hi = snapshotHwpxInput(snap([band(10)]), { lines: false, page: PAGE });
+  const cp = (r: typeof hi, p: Para) => r.input.doc.charPrs[p.endCharPr!].height;
+  assert.equal(cp(hi, hi.input.paras[0]), 1000);
+  const lo = snapshotHwpxInput(snap([band(2)]), { lines: false, page: PAGE });
+  assert.equal(cp(lo, lo.input.paras[0]), 100);
+  // 둘째 문단의 표(띠)는 그대로 아주 작은 글자
+  const two = snapshotHwpxInput(snap([band(10), box("div", rect(0, 15, 170, 10), [text("둘째 띠", rect(1, 15.5, 20, 4))], { border: allBorder(0.3, "rgb(0, 0, 0)") })]), { lines: false, page: PAGE });
+  assert.equal(cp(two, two.input.paras[1]), 100);
+  // 쓰기 계층: 구역·단 정의 run이 문단 끝 글자 모양을 씀
+  const { bytes } = await snapshotToHwpx(snap([band(10)]), { lines: false, page: PAGE });
+  const sec = await (await JSZip.loadAsync(bytes)).file("Contents/section0.xml")!.async("string");
+  const run = /<hp:run charPrIDRef="(\d+)"><hp:secPr/.exec(sec)!;
+  assert.equal(Number(run[1]), hi.input.paras[0].endCharPr);
 });

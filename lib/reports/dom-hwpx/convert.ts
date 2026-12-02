@@ -21,7 +21,9 @@
 //   · word-break → 줄 나눔 단위(wordBreakOf): keep-all → 한글 어절(breakNonLatinWord BREAK_WORD — 이름과 뜻이 반대), normal·break-all → 한글 글자(KEEP_WORD), break-all은 영문도 글자
 //   · 정렬(alignOf·lastAlignOf): justify → 양쪽(JUSTIFY), 마지막 줄까지 펴는 text-align-last: justify → 배분(DISTRIBUTE), text-justify: none → 왼쪽.
 //     한 줄 글은 마지막 줄 정렬을 따르고(양쪽이 아니면 화면 글 자리로 가운데·오른쪽·왼쪽), 어절 단위 양쪽 정렬 문단에서 화면이 어절 가운데서 줄을 나눴으면(닫는 괄호 뒤 등)
-//     한글 어절 단위는 그 자리에서 못 나눠 한 어절만 남은 줄의 글자 사이가 벌어지므로 왼쪽 정렬로
+//     한글 어절 단위는 그 자리에서 못 나눠 한 어절만 남은 줄의 글자 사이가 벌어지므로 왼쪽 정렬로.
+//     글자 단위 양쪽 정렬도 공백·한글 없는 영문·숫자·부호 덩어리가 화면 꽉 찬 줄 글자 수의 절반 이상이면 왼쪽 정렬(longToken, 2026-12-02 — 한글이 다른 자리에서 줄을 나눠
+//     덩어리가 통째로 다음 줄로 가면 남은 줄의 글자 사이가 벌어짐: 4단 도식 좁은 칸, 한컴 뷰어)
 // 배경 그림(그라데이션) 층마다 background-size·position·repeat로 실제로 칠해지는 자리를 구함(paintOf):
 //   · 한 방향 2px 이하로 칠하는 층 = 가는 선 — 상자 가장자리에 붙어 그 변을 다 덮으면 칸 테두리 한 변, 아니면 안쪽 선 항목(→ 격자 경계선, 채운 칸 뒤로는 가려짐)
 //   · 칠하는 면적 × 그라데이션 평균 불투명도가 상자의 절반 아래면 칠하지 않음(상자 전체를 칠하지 않게)
@@ -58,6 +60,10 @@
 //   (꾸밈 없는 상자를 풀어 올렸으면 그 자식 중 맨 아래)이 든 띠의 마지막 문단(띠가 표면 표를 품은 문단)에 문단 모양 keepWithNext. 칸이 없으면 예전과 바이트까지 같음
 // 그림 바탕 칸(2026-12-02): 글 든 SVG(추출기가 글 요소를 빼고 도형만 그린 그림 + 글 자식) → 1×1 칸 안 글 + 칸 바탕 그림 채우기(크기에 맞춤),
 //   원·알약 모양 상자(스냅숏 decoImage — 바탕·테두리·고리를 그린 그림) → 칸 바탕 그림 채우기(칠·테두리는 그림에 있어 칸에는 없음 — 근사 「원·알약 모양 상자 → 그림 바탕」)
+// 칸 끝 줄 여유(2026-12-02 — 한컴 뷰어 실험, Converter.table): 한글은 칸 높이를 (줄 수 − 1) × 줄 간격 + 끝 줄 글자 크기로 세어 한글 줄이 화면보다 늘면
+//   끝 줄이 아래 테두리에 닿거나 걸침 → 글 문단으로 끝나는 칸의 아래 안 여백에 끝 줄 반 여백((줄 간격 − 글자 크기) ÷ 2, 가운데 정렬은 위에도). 줄 수가 같으면 모양 그대로
+// 첫 문단 커서(2026-12-02): 문서를 열면 커서가 첫 문단 맨 앞(구역 정의 — 문단 끝 글자 모양)에 놓여 그 글자 크기로 그려짐. 첫 문단이 글자처럼 취급한 표·그림이고
+//   본문 글자보다 높으면 문단 끝 글자를 본문 글자 모양으로(1pt면 띠 아래 점처럼 보였음 — 인쇄되지 않음, 배치 같음)
 // 딱지 빈칸(2026-12-02 — 기하): 꾸민 인라인 상자(칩) 안 글이 테두리 안쪽에서 0.2em 이상 떨어져 있으면 안쪽 빈칸(안 여백이 0인 가운데 맞춤 딱지도),
 //   같은 줄에서 딱지와 앞뒤 글 사이가 둘레 글 0.2em 이상이면 둘레 글자 모양의 빈칸(바깥 여백 — 글이 공백으로 붙어 있지 않을 때). 이 빈칸은 공백 접기·문단 끝 걷기에서 빼고 늘 남김
 
@@ -688,6 +694,8 @@ interface POut {
   rect?: Rect;
   /** 이 문단 앞에서 쪽을 나눔(맨 위 흐름에서 break-before: page 상자의 첫 문단 — 2026-12-01) */
   pageBreak?: boolean;
+  /** 글 문단의 줄 간격 반 여백(HWPUNIT — (줄 간격 − 글자 크기) ÷ 2, 2026-12-02 칸 끝 줄 여유: Converter.table) */
+  lead?: number;
 }
 
 /** 줄(화면에서 잰 것): 시작 글자 위치(문단 글 기준)·글 상자 */
@@ -1612,6 +1620,9 @@ class Converter {
     } else if (align === "JUSTIFY" && brk.nonLatin === "BREAK_WORD" && midWordBreak(segs, lines)) {
       align = "LEFT";
       this.notes.add("어절 단위 양쪽 정렬인데 화면이 어절 가운데서 줄을 나눔 → 왼쪽 정렬(한 어절 줄의 글자 벌어짐 방지)");
+    } else if (align === "JUSTIFY" && brk.nonLatin === "KEEP_WORD" && brk.latin === "KEEP_WORD" && longToken(segs, lines)) {
+      align = "LEFT";
+      this.notes.add("양쪽 정렬 좁은 줄에 끊을 수 없는 긴 영문·숫자 덩어리 → 왼쪽 정렬(남은 줄의 글자 벌어짐 방지)");
     }
     const squeeze = single && lines.length === 1;
     if (squeeze) this.stats.squeezed += 1;
@@ -1628,7 +1639,7 @@ class Converter {
       wrap: squeeze ? "SQUEEZE" : "BREAK",
       bullet,
     };
-    const out: POut = { ps, items, lines: [], end };
+    const out: POut = { ps, items, lines: [], end, lead: Math.max(0, hu((L - pt * MM_PER_PT) / 2)) };
     if (this.withLines && lines.length) {
       const size = Math.round(pt * 100);
       const pitch = Math.round(L * HU_PER_MM);
@@ -2138,6 +2149,11 @@ class Converter {
       const [l, r, tp, bt] = c.margin;
       // 안 여백이 칸보다 크면 줄임(한글이 칸을 넓히지 않게)
       const k = l + r > width - 100 ? Math.max(0, (width - 100) / Math.max(1, l + r)) : 1;
+      // 칸 끝 줄 여유(2026-12-02): 한글은 칸 높이를 (줄 수 − 1) × 줄 간격 + 끝 줄 글자 크기로 셈(끝 줄 아래 줄 간격 여백을 넣지 않음 — 한컴 뷰어 실측).
+      // 한글 줄이 화면보다 늘면 칸이 그만큼만 자라 끝 줄 글자가 아래 테두리에 닿거나 걸침. 칸이 글 문단으로 끝나면 화면처럼 끝 줄 아래 반 여백(lead)을
+      // 아래 안 여백에 더함(가운데 정렬은 위에도 — 가운데 자리 그대로). 줄 수가 같으면 저장 높이 안의 남는 줄 간격 여백(줄 간격 − 글자 크기)에 들어가 모양이 그대로
+      const end = c.outs[c.outs.length - 1];
+      const lead = end && !end.table && !end.pic && c.va !== "BOTTOM" ? (end.lead ?? 0) : 0;
       const paras = c.outs.map((o) => this.para(o, depth));
       return {
         row: c.r0,
@@ -2146,7 +2162,7 @@ class Converter {
         colSpan: c.c1 - c.c0,
         width,
         height,
-        margin: [Math.floor(l * k), Math.floor(r * k), tp, bt],
+        margin: [Math.floor(l * k), Math.floor(r * k), c.va === "CENTER" ? tp + lead : tp, bt + lead],
         ownMargin: true,
         borderFill: this.sh.fill(c.box ?? EMPTY_BOX),
         vertAlign: c.va,
@@ -2406,6 +2422,21 @@ export function wordBreakOf(wordBreak: string): { nonLatin: ParaPr["breakNonLati
   if (wordBreak === "break-all") return { nonLatin: "KEEP_WORD", latin: "BREAK_WORD" };
   return { nonLatin: "KEEP_WORD", latin: "KEEP_WORD" };
 }
+/** 끊을 수 없는 덩어리가 길다고 볼 몫(화면 꽉 찬 줄 글자 수 대비) */
+const LONG_TOKEN_SHARE = 0.5;
+/**
+ * 양쪽 정렬 글자 단위(한글 글자·영문 단어) 문단에 한글이 줄을 못 나누는 긴 덩어리가 있음(2026-12-02 — 한컴 뷰어 실험):
+ * 공백·한글 없이 이어진 영문·숫자·부호 덩어리(「(ISO9001)･」 등) 글자 수가 화면의 꽉 찬 줄(끝 줄 뺀) 평균 글자 수의 LONG_TOKEN_SHARE 이상.
+ * 한글은 대체 글꼴·글자 폭 차이로 화면과 다른 자리에서 줄을 나누는데, 이런 덩어리가 다음 줄로 통째로 넘어가면 남은 줄의 글자 사이가 크게 벌어짐
+ */
+function longToken(segs: Seg[], lines: Line[]): boolean {
+  if (lines.length < 2) return false;
+  const text = segs.map((s) => (s.kind === "br" ? "\n" : s.kind === "pic" ? "\uFFFC".repeat(8) : s.text)).join("");
+  const full = lines.slice(0, -1).map((l, i) => lines[i + 1].start - l.start);
+  const perLine = full.reduce((a, v) => a + v, 0) / full.length;
+  const longest = Math.max(0, ...(text.match(/[^\s\u1100-\u11FF\u3130-\u318F\uAC00-\uD7A3\uFFFC]+/g) ?? []).map((t) => t.length));
+  return perLine > 0 && longest >= LONG_TOKEN_SHARE * perLine;
+}
 /** 화면 줄바꿈 중 공백이 아닌 자리(어절 가운데 — 닫는 괄호 뒤·overflow-wrap 등)에서 나뉜 것이 있음 */
 function midWordBreak(segs: Seg[], lines: Line[]): boolean {
   const text = segs.map((s) => (s.kind === "br" ? "\n" : s.kind === "pic" ? "\uFFFC".repeat(8) : s.text)).join("");
@@ -2423,6 +2454,15 @@ export function snapshotHwpxInput(snap: LayoutSnapshot, opts: DomHwpxOptions): D
   const outs = cv.decoBox(root) ? [cv.host(cv.boxTable(root), root.rect, region)] : cv.layout(cv.itemsOf(root, false), region, cv.pageBreaksOf(root));
   const paras = outs.map((o) => cv.para(o, 0));
   if (!paras.length) paras.push(cv.emptyPara());
+  // 첫 문단 커서(2026-12-02 — 한컴 뷰어 실험): 문서를 열면 커서가 첫 문단 맨 앞(구역·단 정의 조종 문자 — 쓰기 계층이 문단 끝 글자 모양을 씀)에 놓이고
+  // 커서 높이가 그 글자 크기를 따름. 첫 문단이 글자처럼 취급한 표·그림이면 끝 글자가 아주 작은 글자(1pt)라 커서가 띠 아래 점처럼 보였음(인쇄되지 않음).
+  // 개체가 본문 글자 크기 이상 높으면 끝 글자를 본문 글자 모양으로(줄 높이는 개체가 정해 배치 그대로 — 뷰어에서 같은 자리 확인)
+  const lead = paras[0].items[0];
+  if (lead?.kind === "obj" && lead.obj.pos.treatAsChar && paras[0].endCharPr === cv.tiny()) {
+    const body = cv.charOf(root.style, null);
+    const h = cv.sh.doc.charPrs[body].height;
+    if (h > cv.sh.doc.charPrs[cv.tiny()].height && lead.obj.pos.height >= h) paras[0].endCharPr = body;
+  }
   const ov = overlapCheck({ doc: cv.sh.doc, paras });
   cv.stats.tight = ov.tight;
   cv.stats.stacked = ov.stacked;
