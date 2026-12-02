@@ -1,5 +1,5 @@
 // 보고서 도식 CSS — docs/analysis/diagram-html-samples.html(2025 최종본 실측 회색조·글꼴·크기)에서 옮김. 모든 규칙은 .kca-dg-doc 아래로 한정.
-// 글꼴 파일은 넣지 않습니다(기관 PC의 KoPub·맑은 고딕·HY헤드라인M을 먼저 찾고, 없으면 시스템 글꼴). 글꼴 이름·자간 보정은 report-fonts.ts 한 곳.
+// 글꼴 파일은 넣지 않습니다(기관 PC의 KoPub·맑은 고딕·나눔스퀘어 Bold·ExtraBold를 먼저 찾고, 없으면 시스템 글꼴). 글꼴 이름·자간 보정은 report-fonts.ts 한 곳.
 
 import { FONT_SPACING, REPORT_FONTS, fontFaceCss, fontSpacingCss } from "./report-fonts.ts";
 
@@ -15,8 +15,14 @@ export const REPORT_STYLE = {
   need: { bg: "#fff1b8", line: "#c79a00", ink: "#4d3a00", label: "#8a6500" },
   /** 선 굵기(pt): 가는 선·굵은 선 */
   line: { hair: 0.48, thick: 1.68 },
+  /**
+   * 제목 글꼴 크기 근거(2026-12-02, 제목 글꼴을 HY헤드라인M → 나눔스퀘어로 바꿈): 2025 최종본 PDF 실측(pdftotext -bbox) 대주제 제목·대상사업 띠 제목은 HY 15pt, 경영관리 평가내용 제목 13pt(한 글자 10.5~10.95pt)·
+   * 딱지 「평가내용 1」 12pt. 글꼴 표(한글 전각 글자 높이 중앙값, em)는 HY헤드라인M 0.852 · 나눔스퀘어 Bold 0.921 · ExtraBold 0.930 → 같은 pt면 나눔스퀘어가 약 8% 커서
+   * 글자 높이를 맞추려 ×0.925를 0.5pt 단위로 반올림: head(대상사업 띠·대주제) 15 → 14, bizNo 12 → 11, taskNo 14 → 13, kpiName 16 → 15, vs 9 → 8.5, 평가내용 띠 제목 evalHead 13 → 12(딱지는 bizNo와 같은 11).
+   * 위계(평가내용 13 &lt; 대주제 15)가 2025 그대로 유지됨. 돋움 머리(.k-up-ch)는 제목 글꼴이 아니라 upHead 15pt 그대로
+   */
   /** 글자 크기(pt, PDF 실측): 본문·작은 글·라벨·소항목·머리·칩 + 상자 머리(시기·단계·비교·사례 머리)·대상사업 번호·실행과제 번호·큰 수치(추진실적 열)·소제목·추진성과 라벨·그림 자리 칩·설명·마커(화면·한글 공용) */
-  pt: { body: 10.6, small: 9.5, label: 10.4, sub: 14, head: 15, tag: 8, box: 11, bizNo: 12, taskNo: 14, stat: 15, subhead: 12, resultLabel: 10.9, figKind: 7.5, figDesc: 7.8, marker: 11 },
+  pt: { body: 10.6, small: 9.5, label: 10.4, sub: 14, head: 14, evalHead: 12, upHead: 15, tag: 8, box: 11, bizNo: 11, taskNo: 13, kpiName: 15, vs: 8.5, stat: 15, subhead: 12, resultLabel: 10.9, figKind: 7.5, figDesc: 7.8, marker: 11 },
   /** 화면 줄 높이(HWP 줄간격 lineSpacingPct의 근사 — 기준선 간격 16.8pt/10.6pt) */
   lineHeight: 1.52,
   /** 한글 줄간격(%) */
@@ -88,7 +94,7 @@ const A = { body: REPORT_FONTS.body.alias, dotum: REPORT_FONTS.dotum.alias, labe
 export const REPORT_CSS = `/* 따옴표(‘’“”)만 좁은 라틴 글꼴로 — 한글 글꼴의 전각 따옴표는 「’ 25년」처럼 벌어짐(2025 최종본은 좁은 따옴표) */
 @font-face{font-family:"KcaQuoteSerif";src:local("Georgia"),local("Times New Roman"),local("Noto Serif"),local("DejaVu Serif");unicode-range:U+2018-201F}
 @font-face{font-family:"KcaQuoteSans";src:local("Arial"),local("Helvetica Neue"),local("Helvetica"),local("Noto Sans"),local("DejaVu Sans");unicode-range:U+2018-201F}
-/* 글꼴 별칭: PC에 설치된 옛 KoPub(2.0)·맑은 고딕·HY헤드라인M·함초롬바탕을 굵기별로 이름(local)으로만 찾음 — 한글 파일과 같은 글꼴(report-fonts.ts) */
+/* 글꼴 별칭: PC에 설치된 옛 KoPub(2.0)·맑은 고딕·나눔스퀘어 Bold·ExtraBold·함초롬바탕을 굵기별로 이름(local)으로만 찾음 — 한글 파일과 같은 글꼴(report-fonts.ts) */
 ${fontFaceCss()}
 /* ───────────── 모든 규칙은 .kca-dg-doc 아래로 한정 ───────────── */
 .kca-dg-doc{
@@ -99,7 +105,7 @@ ${fontFaceCss()}
   --k-f-body:"KcaQuoteSerif","${A.body}","KoPubBatang","KoPub Batang","HCR Batang","Noto Serif KR",serif;
   --k-f-label:"KcaQuoteSans","${A.label}","맑은 고딕","Malgun Gothic","Noto Sans KR",sans-serif;
   --k-f-dotum:"KcaQuoteSans","${A.dotum}","KoPubDotum","KoPub Dotum","Noto Sans KR",sans-serif;
-  --k-f-head:"KcaQuoteSans","${A.head}","HY헤드라인M","H2hdrM","Noto Sans KR",sans-serif;
+  --k-f-head:"KcaQuoteSans","${A.head}","나눔스퀘어 Bold","NanumSquareB","Noto Sans KR",sans-serif;
   /* 크기: PDF 실측 pt 그대로 */
   --k-fs-body:${F.body}pt; --k-fs-small:${F.small}pt; --k-fs-label:${F.label}pt; --k-fs-sub:${F.sub}pt; --k-fs-head:${F.head}pt; --k-fs-tag:${F.tag}pt;
   --k-lh:${REPORT_STYLE.lineHeight};            /* HWP 줄간격 160%(기준선 간격 16.8pt/10.6pt) 근사 */
@@ -294,7 +300,7 @@ ${fontSpacingCss()}
 .kca-dg-doc .k-kpi-head{display:grid;grid-template-columns:1fr 43mm;gap:4mm;align-items:start}
 .kca-dg-doc .k-kpi-name{display:flex;align-items:center;border:var(--k-hair) solid var(--k-ink);border-left:5pt solid var(--k-g5);padding:3px 4px;min-height:13mm}
 .kca-dg-doc .k-kpi-name .lab{background:var(--k-g2);font:700 13.6pt/1.4 var(--k-f-dotum);padding:1px 8px;white-space:nowrap}
-.kca-dg-doc .k-kpi-name .nm{flex:1;text-align:center;font:900 16pt/1.3 var(--k-f-head);letter-spacing:var(--k-ls-head)}
+.kca-dg-doc .k-kpi-name .nm{flex:1;text-align:center;font:900 ${F.kpiName}pt/1.3 var(--k-f-head);letter-spacing:var(--k-ls-head)}
 .kca-dg-doc table.k-t{width:100%;border-collapse:collapse;font-size:10.6pt}
 .kca-dg-doc table.k-t th{background:var(--k-g2);font:700 10.4pt/1.45 var(--k-f-label);letter-spacing:var(--k-ls-label-t);padding:1px 3px;border-bottom:var(--k-hair) solid var(--k-g4);border-left:var(--k-hair) solid #fff}
 .kca-dg-doc table.k-t td{padding:1px 4px;border-bottom:var(--k-hair) solid var(--k-g4);border-left:var(--k-hair) solid var(--k-g3);text-align:center}
@@ -330,6 +336,8 @@ ${fontSpacingCss()}
 .kca-dg-doc .k-paper{background:#fff;padding:8mm 6mm;box-shadow:0 1px 3px rgba(0,0,0,.18);width:max-content;max-width:none}
 .kca-dg-doc .k-biz{display:inline-flex;align-items:center;gap:6px;margin:0 0 5px;font:400 var(--k-fs-head)/${LH.biz} var(--k-f-head);letter-spacing:var(--k-ls-head)}
 .kca-dg-doc .k-biz__no{background:var(--k-g2);border:var(--k-hair) solid var(--k-g4);padding:1px 8px;font-size:${F.bizNo}pt}
+/* 평가내용 띠(경영관리·지표 초안 — section-html mgBody·unit-parts-html): 2025 최종본 제목 13pt에 맞춰 대상사업 띠보다 작게(딱지는 같음) */
+.kca-dg-doc .k-biz--eval{font-size:${F.evalHead}pt}
 .kca-dg-doc .k-cards{display:grid;gap:3mm;margin-top:3px}
 .kca-dg-doc .k-card{border:var(--k-hair) solid var(--k-g4);display:flex;flex-direction:column;min-width:0}
 .kca-dg-doc .k-card__h{background:var(--k-g2);text-align:center;font:700 10.6pt/${LH.card} var(--k-f-dotum);letter-spacing:var(--k-ls-dotum);border-bottom:var(--k-hair) solid var(--k-g4);padding:0 4px}
@@ -346,6 +354,8 @@ ${fontSpacingCss()}
 /* 경영관리 블록 위 제목(REPORT_STYLE.titleMark — 프레임워크 「□ 소제목」 줄): 띠 없이 소제목 글꼴, 둘째 줄은 표지 뒤. .k-frame 안 p 여백 초기화보다 구체적으로(여백이 실제로 듦) */
 .kca-dg-doc .k-frame .k-dg-title--mg{font:700 ${F.subhead}pt/${LH.subhead} var(--k-f-dotum);letter-spacing:var(--k-ls-dotum);margin:${TM.beforePx}px 0 ${TM.afterPx}px;
   padding:0 0 0 ${TM.hangEm}em;text-indent:-${TM.hangEm}em;background:none}
+/* 머리·블록 제목은 뒤 내용과 한 쪽에(2026-12-02 — 쪽 끝 외톨이 제목): 화면 모양은 그대로, 쪽 나눔 문맥(인쇄·한글 내려받기 — 추출기가 break-after 계산값을 실어 변환기가 다음 문단과 함께)에서만 효과 */
+.kca-dg-doc .k-biz,.kca-dg-doc .k-task,.kca-dg-doc .k-sub,.kca-dg-doc .k-dg-title{page-break-after:avoid;break-after:avoid}
 /* v2: 기존·개선 열 균형, ✚ 잇기, 행 옆 막대, 인용 상자 1개, 사진 없는 우수사례, 3칸 추진성과 */
 /* 단계 결과 줄을 단계끼리 같은 높이에(subgrid) */
 .kca-dg-doc ol.k-proc{grid-template-rows:auto 1fr auto}
@@ -518,7 +528,7 @@ ${fontSpacingCss()}
 /* 수치 띠(stats)는 2026-10-28부터 추진성과 상자(.k-result)와 같은 모양 — 따로 둔 규칙 없음(section-html blocksBody statsBox) */
 /* 3단계 표현 보강(2026-09-27, 2025 119~126쪽): VS 대립 2칸 · Q&A 상자 · 수치 표 · 추진성과 막대·강조 띠 · 위첨자 비교 */
 .kca-dg-doc .k-cards--vs{display:grid;grid-template-columns:minmax(0,1fr) 9mm minmax(0,1fr);gap:0;margin-top:3px}
-.kca-dg-doc .k-vs{align-self:center;justify-self:center;width:8mm;height:8mm;border-radius:50%;background:var(--k-g5);color:#fff;display:flex;align-items:center;justify-content:center;font:900 9pt/${LH.vs} var(--k-f-head);letter-spacing:var(--k-ls-head)}
+.kca-dg-doc .k-vs{align-self:center;justify-self:center;width:8mm;height:8mm;border-radius:50%;background:var(--k-g5);color:#fff;display:flex;align-items:center;justify-content:center;font:900 ${F.vs}pt/${LH.vs} var(--k-f-head);letter-spacing:var(--k-ls-head)}
 .kca-dg-doc dl.k-qa{margin:3px 0 0;border:var(--k-hair) solid var(--k-g4);border-radius:3pt;padding:2px 6px 3px;display:grid;grid-template-columns:6mm minmax(0,1fr);row-gap:0}
 .kca-dg-doc .k-qa dt,.kca-dg-doc .k-qa dd{display:contents;margin:0}
 .kca-dg-doc .k-qa dt > span:last-child{font:700 10.6pt/${LH.qa} var(--k-f-dotum);letter-spacing:var(--k-ls-dotum);min-width:0}
@@ -574,7 +584,7 @@ ${fontSpacingCss()}
  * REPORT_CSS 뒤에 함께 둠. REPORT_CSS와 기존 렌더러 출력은 그대로(이 문자열을 따로 내보내 기존 바이트가 바뀌지 않게)
  */
 export const UNIT_PARTS_CSS = `
-.kca-dg-doc .k-up-ch{font:700 var(--k-fs-head)/1.3 var(--k-f-dotum);letter-spacing:var(--k-ls-dotum);margin:10px 0 5px;padding-bottom:2px;border-bottom:var(--k-thick) solid var(--k-g4)}
+.kca-dg-doc .k-up-ch{font:700 ${F.upHead}pt/1.3 var(--k-f-dotum);letter-spacing:var(--k-ls-dotum);margin:10px 0 5px;padding-bottom:2px;border-bottom:var(--k-thick) solid var(--k-g4)}
 .kca-dg-doc .k-up-ch:first-child{margin-top:0}
 .kca-dg-doc table.k-up{table-layout:fixed;margin:0 0 6px}
 .kca-dg-doc table.k-up th{text-align:center;vertical-align:middle}

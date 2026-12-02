@@ -1,6 +1,6 @@
 // 경평 초안 글꼴 — 화면(REPORT_CSS)과 한글 파일(section-hwpx.ts HWPX_FACES)이 같은 글꼴 이름을 이 표 한 곳에서 가져옵니다.
 // 기준: 2025 경영실적보고서 최종본 PDF·한컴 저장 틀(data/templates header.xml)의 글꼴 — 옛 KoPub(공식 「KoPub 2.0」,
-// https://www.kopus.org/biz-electronic-font2-2/ — KoPubWorld는 다른 판이라 쓰지 않음), 맑은 고딕(윈도), HY헤드라인M·함초롬바탕(한컴오피스).
+// https://www.kopus.org/biz-electronic-font2-2/ — KoPubWorld는 다른 판이라 쓰지 않음), 맑은 고딕(윈도), 함초롬바탕(한컴오피스), 제목은 나눔스퀘어 ExtraBold(네이버 나눔글꼴 — 2026-12-02 사용자 결정, HY헤드라인M에서 바꿈. report-harness 사본 R008·R027은 아직 HY헤드라인M이라 앱과 어긋남).
 // 글꼴 파일은 앱에 넣지 않고(금기 6, KoPub 약관상 서버 탑재·웹 임베딩은 별도 승인) PC에 설치된 글꼴을 local()로 이름만 찾습니다.
 //
 // 화면 자간 보정(--k-ls 등)은 KoPub이 없어 Noto로 그릴 때 KoPub 글자 폭을 흉내 내는 값입니다. 진짜 글꼴이 그려지면 보정이 걸리면 안 되므로
@@ -28,7 +28,8 @@ const kopub = (ko: string, en: string) =>
 
 /**
  * 글꼴 갈래 표. 굵기 범위: 본문·돋움 Light는 100~400(한글 파일의 굵지 않은 본문은 Light라 400 요청도 Light로), 굵게는 700~900.
- * 제목(HY헤드라인M)은 한 굵기(400)만 — 900 요청은 지금처럼 브라우저가 굵게 합성. 번호(함초롬바탕)는 보정이 없어 판단하지 않음(probe 없음)
+ * 제목(나눔스퀘어)은 두 굵기(2026-12-02): 100~600은 Bold(화면 400 — 대상사업·평가내용 띠·번호 칩), 700~900은 ExtraBold(화면 900 — 대주제 제목·KPI 이름·VS)라
+ * 900 요청도 합성 없이 진짜 ExtraBold. 굵기 값(OS/2)은 Bold 700·ExtraBold 800이지만 화면은 이 표의 범위로 고름. 번호(함초롬바탕)는 보정이 없어 판단하지 않음(probe 없음)
  */
 export const REPORT_FONTS = {
   body: { alias: "KcaBody", faces: kopub("바탕체", "Batang"), probe: [300, 700] },
@@ -41,7 +42,14 @@ export const REPORT_FONTS = {
     ],
     probe: [400, 700],
   },
-  head: { alias: "KcaHead", faces: [{ weight: [400, 400], names: ["HY헤드라인M", "H2hdrM"] }], probe: [400] },
+  head: {
+    alias: "KcaHead",
+    faces: [
+      { weight: [100, 600], names: ["나눔스퀘어 Bold", "NanumSquare Bold", "NanumSquareB"] },
+      { weight: [700, 900], names: ["나눔스퀘어 ExtraBold", "NanumSquare ExtraBold", "NanumSquareEB"] },
+    ],
+    probe: [400, 900],
+  },
   num: { alias: "KcaNum", faces: [{ weight: [400, 400], names: ["함초롬바탕", "HCRBatang", "HCR Batang"] }], probe: [] },
 } as const satisfies Record<string, ReportFontGroup>;
 export type ReportFontKey = keyof typeof REPORT_FONTS;
@@ -69,7 +77,8 @@ export function fontFaceCss(): string {
 /**
  * 자간 보정 변수: 표지가 없을 때 값(Noto로 KoPub·맑은 고딕 폭 흉내) · 갈래 표지가 있을 때 덮는 값(한글 파일 자간 0 — 0이 아니라 0em: calc()에서 길이와 더함).
  * 근거: 본문 KoPub바탕L 10.6pt 한글 실측 0.917em ÷ Noto 1.0em → −0.083em, 띄어쓰기 실측 0.26em 보정 +0.09em, KoPub돋움B 0.874em → −0.12em,
- * 맑은고딕B 0.958em → −0.04em. 제목(HY헤드라인M)과 라벨 글꼴의 표 머리·정의 띠·그림 설명은 −0.02em(한글 파일은 0)
+ * 맑은고딕B 0.958em → −0.04em. 제목(나눔스퀘어 Bold·ExtraBold)과 라벨 글꼴의 표 머리·정의 띠·그림 설명은 −0.02em(한글 파일은 0).
+ * 제목 −0.02em 근거(2026-12-02 크롬 실측, 실제 제목 3줄 한 글자 평균 폭): 나눔스퀘어 ExtraBold 0.761·0.726·0.678em ÷ Noto Sans KR 0.776·0.741·0.700em → 차 −0.015·−0.016·−0.021em(평균 −0.017em → 0.01 단위 −0.02em, 예전 값 그대로)
  */
 export const FONT_SPACING = {
   base: { "--k-ls": "-0.083em", "--k-ws": "0.09em", "--k-ls-dotum": "-0.12em", "--k-ls-label": "-0.04em", "--k-ls-label-t": "-0.02em", "--k-ls-head": "-0.02em" },

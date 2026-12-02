@@ -1,6 +1,6 @@
 // 빠진 글꼴 갈래 대응(2026-11-17) 테스트 — 합성 스냅숏만(기관 원문·실명 없음).
 // 지키는 것: 글꼴을 다 갖춘 표지(되돌리기 표 없음)는 옵션이 없을 때와 바이트까지 같음 ·
-// 빠진 갈래(맑은 고딕·HY헤드라인M)의 한 줄 딱지 칸은 글 폭 × 0.2만큼 넓히고 뒤 열을 밀어 표 폭은 그대로 ·
+// 빠진 갈래(맑은 고딕·나눔스퀘어 Bold·ExtraBold)의 한 줄 딱지 칸은 글 폭 × 0.2만큼 넓히고 뒤 열을 밀어 표 폭은 그대로 ·
 // 화면에서 여러 줄인 딱지 글·다른 갈래만 빠진 경우는 넓히지 않음 · 오른쪽 빈자리가 모자라면 그만큼만 · 한글 대체 글꼴(substFont)은 함초롬돋움
 
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ import type { LayoutSnapshot, Rect, SnapBox, SnapNode, SnapStyle, SnapText } fro
 const PAGE = REPORT_PAGE_MM;
 const hu = (v: number) => Math.round((v * 7200) / 25.4);
 const side = () => ({ w: 0, style: "none", color: "rgb(0, 0, 0)" });
-const HEAD = 'KcaQuoteSans, KcaHead, HY헤드라인M, H2hdrM, "Noto Sans KR", sans-serif';
+const HEAD = 'KcaQuoteSans, KcaHead, 나눔스퀘어 Bold, NanumSquareB, "Noto Sans KR", sans-serif';
 function style(o: Partial<SnapStyle> = {}): SnapStyle {
   return {
     display: "block",
@@ -82,7 +82,7 @@ test("글꼴을 다 갖춘 표지(되돌리기 표 없음)는 옵션이 없을 �
   assert.equal(row0(s).widths[0], hu(20));
 });
 
-test("HY헤드라인M이 빠지면 한 줄 딱지 칸을 글 폭 × 0.2만큼 넓히고 뒤 열을 밀어 표 폭은 그대로", () => {
+test("나눔스퀘어(제목)가 빠지면 한 줄 딱지 칸을 글 폭 × 0.2만큼 넓히고 뒤 열을 밀어 표 폭은 그대로", () => {
   const s = snap([chip(), title()]);
   const before = row0(s);
   const after = row0(s, HEAD_MISSING);
@@ -114,5 +114,17 @@ test("오른쪽 빈자리가 모자라면 그만큼만 넓힘(이름 칸의 빠�
 test("한글 대체 글꼴: 빠진 갈래 글꼴 이름에 substFont 함초롬돋움", async () => {
   const { bytes } = await snapshotToHwpx(snap([chip(), title()]), { lines: false, page: PAGE, spacingUndo: HEAD_MISSING });
   const header = await (await JSZip.loadAsync(bytes)).file("Contents/header.xml")!.async("string");
-  assert.match(header, /<hh:font id="\d+" face="HY헤드라인M" type="TTF" isEmbedded="0"><hh:substFont face="함초롬돋움"/);
+  assert.match(header, /<hh:font id="\d+" face="나눔스퀘어 Bold" type="TTF" isEmbedded="0"><hh:substFont face="함초롬돋움"/);
+});
+
+test("제목 두 굵기: 화면 400은 「나눔스퀘어 Bold」, 900은 「나눔스퀘어 ExtraBold」 — 어느 쪽도 굵게 속성을 겹치지 않음(2026-12-02)", async () => {
+  const header = async (w: number) => {
+    const { bytes } = await snapshotToHwpx(snap([box("span", rect(0, 0, 40, 6), [text("사업 이름", rect(0, 1, 30, 4))], { fontWeight: w })]), { lines: false, page: PAGE });
+    return (await JSZip.loadAsync(bytes)).file("Contents/header.xml")!.async("string");
+  };
+  const h400 = await header(400);
+  const h900 = await header(900);
+  assert.ok(h400.includes('face="나눔스퀘어 Bold"') && !h400.includes("나눔스퀘어 ExtraBold"));
+  assert.ok(h900.includes('face="나눔스퀘어 ExtraBold"') && !h900.includes('face="나눔스퀘어 Bold"'));
+  assert.ok(!h400.includes("<hh:bold") && !h900.includes("<hh:bold"), "굵게 속성 없음");
 });

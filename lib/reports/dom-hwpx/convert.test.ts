@@ -18,6 +18,8 @@
 // 글꼴 판정 기억(2026-11-17): 같은 style 아래 글 조각이 많아도 글꼴 목록은 style마다 한 번 — 글자 모양·근사 기록 횟수 그대로, 시간은 글 조각 수에 비례.
 // 쪽 나눔(2026-12-01 — 사업 조판 묶음): 맨 위 흐름의 break-before: page 상자 → 그 첫 문단에 쪽 나눔(맨 첫 문단·꾸민 상자 안·비강제 값은 아님) ·
 // 칸이 없거나 강제가 아니면 예전과 바이트까지 같음 · 고정 자료(예전 스냅숏)는 쪽 나눔 0.
+// 2026-12-02: break-after: avoid 상자의 맨 아래 띠 마지막 문단(표면 품은 문단) → keepWithNext(칸 없음·page는 예전 바이트) · 글 든 SVG → 칸 안 글 + 칸 바탕 그림 채우기 ·
+// 원·알약 모양 상자(decoImage) → 칸 바탕 그림 채우기(칠·테두리 없음, 근사 문구) · 딱지 빈칸(기하 — 안쪽·바깥, 공백으로 붙은 글·줄 바뀐 자리는 넣지 않음, 문단 끝·머리여도 남김).
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -210,7 +212,8 @@ test("칩: 테두리 있는 인라인 상자 → 글자 테두리/배경 · 배�
   const shadeRun = items.find((it) => it.text === "음영")!;
   assert.equal(input.doc.charPrs[shadeRun.charPr].shade, "#FFF1B8");
   assert.equal(input.doc.charPrs[shadeRun.charPr].borderFill, 0);
-  assert.equal(texts(input.paras[0]), "앞 글 칩 가운데 음영");
+  // 2026-12-02 딱지 빈칸(기하): 칩 글이 테두리 안쪽에서 0.74mm·6.7mm(≥ 0.2em) 떨어져 안쪽 빈칸 둘, 음영 상자 글 뒤 4mm 빈자리 → 안쪽 빈칸(늘 남김)
+  assert.equal(texts(input.paras[0]), "앞 글  칩  가운데 음영 ");
   assert.ok(approx.some((a) => a.kind.startsWith("화면 1px 선")));
 });
 
@@ -935,4 +938,157 @@ test("쪽 나눔 칸이 없거나 강제가 아니면(avoid) 예전과 바이트
     const { bytes } = await snapshotToHwpx(fx, opts);
     assert.doesNotMatch(await sectionXml(bytes), /<hp:p [^>]*pageBreak="1"/);
   }
+});
+
+
+// ───────── 2026-12-02: 다음 문단과 함께(A)·글 든 SVG 그림 바탕(B)·원·알약 모양 상자 그림 바탕(C)·딱지 빈칸(D)
+const keptOf = (input: ReturnType<typeof snapshotHwpxInput>["input"]) => input.paras.map((p) => input.doc.paraPrs[p.paraPr].keepWithNext);
+const DARK = "rgb(75, 76, 75)";
+
+test("다음 문단과 함께(break-after: avoid): 글 제목·꾸민 상자(표)·풀린 감싸개(맨 아래 띠만 — 띠가 표면 표를 품은 문단) → keepWithNext · 칸이 없거나 avoid가 아니면 예전과 바이트까지 같음", async () => {
+  const opts = { lines: false, page: PAGE };
+  const kids = (after?: string) => {
+    const st = after ? { breakAfter: after } : {};
+    return [
+      // 글 제목(글뿐인 상자 → 글 흐름)
+      box("p", rect(0, 0, 170, 6), [text("가. 제목", rect(0, 0.5, 30, 5))], st),
+      pLine(8, "본문 하나"),
+      // 꾸민 상자 제목(→ 1×1 표)
+      box("p", rect(0, 16, 170, 6), [text("띠 제목", rect(2, 16.5, 30, 5))], { bg: "rgb(215, 216, 215)", ...st }),
+      pLine(24, "본문 둘"),
+      // 꾸밈 없는 감싸개(풀림): 위 글 + 아래 줄(딱지 상자 + 글 — 한 띠, 열 나눔 표)
+      box(
+        "div",
+        rect(0, 32, 170, 16),
+        [
+          box("p", rect(0, 32, 170, 6), [text("위 글", rect(0, 32.5, 20, 5))]),
+          box("span", rect(0, 40, 20, 8), [text("평가내용", rect(2, 41, 16, 5))], { border: allBorder(0.3, DARK) }),
+          box("span", rect(22, 40, 148, 8), [text("머리 글", rect(22, 41, 30, 5))]),
+        ],
+        st,
+      ),
+      pLine(50, "본문 셋"),
+    ];
+  };
+  const kept = snapshotHwpxInput(snap(kids("avoid"), 60), opts);
+  const label = (p: Para) => texts(p) || tablesIn([p]).flatMap((t) => t.cells.flatMap((c) => c.paras.map(texts))).filter(Boolean).join("|");
+  assert.deepEqual(
+    kept.input.paras.map((p, i) => [label(p), keptOf(kept.input)[i]]),
+    [
+      ["가. 제목", true],
+      ["본문 하나", false],
+      ["띠 제목", true],
+      ["본문 둘", false],
+      ["위 글", false],
+      ["평가내용|머리 글", true],
+      ["본문 셋", false],
+    ],
+  );
+  const { bytes } = await snapshotToHwpx(snap(kids("avoid"), 60), opts);
+  const header = await (await JSZip.loadAsync(bytes)).file("Contents/header.xml")!.async("string");
+  assert.ok(/keepWithNext="1"/.test(header));
+  const v: any = await (validateHwpx as any)(Buffer.from(bytes));
+  assert.ok(v.ok, JSON.stringify(v.issues ?? v));
+  // 칸 없음 = 강제 쪽 나눔 값(옮기지 않음)과 같은 바이트, avoid면 달라짐(시험이 헛돌지 않음)
+  const plain = await snapshotToHwpx(snap(kids(), 60), opts);
+  const page = await snapshotToHwpx(snap(kids("page"), 60), opts);
+  assert.deepEqual(Buffer.from(page.bytes), Buffer.from(plain.bytes));
+  assert.notDeepEqual(Buffer.from(bytes), Buffer.from(plain.bytes));
+  assert.ok(!keptOf(snapshotHwpxInput(snap(kids(), 60), opts).input).some(Boolean));
+  for (const f of ["one-page.snapshot.json", "multi-page.snapshot.json"]) {
+    const raw = readFileSync(new URL(`./fixtures/${f}`, import.meta.url), "utf8");
+    assert.ok(!raw.includes("breakAfter") && !raw.includes("decoImage"), `${f}: 예전 스냅숏에는 새 칸이 없음`);
+    const fx = JSON.parse(raw) as LayoutSnapshot;
+    assert.equal(snapshotHwpxInput(fx, opts).input.doc.paraPrs.filter((p) => p.keepWithNext).length, 0);
+  }
+});
+
+// 1×1 투명 PNG(합성) — 그림 바탕 시험용
+const PNG1 = { png: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", w: 1, h: 1 };
+const svgText = (t: string, r: Rect) => box("text", r, [text(t, r)], { display: "inline" });
+
+test("글 든 SVG(그림 + 글 자식): 1×1 칸 안 글 + 칸 바탕 그림 채우기(TOTAL) · 그림만 있는 SVG는 그림 문단 · 글만 있는(예전) SVG는 바탕 그림 없이 예전 그대로 · validateHwpx 통과", async () => {
+  const opts = { lines: false, page: PAGE };
+  const chart = (image?: typeof PNG1) => box("svg", rect(10, 0, 60, 30), [svgText("1.54억원", rect(15, 5, 12, 4)), svgText("2.89억원", rect(45, 3, 12, 4))], { display: "block" }, { replaced: "svg", ...(image ? { image } : {}) });
+  const { input, stats, approx } = snapshotHwpxInput(snap([chart(PNG1), box("svg", rect(80, 0, 6, 18), [], {}, { replaced: "svg", image: PNG1 })], 40), opts);
+  const cells = cellsIn(input.paras);
+  const filled = cells.filter((c) => input.doc.borderFills[c.borderFill]?.fill?.image);
+  assert.equal(filled.length, 1, "글 든 SVG 칸 하나에 그림 채우기");
+  assert.equal(input.doc.borderFills[filled[0].borderFill]!.fill!.image!.mode, "TOTAL");
+  assert.equal(stats.imageFills, 1);
+  assert.equal(stats.pics, 1, "그림만 있는 SVG는 그림 개체");
+  assert.ok(allTexts(input.paras).join("").includes("1.54억원") && allTexts(input.paras).join("").includes("2.89억원"), "글은 글로 남음");
+  assert.equal(input.images.size, 1, "같은 PNG는 한 벌");
+  assert.ok(approx.some((a) => a.kind === "글 든 SVG → 도형 그림(칸 바탕) + 글"));
+  const { bytes } = await snapshotToHwpx(snap([chart(PNG1)], 40), opts);
+  const v: any = await (validateHwpx as any)(Buffer.from(bytes));
+  assert.ok(v.ok, JSON.stringify(v.issues ?? v));
+  // 예전 스냅숏(글 든 SVG에 그림 없음): 그림 채우기 없음 — 바이트는 예전 길 그대로
+  const old = snapshotHwpxInput(snap([chart()], 40), opts);
+  assert.equal(old.stats.imageFills, 0);
+  assert.ok(allTexts(old.input.paras).join("").includes("1.54억원"));
+});
+
+test("원·알약 모양 상자(decoImage): 칸 바탕 = 그 그림 채우기(칠·테두리 없음) + 안 글 · 근사 「원·알약 모양 상자 → 그림 바탕」(「둥근 모서리 → 직각」 아님) · 글 없는 점도 칸 · 칸 없으면 예전 그대로", async () => {
+  const opts = { lines: false, page: PAGE };
+  const vs = (deco?: typeof PNG1) => box("div", rect(80, 0, 8, 8), [text("VS", rect(82, 2, 4, 4))], { display: "flex", radius: "50%", bg: DARK, color: "rgb(255, 255, 255)" }, deco ? { decoImage: deco } : {});
+  const dot = (deco?: typeof PNG1) => box("span", rect(40, 20, 3.2, 3.2), [], { radius: "50%", bg: "rgb(255, 255, 255)", shadow: `${DARK} 0px 0px 0px 0.8px, rgb(255, 255, 255) 0px 0px 0px 3.4px inset` }, deco ? { decoImage: deco } : {});
+  const { input, stats, approx } = snapshotHwpxInput(snap([vs(PNG1), dot(PNG1)], 30), opts);
+  const cells = cellsIn(input.paras);
+  const filled = cells.filter((c) => input.doc.borderFills[c.borderFill]?.fill?.image);
+  assert.equal(filled.length, 2, "VS 원·연혁 점 모두 그림 채우기");
+  for (const c of filled) {
+    const bf = input.doc.borderFills[c.borderFill]!;
+    assert.equal(bf.fill!.color, null, "칠은 그림에 있음");
+    assert.deepEqual([bf.left.type, bf.right.type, bf.top.type, bf.bottom.type], ["NONE", "NONE", "NONE", "NONE"]);
+    assert.equal(bf.fill!.image!.mode, "TOTAL");
+  }
+  assert.equal(stats.imageFills, 2);
+  assert.ok(allTexts(input.paras).includes("VS"));
+  assert.ok(approx.some((a) => a.kind === "원·알약 모양 상자 → 그림 바탕"));
+  assert.ok(!approx.some((a) => a.kind === "둥근 모서리 → 직각"));
+  const { bytes } = await snapshotToHwpx(snap([vs(PNG1), dot(PNG1)], 30), opts);
+  const v: any = await (validateHwpx as any)(Buffer.from(bytes));
+  assert.ok(v.ok, JSON.stringify(v.issues ?? v));
+  // 예전 스냅숏(칸 없음): 채움색 칸·둥근 모서리 근사 그대로
+  const old = snapshotHwpxInput(snap([vs(), dot()], 30), opts);
+  assert.equal(old.stats.imageFills, 0);
+  assert.ok(old.approx.some((a) => a.kind === "둥근 모서리 → 직각"));
+});
+
+test("딱지 빈칸(기하): 안 여백 0인 가운데 맞춤 딱지 → 안쪽 빈칸(딱지 글자 모양) · 같은 줄 앞뒤 글과 0.2em 이상 떨어지면 둘레 글자 모양 빈칸 · 공백으로 붙은 글·줄이 바뀐 자리는 넣지 않음 · 문단 끝·머리여도 남김", () => {
+  const opts = { lines: false, page: PAGE };
+  // 둘레 10pt(0.2em ≈ 0.71mm), 딱지 8pt(0.2em ≈ 0.56mm): 딱지 6~12mm, 안 글 「1」 8~10mm, 뒤 글 13mm부터(1mm 떨어짐)
+  const tag = (x: number, y: number, t: string) => box("span", rect(x, y, 6, 4), [text(t, rect(x + 2, y, 2, 4))], { display: "inline-block", fontSize: 8, bg: "rgb(126, 127, 126)", color: "rgb(255, 255, 255)" });
+  const para = (y: number, nodes: SnapNode[]) => box("p", rect(0, y, 170, 6), nodes);
+  const a = para(0, [text("앞", rect(0, 0, 5, 4)), tag(6, 0, "1"), text("시책 시행", rect(13, 0, 20, 4))]);
+  // 글이 공백으로 붙어 있으면 바깥 빈칸 없음(낱말 공백이 그 몫)
+  const b = para(10, [text("앞 ", rect(0, 10, 5.5, 4)), tag(6, 10, "2"), text(" 뒤", rect(12.2, 10, 6, 4))]);
+  // 딱지 뒤 글이 다음 줄로 감김(세로가 다름) → 바깥 빈칸 없음, 딱지가 문단 머리 → 안쪽 빈칸 그대로 남김
+  const c = para(20, [tag(0, 20, "P"), { kind: "text", text: "다음 줄", frags: [{ at: 0, x: 0, y: 25, w: 10, h: 4 }] }]);
+  // 앞 의사요소 글이 공백으로 끝나는 딱지(「확인 」 표지): 안쪽 빈칸은 테두리 바로 안(의사요소 글 앞)에 하나만 — 두 칸이 되지 않게
+  const need = box("span", rect(0, 30, 30, 4), [text("’26.11 기준", rect(9, 30, 20, 4))], { display: "inline", fontSize: 10, bg: "rgb(255, 240, 150)", pad: [0, 0.79, 0, 0.79] });
+  need.before = { text: "확인 ", style: { ...need.style, display: "inline", bg: "rgba(0, 0, 0, 0)", pad: [0, 0, 0, 0] }, rect: null };
+  const d = para(30, [need, text(" 뒤", rect(30, 30, 5, 4))]);
+  const { input } = snapshotHwpxInput(snap([a, b, c, d], 40), opts);
+  const [pa, pb, pc, pd] = input.paras;
+  assert.equal(texts(pa), "앞  1  시책 시행");
+  assert.equal(texts(pb), "앞  2  뒤");
+  assert.equal(texts(pc), " P 다음 줄");
+  assert.equal(texts(pd), " 확인 ’26.11 기준  뒤");
+  // 글자 모양: 딱지 안 빈칸은 음영(딱지), 바깥 빈칸은 둘레 글(음영 없음)
+  const runs = pa.items.filter((it) => it.kind === "text") as Extract<Para["items"][number], { kind: "text" }>[];
+  const shadeOf = (i: number) => input.doc.charPrs[runs[i].charPr].shade;
+  assert.deepEqual(
+    runs.map((r, i) => [r.text, shadeOf(i)]),
+    [
+      ["앞", null],
+      [" ", null],
+      [" ", "#7E7F7E"],
+      ["1", "#7E7F7E"],
+      [" ", "#7E7F7E"],
+      [" ", null],
+      ["시책 시행", null],
+    ],
+  );
 });

@@ -24,7 +24,7 @@ const ROWS = [
   { key: "body", name: "KoPub바탕", use: "본문" },
   { key: "dotum", name: "KoPub돋움", use: "굵은 글·제목 일부" },
   { key: "label", name: "맑은 고딕", use: "표 머리·라벨" },
-  { key: "head", name: "HY헤드라인M", use: "제목" },
+  { key: "head", name: "나눔스퀘어 Bold·ExtraBold", use: "제목" },
 ] as const;
 
 /** 도움말 「이 PC 상태」: 글꼴 갈래마다 있음/없음 */

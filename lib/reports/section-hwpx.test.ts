@@ -339,8 +339,12 @@ test("같은 값은 모양 표에 한 번만(등록기) · 같은 spec → 같�
 // 주석·규칙 블록을 더함. 그 밖 규칙은 그대로 — 더한 블록을 뺀 글이 옛 고정값 b5dfe056…과 같음을 확인
 // 2026-11-10 새 도식 종류 2개(경평 초안 프레임워크 확장 계획 P5 — 행렬 table.k-mx·재편 매핑도 .k-remap)로(8e01d8e6… → 4118e33e…): 2단 라벨 흐름 표 ▼ 규칙 바로 뒤에
 // 빈 줄 + 주석·규칙 블록을 더함. 그 밖 규칙은 그대로 — 더한 블록을 뺀 글이 옛 고정값 8e01d8e6…과 같음을 확인
+// 2026-12-02 머리·블록 제목 break-after: avoid(한글 내려받기 쪽 끝 외톨이 제목 — 화면 모양 불변)로(4118e33e… → 566da391…): .k-dg-title--mg 규칙 바로 뒤에
+// 주석 한 줄 + 규칙 한 줄을 더함. 그 밖 규칙은 그대로 — 더한 두 줄을 뺀 글이 옛 고정값 4118e33e…과 같음을 확인
+// 2026-12-02 제목 글꼴 HY헤드라인M → 나눔스퀘어 ExtraBold(별칭 local 이름·--k-f-head 목록·글꼴 별칭 주석 글)로(566da391… → ac444036…): 이름 글만 바뀜 — 새 이름을 옛 이름으로 되돌린 글이 옛 고정값 566da391…과 같음을 확인
+// 2026-12-02 제목 글꼴 두 굵기(Bold·ExtraBold)·크기(대상사업·대주제 15 → 14, 딱지 12 → 11, 번호 14 → 13, KPI 이름 16 → 15, VS 9 → 8.5, 평가내용 띠 .k-biz--eval 12pt, .k-up-ch 15pt 그대로)로(ac444036… → 00847b4e…)
 test("화면 CSS(REPORT_CSS) 고정 — 화면·한글 공용 값(REPORT_STYLE)을 바꾸면 이 값도 바뀜", () => {
-  assert.equal(createHash("sha256").update(REPORT_CSS).digest("hex"), "4118e33ed90d9400154a8cedfb530ec9dffb2f5aae46d46377e96ec36aab17d2");
+  assert.equal(createHash("sha256").update(REPORT_CSS).digest("hex"), "00847b4e86d63b0d25bca68512203d9d30687e2f04e0d99c5d0705651e638dac");
 });
 
 test("칸 사이 기호 칸(REPORT_STYLE.join.gapMm 3.5mm)·좁은 칸 안 여백(boxPadX 3px): 화면 HTML·CSS·판면 어림(slotOf)·한글 양식이 같은 값", () => {

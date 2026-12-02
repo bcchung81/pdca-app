@@ -53,7 +53,7 @@ const PAGE: PageDef = {
 const BODY_W = mm(PAGE_MM.width);
 
 /**
- * 글꼴 이름(한글이 쓰는 이름 — data/templates의 한컴 저장본 header.xml에 「KoPub바탕체 Light」「KoPub돋움체 Bold」「맑은 고딕」「HY헤드라인M」이 이 이름으로 적힘.
+ * 글꼴 이름(한글이 쓰는 이름 — data/templates의 한컴 저장본 header.xml에 「KoPub바탕체 Light」「KoPub돋움체 Bold」「맑은 고딕」이 이 이름으로 적힘(제목 「나눔스퀘어 Bold·ExtraBold」는 2026-12-02 바꾼 이름이라 틀에 없음 — 한글이 글꼴 목록에서 찾고 없으면 substFont).
  * 「KoPub바탕체 Bold」는 같은 이름 짜임으로 적은 것 — 한글에서 확인 필요). 글꼴 파일은 넣지 않음(금기 6). 대체 글꼴은 함초롬바탕·함초롬돋움.
  * 이름은 화면 CSS 별칭과 같은 표(report-fonts.ts REPORT_FONTS)에서 굵기로 가져옴 — 굵지 않은 본문은 Light(300), 굵게는 Bold(700)
  */
@@ -63,10 +63,11 @@ export const HWPX_FACES = {
   dotumB: fontName("dotum", 700),
   label: fontName("label", 400),
   head: fontName("head", 400),
+  headX: fontName("head", 900),
   num: fontName("num", 400),
 } as const;
 type Face = keyof typeof HWPX_FACES;
-const FACE_ALT: Record<Face, string | null> = { body: "함초롬바탕", bodyB: "함초롬바탕", dotumB: "함초롬돋움", label: "함초롬돋움", head: "함초롬돋움", num: null };
+const FACE_ALT: Record<Face, string | null> = { body: "함초롬바탕", bodyB: "함초롬바탕", dotumB: "함초롬돋움", label: "함초롬돋움", head: "함초롬돋움", headX: "함초롬돋움", num: null };
 
 const ST = REPORT_STYLE;
 const G = ST.gray;
@@ -574,7 +575,7 @@ class SectionWriter extends Writer {
           // VS 대립 2칸: 가운데 9mm에 VS 원(진회색 바탕 흰 글자)
           const t = this.cardColumns(cells, w, 9, "", head);
           const mid = t.cells.find((c) => c.col === 1);
-          if (mid) mid.paras = [this.para({ align: "CENTER", line: pct(LH.vs) }, [this.run("VS", { face: "head", pt: 9, color: WHITE, shade: G.g5 })], BODY)];
+          if (mid) mid.paras = [this.para({ align: "CENTER", line: pct(LH.vs) }, [this.run("VS", { face: "headX", pt: F.vs, color: WHITE, shade: G.g5 })], BODY)];
           return [...title, this.host(t, px(3))];
         }
         const join = b.variant === "plus" ? "✚" : b.variant === "arrow" ? "▶" : "";
@@ -1495,12 +1496,13 @@ class SectionWriter extends Writer {
 
   /** 머리: 대상사업 상자 · 실행과제 띠(번호 칩·BP) · 소항목(가. [칩] 제목 + 마커) */
   heads(spec: ReportSectionSpec): Para[] {
+    // 제목은 두 굵기(2026-12-02): 띠·번호 칩은 화면 400 → 나눔스퀘어 Bold(head), 대주제 제목 글은 화면 900 → ExtraBold(headX) — 같은 글꼴에서 굵게 속성을 겹치지 않음
     const H15: CS = { face: "head", pt: F.head };
     const biz = this.para({ align: "LEFT", after: px(5), line: pct(LH.biz) }, [this.run(` 대상사업${spec.business.no} `, { face: "head", pt: F.bizNo, box: all(HAIR, G.g2) }), this.run("  ", H15), this.run(flat(spec.business.name), H15)], H15);
     const marker = (m: string) => (MARKER_STYLE[m] ? [this.run(" ", HEAD), this.run(` ${m} `, MARKER_STYLE[m])] : []);
     const task = this.para(
       { align: "LEFT", after: px(4), line: pct(LH.task), box: { fill: G.g1 } },
-      [this.run(` ${flat(spec.task.no)} `, { face: "head", pt: F.taskNo, color: WHITE, shade: G.g4 }), this.run("  ", H15), this.run(flat(spec.task.title), H15), ...(spec.task.bp ? marker("BP") : [])],
+      [this.run(` ${flat(spec.task.no)} `, { face: "head", pt: F.taskNo, color: WHITE, shade: G.g4 }), this.run("  ", H15), this.run(flat(spec.task.title), { face: "headX", pt: F.head }), ...(spec.task.bp ? marker("BP") : [])],
       H15,
     );
     const S14: CS = { face: "dotumB", pt: F.sub };

@@ -8,6 +8,11 @@
 //  · SVG(글 요소가 없는 것 — 화살표·중괄호 등)는 브라우저가 그린 PNG를 함께 담음: 계산된 SVG 칠·선 스타일을 복제본에 적어 직렬화 → Image(data URL) → canvas.
 //    밖의 <defs>를 가리키는 url(#…)·<use>는 그 요소를 복제본 <defs>에 옮겨 담고, 요소 자신의 CSS 변형(뒤집기·회전)은 canvas 변환으로 옮김.
 //    그림을 기다려야 해서 함수는 Promise를 돌려줌. SVG 안 글은 글로 옮기려고 그리지 않음(그림 안 글은 웹 글꼴을 못 씀)
+//    — 2026-12-02: 글 든 SVG(막대그래프 등)도 복제본의 <text>를 지우고 도형만 그림(예전엔 그림이 없어 막대·축선이 사라지고 숫자만 남음). 글은 지금처럼 자식으로
+//  · 원·알약 모양 상자(2026-12-02 — decoImage): 인라인이 아니고 모든 모서리 반지름이 짧은 변의 절반 이상(px·% — %는 가로 폭·세로 높이 기준)이며
+//    보이는 바탕색·테두리·그림자 고리(오프셋·흐림 0, 번지기만)가 있으면 그 꾸밈만 SVG <path>로 그려 PNG로 담음(한글 표 칸은 둥글게 못 그림).
+//    바깥 고리는 상자 안쪽으로 들여 그림(상자 크기 그대로), 글은 그리지 않음, 그라데이션 바탕이면 그리지 않음
+//  · 쪽 나눔 뜻(2026-12-02): break-after가 auto가 아니면 계산값을 실음(avoid — 쪽 끝 외톨이 제목 방지)
 //  · <img>는 그림 주소(currentSrc)와 조상의 넘침 자르기(overflow가 visible이 아닌 조상의 안쪽 상자)로 보이는 부분만 담음 — 바이트는 싣지 않음
 //    (서버가 허용한 주소만 저장소에서 받음 — pictures.ts). 배경 그림 주소는 계산된 background-image 값(url(…))에 그대로 있음
 
@@ -68,6 +73,8 @@ export async function extractLayout(frame: Element): Promise<LayoutSnapshot> {
       wordBreak: cs.wordBreak,
       // 쪽 나눔(2026-12-01): auto(거의 모든 요소)는 싣지 않음 — 이 칸을 쓰지 않는 사본의 스냅숏은 예전과 같음
       ...(cs.breakBefore && cs.breakBefore !== "auto" ? { breakBefore: cs.breakBefore } : {}),
+      // 2026-12-02: break-after도 같은 방식(avoid면 변환기가 다음 문단과 함께)
+      ...(cs.breakAfter && cs.breakAfter !== "auto" ? { breakAfter: cs.breakAfter } : {}),
     };
   };
 
@@ -166,22 +173,8 @@ export async function extractLayout(frame: Element): Promise<LayoutSnapshot> {
       todo.push(...ids(c));
     }
   };
-  /** SVG 요소 → PNG(화면에 그려진 상자 크기 그대로). 못 그리면 null */
-  const rasterSvg = async (svg: Element): Promise<SnapImage | null> => {
-    const b = svg.getBoundingClientRect();
-    const bw = b.width / scale;
-    const bh = b.height / scale;
-    if (bw < 0.5 || bh < 0.5) return null;
-    const cs = win.getComputedStyle(svg);
-    // 변형 전 CSS 크기(변형이 없으면 상자 크기와 같음)
-    const cw = parseFloat(cs.width) || bw;
-    const ch = parseFloat(cs.height) || bh;
-    const clone = svg.cloneNode(true) as Element;
-    inlineSvgStyle(svg, clone);
-    pullRefs(clone);
-    clone.setAttribute("width", String(cw));
-    clone.setAttribute("height", String(ch));
-    const xml = new XMLSerializer().serializeToString(clone);
+  /** SVG 글 → PNG: CSS px bw×bh 상자를 PNG_SCALE 배율로. place가 그림을 놓음(없으면 상자에 그대로). 못 그리면 null */
+  const pngOf = async (xml: string, bw: number, bh: number, place?: (ctx: CanvasRenderingContext2D, img: HTMLImageElement) => void): Promise<SnapImage | null> => {
     const img = new Image();
     const ok = await new Promise<boolean>((res) => {
       img.onload = () => res(true);
@@ -194,15 +187,9 @@ export async function extractLayout(frame: Element): Promise<LayoutSnapshot> {
     canvas.height = Math.max(1, Math.round(bh * PNG_SCALE));
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
-    // 상자 가운데에 놓고 요소 자신의 2차원 변형(뒤집기·회전·기울임)만 걸음 — 변형된 사각형의 둘레 상자는 변형된 가운데를 중심으로 함
     ctx.setTransform(PNG_SCALE, 0, 0, PNG_SCALE, 0, 0);
-    ctx.translate(bw / 2, bh / 2);
-    const m = /^matrix\(([^)]*)\)$/.exec(cs.transform);
-    if (m) {
-      const [a, bb, c, d] = m[1].split(",").map(Number);
-      ctx.transform(a, bb, c, d, 0, 0);
-    }
-    ctx.drawImage(img, -cw / 2, -ch / 2, cw, ch);
+    if (place) place(ctx, img);
+    else ctx.drawImage(img, 0, 0, bw, bh);
     try {
       const url = canvas.toDataURL("image/png");
       return { png: url.slice(url.indexOf(",") + 1), w: canvas.width, h: canvas.height };
@@ -210,7 +197,114 @@ export async function extractLayout(frame: Element): Promise<LayoutSnapshot> {
       return null;
     }
   };
-  const rasterJobs: { el: Element; out: SnapBox }[] = [];
+  /** SVG 요소 → PNG(화면에 그려진 상자 크기 그대로). dropText면 복제본의 글 요소(<text>)를 지우고 도형만(글은 따로 글로 옮김). 못 그리면 null */
+  const rasterSvg = async (svg: Element, dropText: boolean): Promise<SnapImage | null> => {
+    const b = svg.getBoundingClientRect();
+    const bw = b.width / scale;
+    const bh = b.height / scale;
+    if (bw < 0.5 || bh < 0.5) return null;
+    const cs = win.getComputedStyle(svg);
+    // 변형 전 CSS 크기(변형이 없으면 상자 크기와 같음)
+    const cw = parseFloat(cs.width) || bw;
+    const ch = parseFloat(cs.height) || bh;
+    const clone = svg.cloneNode(true) as Element;
+    // 스타일 옮기기는 원본과 복제본의 요소 차례가 같아야 하므로 글 요소는 그 뒤에 지움
+    inlineSvgStyle(svg, clone);
+    if (dropText) for (const t of Array.from(clone.querySelectorAll("text"))) t.remove();
+    pullRefs(clone);
+    clone.setAttribute("width", String(cw));
+    clone.setAttribute("height", String(ch));
+    const xml = new XMLSerializer().serializeToString(clone);
+    const m = /^matrix\(([^)]*)\)$/.exec(cs.transform);
+    return pngOf(xml, bw, bh, (ctx, img) => {
+      // 상자 가운데에 놓고 요소 자신의 2차원 변형(뒤집기·회전·기울임)만 걸음 — 변형된 사각형의 둘레 상자는 변형된 가운데를 중심으로 함
+      ctx.translate(bw / 2, bh / 2);
+      if (m) {
+        const [a, bb, c, d] = m[1].split(",").map(Number);
+        ctx.transform(a, bb, c, d, 0, 0);
+      }
+      ctx.drawImage(img, -cw / 2, -ch / 2, cw, ch);
+    });
+  };
+  const rasterJobs: { el: Element; out: SnapBox; dropText: boolean }[] = [];
+
+  // ── 원·알약 모양 상자의 꾸밈 → PNG(2026-12-02)
+  /** 계산값 색이 투명인가 */
+  const clearColor = (c: string) => !c || c === "transparent" || /^rgba\([^)]*,\s*0\)$/.test(c.trim());
+  /** box-shadow 계산값의 그림자 고리 층(오프셋·흐림 0, 번지기 양수 — 변환기 shadowRing과 같은 뜻): 색·번지기(CSS px)·안쪽 여부. 다른 층(진짜 그림자)은 그리지 않음 */
+  const ringsOf = (shadow: string): { color: string; s: number; inset: boolean }[] => {
+    if (!shadow || shadow === "none") return [];
+    const layers: string[] = [];
+    let depth = 0;
+    let cur = "";
+    for (const ch of shadow) {
+      if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+      if (ch === "," && depth === 0) {
+        layers.push(cur.trim());
+        cur = "";
+      } else cur += ch;
+    }
+    layers.push(cur.trim());
+    const out: { color: string; s: number; inset: boolean }[] = [];
+    for (const l of layers) {
+      const m = /^(rgba?\([^)]*\)|#[0-9a-fA-F]{3,8})\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+([\d.]+)px\s+([\d.]+)px(\s+inset)?$/.exec(l);
+      if (m && Number(m[2]) === 0 && Number(m[3]) === 0 && Number(m[4]) === 0 && Number(m[5]) > 0 && !clearColor(m[1])) out.push({ color: m[1], s: Number(m[5]), inset: !!m[6] });
+    }
+    return out;
+  };
+  /**
+   * 원·알약 모양 상자의 꾸밈만 그린 SVG 글(CSS px w×h) — 아니면 null. 모든 모서리 반지름(가로·세로)이 짧은 변의 절반 이상이어야 함(반지름은 CSS 줄이기 규칙대로 맞춤).
+   * 그리는 차례(아래부터): 바깥 고리(상자 안쪽으로 들여 — 바깥 고리 중 가장 두꺼운 것만큼 안쪽이 상자 자리) → 바탕색 → 안쪽 고리 → 테두리(가장 굵은 변의 굵기·첫 변의 색)
+   */
+  const decoSvg = (cs: CSSStyleDeclaration, w: number, h: number): string | null => {
+    if (cs.display.startsWith("inline") || cs.display === "contents" || w < 0.5 || h < 0.5) return null;
+    if (cs.backgroundImage && cs.backgroundImage !== "none") return null;
+    const half = Math.min(w, h) / 2;
+    const corner = (v: string): [number, number] => {
+      const p = v.trim().split(/\s+/);
+      const len = (s: string, ref: number) => (s.endsWith("%") ? (parseFloat(s) / 100) * ref : parseFloat(s) || 0);
+      return [len(p[0] ?? "0", w), len(p[1] ?? p[0] ?? "0", h)];
+    };
+    const [tl, tr, br, bl] = [cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomRightRadius, cs.borderBottomLeftRadius].map(corner);
+    if (![tl, tr, br, bl].every(([x, y]) => x >= half * 0.99 && y >= half * 0.99)) return null;
+    const f = Math.min(1, w / (tl[0] + tr[0]), w / (bl[0] + br[0]), h / (tl[1] + bl[1]), h / (tr[1] + br[1]));
+    const rx = Math.min(w / 2, tl[0] * f);
+    const ry = Math.min(h / 2, tl[1] * f);
+    const rings = ringsOf(cs.boxShadow);
+    const sides = ["top", "right", "bottom", "left"]
+      .map((s) => ({ w: parseFloat(cs.getPropertyValue(`border-${s}-width`)) || 0, style: cs.getPropertyValue(`border-${s}-style`), color: cs.getPropertyValue(`border-${s}-color`) }))
+      .filter((s) => s.w > 0 && s.style !== "none" && s.style !== "hidden" && !clearColor(s.color));
+    const bg = clearColor(cs.backgroundColor) ? null : cs.backgroundColor;
+    if (!bg && !sides.length && !rings.length) return null;
+    const o = Math.max(0, ...rings.filter((r) => !r.inset).map((r) => r.s));
+    const r0x = Math.min(w / 2, rx + o);
+    const r0y = Math.min(h / 2, ry + o);
+    /** 바깥 모양에서 d만큼 들인 둥근 사각형 경로(빈 모양이면 빈 글) */
+    const rr = (d: number): string => {
+      const x0 = d;
+      const y0 = d;
+      const x1 = w - d;
+      const y1 = h - d;
+      if (x1 - x0 <= 0.001 || y1 - y0 <= 0.001) return "";
+      const a = Math.min(Math.max(0, r0x - d), (x1 - x0) / 2);
+      const b = Math.min(Math.max(0, r0y - d), (y1 - y0) / 2);
+      return `M${x0 + a} ${y0}H${x1 - a}A${a} ${b} 0 0 1 ${x1} ${y0 + b}V${y1 - b}A${a} ${b} 0 0 1 ${x1 - a} ${y1}H${x0 + a}A${a} ${b} 0 0 1 ${x0} ${y1 - b}V${y0 + b}A${a} ${b} 0 0 1 ${x0 + a} ${y0}Z`;
+    };
+    /** d0에서 d1까지 들인 띠(d1 모양이 비면 d0 모양 전체) */
+    const band = (d0: number, d1: number, color: string) => {
+      const outer = rr(d0);
+      return outer ? `<path fill-rule="evenodd" fill="${color.replace(/"/g, "")}" d="${outer}${rr(d1)}"/>` : "";
+    };
+    const bw = sides.length ? Math.max(...sides.map((s) => s.w)) : 0;
+    let body = "";
+    for (const r of [...rings].reverse()) if (!r.inset) body += band(o - r.s, o, r.color);
+    if (bg) body += band(o, w + h, bg);
+    for (const r of [...rings].reverse()) if (r.inset) body += band(o + bw, o + bw + r.s, r.color);
+    if (bw) body += band(o, o + bw, sides[0].color);
+    return `<svg xmlns="${SVG_NS}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${body}</svg>`;
+  };
+  const decoJobs: { xml: string; w: number; h: number; out: SnapBox }[] = [];
 
   /** 그림 주소 길이 상한(pictures.ts PICTURE_URL_MAX와 같은 값 — 이 함수는 바깥 이름을 못 씀) */
   const URL_MAX = 4096;
@@ -323,12 +417,18 @@ export async function extractLayout(frame: Element): Promise<LayoutSnapshot> {
           const rr = rectOf(te.getBoundingClientRect());
           out.children.push({ kind: "box", tag: "text", rect: rr, style: styleOf(win.getComputedStyle(te)), children: [{ kind: "text", text: s, frags: [{ at: 0, ...rr }] }] });
         }
-      if (tag === "svg" && !out.children.length) rasterJobs.push({ el, out });
+      // 글 든 SVG도 도형은 그림으로(글 요소는 지우고 — 2026-12-02)
+      if (tag === "svg") rasterJobs.push({ el, out, dropText: out.children.length > 0 });
       if (tag === "img") {
         const src = sourceOf(el);
         if (src) out.src = src;
       }
       return out;
+    }
+    if (cs.display !== "contents") {
+      const r = el.getBoundingClientRect();
+      const xml = decoSvg(cs, r.width / scale, r.height / scale);
+      if (xml) decoJobs.push({ xml, w: r.width / scale, h: r.height / scale, out });
     }
     const before = pseudo(el, "::before");
     const after = pseudo(el, "::after");
@@ -358,11 +458,15 @@ export async function extractLayout(frame: Element): Promise<LayoutSnapshot> {
   };
 
   const root = box(frame) as SnapBox;
-  await Promise.all(
-    rasterJobs.map(async (j) => {
-      const im = await rasterSvg(j.el);
+  await Promise.all([
+    ...rasterJobs.map(async (j) => {
+      const im = await rasterSvg(j.el, j.dropText);
       if (im) j.out.image = im;
     }),
-  );
+    ...decoJobs.map(async (j) => {
+      const im = await pngOf(j.xml, j.w, j.h);
+      if (im) j.out.decoImage = im;
+    }),
+  ]);
   return { version: 1, frame: { w: mmOf(fr.width), h: mmOf(fr.height) }, root };
 }

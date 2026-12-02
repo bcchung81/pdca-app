@@ -273,7 +273,8 @@ test("shapeDelta: 주요사업은 판면 어림(예산 = 모듈 × 255mm), delta
   assert.equal(same.delta, 0);
   assert.equal(same.budget, 255);
   assert.equal(same.before, draftHeight(spec).total);
-  const steps = checkBlock(cards, stepsOut, line, yes, BIZ);
+  // 높이 어림은 정수 mm로 반올림해 두 모양의 차이가 1mm 안이면 같아 보일 수 있음(2026-12-02 머리 높이가 줄며 실제로 같아짐) — 칸 글이 더 긴 모양으로 비교
+  const steps = checkBlock(cards, outBlock({ ...stepsOut, cells: stepsOut.cells.map((c) => ({ ...c, bullets: [...c.bullets, "현장 의견을 모아 제도에 반영한 결과 120건 가운데 87건을 개선"] })) }), line, yes, BIZ);
   assert.ok(steps.ok);
   if (!steps.ok) return;
   const d = shapeDelta(spec, 1, steps.block);

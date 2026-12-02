@@ -2,7 +2,8 @@
 // 추출기(extract.ts — 브라우저 DOM API만)가 만들고, 변환기(convert.ts — 입출력 없는 순수 함수)가 한글 모델로 옮깁니다. 입출력 없는 자료형만 둡니다.
 //  · 길이: mm(본문 틀 왼쪽 위가 원점, 화면 확대·축소를 걷은 값) · 글자 크기·자간·줄 높이: pt
 //  · 색·테두리 종류·표시 방식 같은 CSS 값은 브라우저 계산값 문자열 그대로(해석은 변환기가 함)
-//  · SVG는 브라우저가 그린 PNG(base64)를 함께 담음(추출기가 SVG 직렬화 → Image → canvas로 그림)
+//  · SVG는 브라우저가 그린 PNG(base64)를 함께 담음(추출기가 SVG 직렬화 → Image → canvas로 그림 — 2026-12-02부터 글 든 SVG도 글 요소를 뺀 도형만 그림)
+//  · 원·알약 모양 상자(모든 모서리 반지름 ≥ 짧은 변의 절반, 인라인 아님)는 꾸밈(바탕·테두리·그림자 고리)만 그린 PNG를 함께 담음(decoImage — 2026-12-02)
 //  · <img>는 그림 주소(currentSrc)와 보이는 자리(조상이 잘라 낸 부분)만 담고 바이트는 싣지 않음 — 배경 그림 주소는 style.bgImage의 url(…)에 그대로.
 //    바이트는 서버가 허용한 주소만 저장소에서 받음(pictures.ts)
 //  · 블록 종류·화면 클래스 이름은 담지 않음 — 변환기는 기하와 계산된 CSS만 봄
@@ -73,6 +74,8 @@ export interface SnapStyle {
   wordBreak: string;
   /** break-before 계산값 — auto가 아닐 때만 실음(page면 변환기가 그 상자 첫 문단에 쪽 나눔 — 2026-12-01 사업 조판). 예전 스냅숏에는 없음 */
   breakBefore?: string;
+  /** break-after 계산값 — auto가 아닐 때만 실음(avoid면 변환기가 그 상자 마지막 문단을 다음 문단과 함께 — 2026-12-02 쪽 끝 외톨이 제목). 예전 스냅숏에는 없음 */
+  breakAfter?: string;
 }
 
 /** 글 조각의 한 줄 부분: 글(접은 글) 안 시작 글자 위치 at과 그 줄 부분의 상자(mm) */
@@ -103,7 +106,7 @@ export interface SnapPseudo {
   rect: Rect | null;
 }
 
-/** 대체 대상을 브라우저가 그린 그림(PNG) — 지금은 SVG만(글 요소가 없는 것) */
+/** 브라우저가 그린 그림(PNG) — SVG(글 요소는 빼고 그린 도형)·원·알약 모양 상자의 꾸밈 */
 export interface SnapImage {
   /** PNG 바이트의 base64 */
   png: string;
@@ -134,8 +137,13 @@ export interface SnapBox {
   after?: SnapPseudo;
   /** 대체 대상이면 그 종류(자식은 SVG 안 글 요소만) */
   replaced?: SnapReplaced;
-  /** 대체 대상을 그린 그림(그리지 못했으면 없음) */
+  /** 대체 대상을 그린 그림(그리지 못했으면 없음). 글 든 SVG는 글 요소를 뺀 도형만(글은 자식으로 — 2026-12-02, 예전 스냅숏엔 글 든 SVG의 그림이 없음) */
   image?: SnapImage;
+  /**
+   * 원·알약 모양 상자의 꾸밈 그림(2026-12-02): 인라인이 아니고 모든 모서리 반지름이 짧은 변의 절반 이상인 상자의 바탕색·테두리·그림자 고리(오프셋·흐림 0, 번지기만 —
+   * 바깥 고리는 상자 안쪽으로 들여 그림)만 상자 크기로 그린 PNG. 글(내용)은 그리지 않음. 그라데이션 바탕이면 없음. 예전 스냅숏에는 없음
+   */
+  decoImage?: SnapImage;
   /** <img>의 그림 주소·보이는 부분(주소가 너무 길면 없음) */
   src?: SnapSource;
   children: SnapNode[];

@@ -203,7 +203,7 @@ test("쪽 나눔(2025 관행): 같은 실행과제 0.5쪽 두 자리 = 한 쪽 �
 
 test("쪽 나눔 한도: 판면을 PAGE_TOLERANCE_MM(102%) 안에서 넘치면 그 쪽에 두고 넘침(mm), 한도를 넘으면 다음 쪽", () => {
   assert.ok(Math.abs(PAGE_TOLERANCE_MM - H * 0.02) < 0.01);
-  // 130mm(머리 all) + (140 − 14.1mm, 머리 sub) = 255.9mm → 한 쪽, 0.9mm 넘침
+  // 130mm(머리 all) + (140 − 13.2mm, 머리 sub) = 256.8mm → 한 쪽, 1.8mm 넘침
   const t = layoutBusiness([mkItem("2-가", "A", "2", 0.5, mkSpec("2-가", { total: 130 })), mkItem("2-나", "A", "2", 0.5, mkSpec("2-나", { total: 140 }))]);
   assert.equal(t.pages.length, 1);
   assert.equal(t.sections[1].height, round1(140 - headCut("sub")));
@@ -252,8 +252,8 @@ test("배정 대비: 조판 높이가 배정 × 102% 넘으면 over(조각에도
   assert.equal(l.sections[0].fit, "over");
   assert.equal(l.sections[0].delta, 300 - H);
   assert.ok(l.pages[0].pieces[0].over);
-  assert.equal(l.sections[1].fit, "under", "머리 sub로 14.1mm 빠져 113.4mm = 89%");
-  assert.equal(l.sections[2].fit, "ok", "머리 task로 6.9mm 빠져 123.1mm = 97%");
+  assert.equal(l.sections[1].fit, "under", "머리 sub로 13.2mm 빠져 114.3mm = 90%");
+  assert.equal(l.sections[2].fit, "ok", "머리 task로 6.4mm 빠져 123.6mm = 97%");
 });
 
 test("예산: 조판 쪽 수·배정 합을 15±1쪽과 견줌(16쪽 맞음·13쪽 모자람), 뺀 과제는 셈하지 않음", () => {
@@ -371,14 +371,14 @@ test("경영관리 조판: 평가내용이 바뀌면 새 쪽, 같은 평가내�
   assert.deepEqual(layoutBusiness(items).sections.map((s) => s.head), ["all", "sub", "all"]);
 });
 
-test("경영관리 조판 높이: 블록 어림 − 주요사업식 머리 + 절 머리, 앞 과제와 같은 평가내용이면 평가내용 상자(6.9mm), 같은 대주제면 대주제 띠(7.2mm)도 뺌", () => {
+test("경영관리 조판 높이: 블록 어림 − 주요사업식 머리 + 절 머리, 앞 과제와 같은 평가내용이면 평가내용 상자(6.1mm), 같은 대주제면 대주제 띠(6.8mm)도 뺌", () => {
   const a = mgSpec([[1, 1, "가"]]);
   const b = mgSpec([[1, 1, "나"]]);
   const lay = layoutBusiness([mgItem("a", 0, "평가내용 1. x", a), mgItem("b", 1, "평가내용 1. x", b)], { mg: { budget: 2 } });
   assert.deepEqual(lay.sections[1].mgCont, { eval: true, theme: true });
   assert.equal(lay.sections[1].head, "sub");
   const full = lay.sections[0].height;
-  assert.ok(Math.abs(full - lay.sections[1].height - (HEAD_PART_MM.biz + HEAD_PART_MM.task)) < 0.15, `${full} vs ${lay.sections[1].height}`);
+  assert.ok(Math.abs(full - lay.sections[1].height - (HEAD_PART_MM.eval + HEAD_PART_MM.task)) < 0.15, `${full} vs ${lay.sections[1].height}`);
   // 절 머리가 많을수록 높아짐: 대주제 둘·절 둘인 초안 > 대주제 하나·절 하나(블록 수가 같아도)
   const two = mgSpec([[1, 1, "가"], [1, 2, "가"]]);
   const one = { ...mgSpec([[1, 1, "가"], [1, 1, ""]]) };

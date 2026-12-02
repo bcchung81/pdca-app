@@ -54,6 +54,12 @@
 //   글 폭 × MISSING_FONT_SLACK만큼 넓히고 뒤 열을 밂(표 폭 그대로) — 그 글꼴이 없는 PC의 한글은 substFont(함초롬돋움)로 그려 화면보다 넓음. 되돌리기 표가 없으면 예전과 바이트까지 같음
 // 쪽 나눔(2026-12-01 — 사업 조판 묶음): 맨 위 흐름에서 break-before가 강제 쪽 나눔(page 등)인 상자(스냅숏 style.breakBefore — 예전 스냅숏엔 없음)의 첫 문단에
 //   한글 쪽 나눔(Para.pageBreak). 묶음 안은 한글이 흐름대로 나눔. 칸이 없으면 예전과 바이트까지 같음(convert.test.ts)
+// 다음 문단과 함께(2026-12-02 — 쪽 끝 외톨이 제목): break-after가 avoid·avoid-page인 상자(style.breakAfter — 예전 스냅숏엔 없음)에서 나온 맨 아래 항목
+//   (꾸밈 없는 상자를 풀어 올렸으면 그 자식 중 맨 아래)이 든 띠의 마지막 문단(띠가 표면 표를 품은 문단)에 문단 모양 keepWithNext. 칸이 없으면 예전과 바이트까지 같음
+// 그림 바탕 칸(2026-12-02): 글 든 SVG(추출기가 글 요소를 빼고 도형만 그린 그림 + 글 자식) → 1×1 칸 안 글 + 칸 바탕 그림 채우기(크기에 맞춤),
+//   원·알약 모양 상자(스냅숏 decoImage — 바탕·테두리·고리를 그린 그림) → 칸 바탕 그림 채우기(칠·테두리는 그림에 있어 칸에는 없음 — 근사 「원·알약 모양 상자 → 그림 바탕」)
+// 딱지 빈칸(2026-12-02 — 기하): 꾸민 인라인 상자(칩) 안 글이 테두리 안쪽에서 0.2em 이상 떨어져 있으면 안쪽 빈칸(안 여백이 0인 가운데 맞춤 딱지도),
+//   같은 줄에서 딱지와 앞뒤 글 사이가 둘레 글 0.2em 이상이면 둘레 글자 모양의 빈칸(바깥 여백 — 글이 공백으로 붙어 있지 않을 때). 이 빈칸은 공백 접기·문단 끝 걷기에서 빼고 늘 남김
 
 import { BORDER_WIDTH_MM } from "../../hwp/hwp5.ts";
 import { type HwpxImage, type HwpxInput, hwpxFiles } from "../../hwp/hwpx-write.ts";
@@ -244,7 +250,7 @@ const THIN_MM = 2 * PX_MM;
 const SCRIPT_MIN_SHIFT = 0.25;
 /**
  * 빠진 글꼴 갈래 딱지의 칸 폭 여유(한 줄 글 폭에 대한 몫 — columnsTable). 그 갈래 글꼴이 없는 PC의 한글은 substFont(함초롬돋움)로 다시 그리는데,
- * 화면(대체 글꼴 + 흉내 자간)에서 잰 폭보다 넓음 — 2026-11-17 운영 초안 103장의 맑은 고딕·HY헤드라인M 갈래 한 줄 글 실측 1.0~1.27배(중앙 약 1.13배)
+ * 화면(대체 글꼴 + 흉내 자간)에서 잰 폭보다 넓음 — 2026-11-17 운영 초안 103장의 맑은 고딕·HY헤드라인M 갈래 한 줄 글 실측 1.0~1.27배(중앙 약 1.13배) — 제목 글꼴을 나눔스퀘어 ExtraBold로 바꾼 2026-12-02에는 다시 재지 않음(나눔스퀘어는 재지 않고 값 그대로)
  */
 const MISSING_FONT_SLACK = 0.2;
 /** 칠하는 몫(면적 × 평균 불투명도)이 이것보다 작으면 상자를 칠하지 않음 */
@@ -479,6 +485,8 @@ interface ParaSpec {
   wrap: "BREAK" | "SQUEEZE";
   /** 글머리표 id(0 없음) */
   bullet: number;
+  /** 다음 문단과 함께(break-after: avoid 상자의 마지막 문단 — 2026-12-02). 없으면 예전과 같은 문단 모양 */
+  keep?: boolean;
 }
 
 const seven = <T>(v: T) => Array.from({ length: 7 }, () => v);
@@ -552,7 +560,7 @@ class Shapes {
       vertAlign: "BASELINE",
       snapToGrid: false,
       fontLineHeight: false,
-      keepWithNext: false,
+      keepWithNext: p.keep === true,
       borderFill: 0,
       borderOffset: [0, 0, 0, 0],
       tabDef: 0,
@@ -593,12 +601,15 @@ interface Flow {
   pseudo: { before?: SnapPseudo; after?: SnapPseudo };
   marker: Marker | null;
   ord: number;
+  /** 다음과 함께(break-after: avoid 상자의 맨 아래 항목 — 그 항목이 든 띠의 마지막 문단에 keepWithNext) */
+  keep?: boolean;
 }
 interface BoxItem {
   t: "box";
   rect: Rect;
   node: SnapBox;
   ord: number;
+  keep?: boolean;
 }
 /** 자리만 남기는 대체 대상(그리지 못한 SVG·그림) */
 interface VoidItem {
@@ -606,6 +617,7 @@ interface VoidItem {
   rect: Rect;
   node: SnapBox;
   ord: number;
+  keep?: boolean;
 }
 /** 그림이 있는 대체 대상(추출기가 그린 SVG·바이트를 받은 <img>) → 한글 그림. rect는 보이는 자리 */
 interface PicItem {
@@ -613,6 +625,7 @@ interface PicItem {
   rect: Rect;
   src: PicSrc;
   ord: number;
+  keep?: boolean;
 }
 /**
  * 한글 그림 재료: 같은 그림을 한 벌로 묶는 열쇠·바이트 만들기(null이면 빈 그림 — 쓰기 계층이 투명 그림을 넣음)·
@@ -737,6 +750,9 @@ function drawnExtent(nodes: SnapNode[], textOnly: boolean): Rect | null {
 const BLOCKISH = new Set(["block", "list-item", "table-cell", "flow-root", "table-caption"]);
 /** 강제 쪽 나눔인 break-before 계산값(page-break-before: always도 브라우저가 page로 계산함) */
 const PAGE_BREAKS = new Set(["page", "left", "right", "recto", "verso"]);
+/** 뒤에서 쪽을 나누지 않는 break-after 계산값(page-break-after: avoid도 브라우저가 avoid로 계산함) */
+const AVOID_BREAKS = new Set(["avoid", "avoid-page"]);
+const keepsNext = (b: SnapNode) => b.kind === "box" && b.style.display !== "contents" && AVOID_BREAKS.has(b.style.breakAfter ?? "");
 
 /** 가까운 값끼리 묶은 경계(묶음 평균) */
 function snapEdges(vals: number[]): number[] {
@@ -1213,10 +1229,20 @@ class Converter {
     let markerLeft = marker;
     const flush = () => {
       if (pend.length && hasInk(pend, this.inkPic)) {
-        out.push(this.flowOf(b, deco, pend, this.anonRect(b, pend), markerLeft, false));
+        const f = this.flowOf(b, deco, pend, this.anonRect(b, pend), markerLeft, false);
+        // 다음과 함께인 인라인 수준 상자가 이 글 흐름에 들었으면 흐름째(2026-12-02)
+        if (pend.some(keepsNext)) f.keep = true;
+        out.push(f);
         markerLeft = null;
       }
       pend = [];
+    };
+    /** 다음과 함께(break-after: avoid) 상자에서 나온 항목들(from부터) 중 맨 아래 것에 표지 */
+    const keepLast = (kb: SnapBox, from: number) => {
+      if (!keepsNext(kb) || out.length <= from) return;
+      const items = out.slice(from).filter((it) => it.t !== "rule");
+      const low = items.reduce<Item | null>((a, it) => (!a || bottom(it.rect) > bottom(a.rect) + EPS ? it : a), null);
+      if (low && low.t !== "rule") low.keep = true;
     };
     const visit = (nodes: SnapNode[]) => {
       for (const k of nodes) {
@@ -1230,9 +1256,11 @@ class Converter {
           visit(kb.children);
           continue;
         }
+        const from = out.length;
         if (kb.replaced) {
           const src = this.picSrcOf(kb);
-          if (kb.image) {
+          // 글 든 SVG(그림 + 글 자식 — 2026-12-02)는 아래 상자 길(1×1 칸 안 글 + 칸 바탕 그림)로
+          if (kb.image && !kb.children.length) {
             out.push({ t: "pic", rect: kb.rect, src: this.svgSrc(kb.image, kb.rect), ord: this.ord++ });
             this.notes.add("SVG → 브라우저가 그린 그림(PNG)");
           } else if (src) {
@@ -1250,6 +1278,7 @@ class Converter {
           this.noteDecor({ ...kb.style, radius: "0px", clipPath: "none" });
           out.push(...this.itemsOf(kb, false));
         }
+        keepLast(kb, from);
       }
     };
     visit(b.children);
@@ -1333,12 +1362,31 @@ class Converter {
       if (!p || !p.text || isAbs(p.style.position) || !p.style.display.startsWith("inline")) return;
       segs.push({ kind: "text", text: p.text, cp: this.charOf(p.style, chip), stick, frags: [], ...(px !== undefined ? { px } : {}) });
     };
+    // 딱지 바깥 빈칸(2026-12-02 — 기하): 앞에 그려진 글·딱지의 오른쪽 끝·세로 범위, 그것이 딱지인지, 공백으로 끝났는지. 줄바꿈·그림·의사요소 글에서 끊음
+    let prevInk: { x1: number; y: number; h: number; chip: boolean; space: boolean } | null = null;
+    /** 앞 것과 지금 것(왼쪽 x·세로 범위) 사이: 둘 중 하나가 딱지이고 같은 줄(세로가 절반 넘게 겹침)이며 둘레 글 0.2em 이상 떨어졌고 양쪽에 공백이 없으면 둘레 글자 모양 빈칸 */
+    const outerGap = (x: number, r: { y: number; h: number }, chip: boolean, startsSpace: boolean, st: SnapStyle, c: Chip | null, pt: number) => {
+      const p = prevInk;
+      if (!p || !(p.chip || chip) || p.space || startsSpace || pt <= 0) return;
+      if (overlap(p.y, p.y + p.h, r.y, r.y + r.h) <= 0.5 * Math.min(p.h, r.h)) return;
+      if (x - p.x1 < 0.2 * pt * MM_PER_PT) return;
+      segs.push({ kind: "text", text: " ", cp: this.charOf(st, c), frags: [], pad: true });
+    };
     // outerPt: 이 글을 담은 상자(st)의 둘레 글 크기 — 위·아래첨자 판정
     const walk = (nodes: SnapNode[], st: SnapStyle, chip: Chip | null, outerPt?: number) => {
       for (const n of nodes) {
-        if (n.kind === "text") segs.push({ kind: "text", text: n.text, cp: this.charOf(st, chip, outerPt), frags: n.frags });
-        else if (n.kind === "br") segs.push({ kind: "br", cp: this.charOf(st, chip) });
-        else if (n.replaced) {
+        if (n.kind === "text") {
+          const a = n.frags[0];
+          const z = n.frags[n.frags.length - 1];
+          if (a) outerGap(a.x, a, false, /^\s/.test(n.text), st, chip, st.fontSize || outerPt || 0);
+          segs.push({ kind: "text", text: n.text, cp: this.charOf(st, chip, outerPt), frags: n.frags });
+          if (z) prevInk = { x1: right(z), y: z.y, h: z.h, chip: false, space: /\s$/.test(n.text) };
+          else if (prevInk && !/\S/.test(n.text)) prevInk = { ...prevInk, space: true };
+        } else if (n.kind === "br") {
+          segs.push({ kind: "br", cp: this.charOf(st, chip) });
+          prevInk = null;
+        } else if (n.replaced) {
+          prevInk = null;
           const src = this.picSrcOf(n);
           if (src) {
             if (src.clip && (src.clip.w <= 0.01 || src.clip.h <= 0.01)) this.notes.add("다 잘려 안 보이는 그림 생략");
@@ -1356,12 +1404,28 @@ class Converter {
           if (!n.children.every(inlineLevel)) this.notes.add("인라인 상자 안 블록 → 글로 펼침");
           this.notePseudo(n.before, false);
           this.notePseudo(n.after, false);
-          pseudoSeg(n.before, c, "next", n.rect.x + n.style.border[3].w + n.style.pad[3]);
+          // 딱지 자리를 믿을 수 있음: 원자 인라인(inline-block 등 — 상자 하나) 또는 한 줄 인라인(여러 줄 inline의 상자는 줄 상자들을 합친 것)
+          const ink = textFrags(n.children);
+          const placed = deco && (n.style.display !== "inline" || ink.every((g) => Math.abs(g.y - ink[0].y) < EPS));
+          if (placed) {
+            outerGap(n.rect.x, n.rect, true, false, st, chip, st.fontSize || n.style.fontSize);
+            prevInk = null;
+          }
+          if (n.before?.text) prevInk = null;
           const em = n.style.fontSize / 0.75 / 96 * 25.4; // 1em(mm)
-          if (deco && n.style.pad[3] >= 0.2 * em) segs.push({ kind: "text", text: " ", cp: this.charOf(n.style, c), stick: "next", frags: [] });
+          // 안쪽 빈칸: 테두리 안쪽과 안 글 첫·끝 조각 사이(기하 — 안 여백 0인 가운데 맞춤 딱지도), 글 조각이 없거나 의사요소 글이 끼면 안 여백
+          const geo = placed && ink.length > 0 && em > 0;
+          const lead = geo && !n.before?.text ? ink[0].x - (n.rect.x + n.style.border[3].w) : n.style.pad[3];
+          const tail = geo && !n.after?.text ? right(n.rect) - n.style.border[1].w - right(ink[ink.length - 1]) : n.style.pad[1];
+          // 안쪽 빈칸은 테두리 바로 안(의사요소 글보다 바깥). 안 글(의사요소 글 포함)이 이미 공백으로 시작·끝나면(「확인 」) 그 공백이 빈칸 몫 — 더하면 두 칸이 됨
+          const said = shownText(n.before) + inkText(n.children) + shownText(n.after);
+          if (deco && lead >= 0.2 * em && !/^\s/.test(said)) segs.push({ kind: "text", text: " ", cp: this.charOf(n.style, c), stick: "next", frags: [], pad: true });
+          pseudoSeg(n.before, c, "next", n.rect.x + n.style.border[3].w + n.style.pad[3]);
           walk(n.children, n.style, c, st.fontSize || outerPt);
-          if (deco && n.style.pad[1] >= 0.2 * em) segs.push({ kind: "text", text: " ", cp: this.charOf(n.style, c), stick: "prev", frags: [] });
           pseudoSeg(n.after, c, "prev");
+          if (deco && tail >= 0.2 * em && !/\s$/.test(said)) segs.push({ kind: "text", text: " ", cp: this.charOf(n.style, c), stick: "prev", frags: [], pad: true });
+          if (placed) prevInk = { x1: right(n.rect), y: n.rect.y, h: n.rect.h, chip: true, space: false };
+          else if (n.after?.text) prevInk = null;
         }
       }
     };
@@ -1603,7 +1667,7 @@ class Converter {
 
   /** 꾸민 상자 → 칸(테두리/배경·안 여백·세로 정렬·안 문단) */
   boxCell(b: SnapBox, at: { r0: number; r1: number; c0: number; c1: number }): TCell {
-    const box = this.boxSpec(b.style, b.rect);
+    const box = this.cellBoxSpec(b);
     // 테두리 덧그림 의사요소의 선은 자기 테두리가 없는 변에
     const ov = this.overlayEdges(b);
     for (const k of ["t", "r", "b", "l"] as const) {
@@ -1624,6 +1688,24 @@ class Converter {
     const outs = this.layout(items, region);
     const margin: [number, number, number, number] = [hu(cr.x) - hu(b.rect.x), hu(right(b.rect)) - hu(right(cr)), hu(cr.y) - hu(b.rect.y), hu(bottom(b.rect)) - hu(bottom(cr))];
     return { ...at, box, margin: margin.map((v) => Math.max(0, v)) as [number, number, number, number], va, outs };
+  }
+
+  /**
+   * 칸 테두리·배경(2026-12-02 그림 바탕): 원·알약 모양 상자(decoImage)는 칸 바탕 = 그 그림 채우기(칠·테두리·고리는 그림에 있어 칸에는 없음),
+   * 글 든 SVG(그림 + 글 자식)는 자기 테두리·배경에 칸 바탕 그림(크기에 맞춤)을 더함. 나머지는 boxSpec 그대로
+   */
+  cellBoxSpec(b: SnapBox): BoxSpec {
+    if (b.decoImage) {
+      this.notes.add("원·알약 모양 상자 → 그림 바탕");
+      this.noteDecor({ ...b.style, radius: "0px", shadow: "none" });
+      return { ...EMPTY_BOX, image: { bin: this.binOf(b.decoImage.png, pngMaker(b.decoImage)), mode: "TOTAL" } };
+    }
+    const box = this.boxSpec(b.style, b.rect);
+    if (b.replaced === "svg" && b.image && b.children.length) {
+      this.notes.add("글 든 SVG → 도형 그림(칸 바탕) + 글");
+      return { ...box, image: { bin: this.binOf(b.image.png, pngMaker(b.image)), mode: "TOTAL" } };
+    }
+    return box;
   }
 
   /** 꾸민 상자 하나 → 표(1×1, 안이 꽉 찬 표 하나면 그 표에 바깥 테두리·배경을 얹음) */
@@ -1765,7 +1847,8 @@ class Converter {
       const ext = this.extentOf(c);
       const va = this.vaOf(ext, region);
       if (va !== "TOP") region.y0 = ext.y0;
-      cells.push({ r0: 0, r1: 1, c0, c1: c0 + 1, box: null, margin: [0, 0, 0, 0], va, outs: this.layout(c, region) });
+      // 다음과 함께 표지는 이 표를 품은 문단이 받으므로(layout) 열 안 문단에는 다시 걸지 않음
+      cells.push({ r0: 0, r1: 1, c0, c1: c0 + 1, box: null, margin: [0, 0, 0, 0], va, outs: this.layout(c, region, [], false) });
     });
     xs.push(x1);
     return { xs, ys: [band.y0, band.y1], cells };
@@ -1909,9 +1992,10 @@ class Converter {
 
   /**
    * 영역 안 항목 → 위에서 아래로 쌓은 문단들(띠 사이 빈틈은 문단 위 간격).
-   * breaks(맨 위 흐름만 — pageBreaksOf): 쪽 나눔 상자의 위쪽(mm, 오름차순) — 그 자리에서 시작하는 첫 띠의 첫 문단에 쪽 나눔(맨 첫 문단은 빼고). 비면 예전과 같음
+   * breaks(맨 위 흐름만 — pageBreaksOf): 쪽 나눔 상자의 위쪽(mm, 오름차순) — 그 자리에서 시작하는 첫 띠의 첫 문단에 쪽 나눔(맨 첫 문단은 빼고). 비면 예전과 같음.
+   * keeps: 다음과 함께 표지(항목 keep)를 띠 마지막 문단에 옮김 — 열 나눔 표의 열 안(띠를 품은 문단이 이미 받음)은 false
    */
-  layout(items: Item[], region: Region, breaks: readonly number[] = []): POut[] {
+  layout(items: Item[], region: Region, breaks: readonly number[] = [], keeps = true): POut[] {
     const out: POut[] = [];
     let prev = region.y0;
     let bi = 0;
@@ -1925,6 +2009,11 @@ class Converter {
       if (!outs.length) continue;
       const gap = band.y0 - prev;
       if (gap > 0.05) outs[0].ps = { ...outs[0].ps, before: outs[0].ps.before + hu(gap) };
+      // 다음과 함께인 항목이 든 띠: 그 띠의 마지막 문단(표면 표를 품은 문단)에 keepWithNext(2026-12-02)
+      if (keeps && band.items.some((i) => i.t !== "rule" && i.keep)) {
+        const last = outs[outs.length - 1];
+        last.ps = { ...last.ps, keep: true };
+      }
       if (pend && out.length) outs[0].pageBreak = true;
       pend = false;
       out.push(...outs);
@@ -1989,7 +2078,7 @@ class Converter {
   }
   /** SVG를 그린 PNG → 그림 재료(열쇠 = PNG 글 — 같은 PNG는 한 벌) */
   svgSrc(im: SnapImage, rect: Rect): PicSrc {
-    return { key: im.png, make: () => ({ data: Uint8Array.from(atob(im.png), (c) => c.charCodeAt(0)), ext: "png" }), full: rect, photo: false };
+    return { key: im.png, make: pngMaker(im), full: rect, photo: false };
   }
   /** <img> → 그림 재료: 원본 그림 옵션이 있고 주소가 있을 때만(바이트를 못 받았으면 빈 그림 — 자리만) */
   picSrcOf(b: SnapBox): PicSrc | null {
@@ -2090,8 +2179,24 @@ interface Chip {
   bf?: number;
   shade?: string | null;
 }
-/** 글 조각: 글·줄바꿈·글 속 그림(문단 안 개체 — 글자 자리 8칸) */
-type Seg = { kind: "text"; text: string; cp: number; stick?: "next" | "prev"; frags: SnapFrag[]; pos?: number; px?: number } | { kind: "br"; cp: number; pos?: number } | { kind: "pic"; cp: number; src: PicSrc; pos?: number };
+/** 추출기가 그린 PNG → 그림 바이트 만들기(같은 PNG는 binOf가 한 벌로 묶음) */
+const pngMaker = (im: SnapImage) => (): HwpxImage => ({ data: Uint8Array.from(atob(im.png), (c) => c.charCodeAt(0)), ext: "png" });
+/** 상자들 안 글 줄 부분(글 순서 — 크기 없는 것은 뺌) */
+function textFrags(nodes: readonly SnapNode[], out: SnapFrag[] = []): SnapFrag[] {
+  for (const n of nodes) {
+    if (n.kind === "text") out.push(...n.frags.filter((g) => g.w > 0 || g.h > 0));
+    else if (n.kind === "box" && !isAbs(n.style.position)) textFrags(n.children, out);
+  }
+  return out;
+}
+/** 글 흐름에 들어가는 의사요소 글(인라인·절대 위치 아님 — makeSegs pseudoSeg와 같은 조건), 아니면 빈 글 */
+const shownText = (p: SnapPseudo | undefined) => (p && p.text && !isAbs(p.style.position) && p.style.display.startsWith("inline") ? p.text : "");
+/** 상자들 안 글(글 순서 — 절대 위치 상자는 뺌) */
+function inkText(nodes: readonly SnapNode[]): string {
+  return nodes.map((n) => (n.kind === "text" ? n.text : n.kind === "box" && !isAbs(n.style.position) ? inkText(n.children) : "")).join("");
+}
+/** 글 조각: 글·줄바꿈·글 속 그림(문단 안 개체 — 글자 자리 8칸). pad: 딱지 안팎 빈칸(2026-12-02 — 공백 접기·문단 끝 걷기에서 빼고 늘 남김) */
+type Seg = { kind: "text"; text: string; cp: number; stick?: "next" | "prev"; frags: SnapFrag[]; pos?: number; px?: number; pad?: true } | { kind: "br"; cp: number; pos?: number } | { kind: "pic"; cp: number; src: PicSrc; pos?: number };
 
 /**
  * 빈 자리를 꾸밈 없는 빈 칸으로(한 행에서 이어진 빈 자리를 옆으로, 같은 폭이 아래로 이어지면 아래로 합침).
@@ -2112,12 +2217,16 @@ function fillEmpty(occ: boolean[][], cells: TCell[], hardRows = new Set<number>(
 
 /**
  * 공백 정리: 문단 머리·끝 공백을 걷고 조각 사이 겹친 공백을 하나로(화면 공백 접기와 같음). 걷은 글자만큼 줄 부분 시작 위치를 당김.
- * 줄바꿈 글자(pre-line)는 줄바꿈으로. XML 금지 문자도 걷음
+ * 줄바꿈 글자(pre-line)는 줄바꿈으로. XML 금지 문자도 걷음. 딱지 안팎 빈칸(pad)은 그대로 두고 공백 접기 상태도 바꾸지 않음(딱지 안 여백·바깥 여백이라 낱말 사이 공백과 별개)
  */
 function normalizeSpaces(segs: Seg[]): Seg[] {
   const out: Seg[] = [];
   let lastSpace = true;
   for (const s of segs) {
+    if (s.kind === "text" && s.pad) {
+      out.push(s);
+      continue;
+    }
     if (s.kind === "br") {
       out.push(s);
       lastSpace = true;
@@ -2154,7 +2263,7 @@ function normalizeSpaces(segs: Seg[]): Seg[] {
   // 끝 공백
   for (let i = out.length - 1; i >= 0; i--) {
     const s = out[i];
-    if (s.kind !== "text") break;
+    if (s.kind !== "text" || s.pad) break;
     const t = s.text.replace(/ +$/, "");
     if (t === s.text) break;
     if (t) {
@@ -2166,7 +2275,7 @@ function normalizeSpaces(segs: Seg[]): Seg[] {
   // 줄바꿈 바로 앞 공백
   for (let i = 1; i < out.length; i++) {
     const p = out[i - 1];
-    if (out[i].kind === "br" && p.kind === "text" && p.text.endsWith(" ")) out[i - 1] = { ...p, text: p.text.replace(/ +$/, "") };
+    if (out[i].kind === "br" && p.kind === "text" && !p.pad && p.text.endsWith(" ")) out[i - 1] = { ...p, text: p.text.replace(/ +$/, "") };
   }
   let pos = 0;
   return out

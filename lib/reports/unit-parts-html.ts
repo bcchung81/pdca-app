@@ -55,7 +55,7 @@ function priorHtml(p: PriorPart, labels: ReturnType<typeof unitPartsLabels>): st
   const L = labels.prior;
   const evals = p.rows.map(
     (r) =>
-      `<p class="k-biz"><span class="k-biz__no">${esc(L.evalLabel(r.code.evalNo))}</span><span>${esc(r.code.title)}</span></p><table class="k-t k-up">${cols([34, 33, 33])}${head(L.cols)}<tbody><tr><td>${bullets(r.human.upTo)}</td><td>${bullets(priorNow(r))}</td><td>${bullets(r.ai.effect)}</td></tr></tbody></table>`,
+      `<p class="k-biz k-biz--eval"><span class="k-biz__no">${esc(L.evalLabel(r.code.evalNo))}</span><span>${esc(r.code.title)}</span></p><table class="k-t k-up">${cols([34, 33, 33])}${head(L.cols)}<tbody><tr><td>${bullets(r.human.upTo)}</td><td>${bullets(priorNow(r))}</td><td>${bullets(r.ai.effect)}</td></tr></tbody></table>`,
   );
   return `<h3 class="k-up-ch">${esc(L.title)}</h3>${evals.join("")}`;
 }

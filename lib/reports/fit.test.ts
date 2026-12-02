@@ -359,10 +359,10 @@ test("frameHeight: 머리 모드가 낮을수록(all → task → sub) 제목부
   assert.equal(frameHeight("제목", ["결과"], 0), all);
 });
 
-test("blockAreaMm: sub는 all보다 headCut(all·sub 차이)만큼 블록 영역이 늘어남(반올림 고려 — 1쪽 기준 14mm)", () => {
+test("blockAreaMm: sub는 all보다 headCut(all·sub 차이)만큼 블록 영역이 늘어남(반올림 고려 — 1쪽 기준 13mm, 2026-12-02 제목 14pt에 맞춰 머리 6.4 + 6.8 = 13.2)", () => {
   const all = blockAreaMm(1);
   const sub = blockAreaMm(1, "sub");
-  assert.equal(sub - all, 14, `sub − all = ${sub - all}`);
+  assert.equal(sub - all, 13, `sub − all = ${sub - all}`);
   const task = blockAreaMm(1, "task");
   assert.ok(task > all && task < sub, `all < task(${task}) < sub`);
 });

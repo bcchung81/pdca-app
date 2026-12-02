@@ -287,7 +287,7 @@ export function mgContinuations(items: BusinessItem[]): Array<{ eval: boolean; t
 
 /**
  * 경영관리 초안 높이(머리 모두 넣은 값, mm): 블록·추진성과 어림(fitReport)에서 주요사업식 머리(대상사업 상자·실행과제 띠·소항목 제목 1개)를 빼고
- * 절 머리를 더함 — 평가내용이 바뀔 때 평가내용 상자(.k-biz와 같은 6.9mm), 대주제가 바뀔 때 대주제 띠(.k-task 7.2mm), 절 표지마다 절 제목 줄(.k-sub)
+ * 절 머리를 더함 — 평가내용이 바뀔 때 평가내용 상자(.k-biz--eval 6.1mm), 대주제가 바뀔 때 대주제 띠(.k-task 6.8mm), 절 표지마다 절 제목 줄(.k-sub)
  */
 export function mgSpecHeight(spec: ReportSectionSpec): number {
   const r = fitReport(spec);
@@ -299,7 +299,7 @@ export function mgSpecHeight(spec: ReportSectionSpec): number {
     if (p.evalNo !== ev) {
       ev = p.evalNo;
       th = "";
-      heads += HEAD_PART_MM.biz;
+      heads += HEAD_PART_MM.eval;
     }
     if (`${p.evalNo}.${p.themeNo}` !== th) {
       th = `${p.evalNo}.${p.themeNo}`;
@@ -399,7 +399,7 @@ export function layoutBusiness(all: BusinessItem[], opts: { mg?: { budget: numbe
     const h = mg ? (it.spec?.mg ? { mm: mgSpecHeight(it.spec), source: "estimate" as const } : specHeight(it.spec)) : specHeight(it.spec);
     const assigned = it.pages * H;
     // 초안이 자기 머리 모드(spec.head — 없으면 all)로 판면을 맞췄으므로 조판의 머리 모드와의 차이만 뺌. 경영관리는 생략한 평가내용 상자·대주제 띠만큼
-    const cut = mg ? (conts[i].eval ? HEAD_PART_MM.biz : 0) + (conts[i].theme ? HEAD_PART_MM.task : 0) : headCut(head) - headCut(it.spec?.head ?? "all");
+    const cut = mg ? (conts[i].eval ? HEAD_PART_MM.eval : 0) + (conts[i].theme ? HEAD_PART_MM.task : 0) : headCut(head) - headCut(it.spec?.head ?? "all");
     // 대상사업 머리 지도: 초안·높이 어림이 있는 대상사업 첫 소항목에만(초안 없는 자리는 빈 칸만, 어림 없는 옛 초안은 배정 높이로 셈하므로 더할 곳이 없음)
     const map = !mg && opts.map && head === "all" && it.spec && h ? bizMapRows(items, heads, i) : null;
     const extra = map ? bizMapMm(map) : 0;

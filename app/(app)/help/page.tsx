@@ -146,7 +146,13 @@ export default async function HelpPage() {
                 에서 사용 등록을 하고 「TTF(일반 문서용)」를 받습니다(무료).
               </li>
               <li>KoPub바탕·KoPub돋움 × Light·Medium·Bold, 6개를 모두 설치합니다. 윈도: 파일을 우클릭 → 「설치」 · 맥: 파일을 더블클릭 → 서체 관리자의 「서체 설치」.</li>
-              <li>맑은 고딕(윈도 기본), HY헤드라인M·함초롬바탕(한컴오피스를 설치하면 함께 깔림)은 따로 설치합니다.</li>
+              <li>맑은 고딕(윈도 기본), 함초롬바탕(한컴오피스를 설치하면 함께 깔림)은 따로 설치합니다.</li>
+              <li>
+                <a href="https://hangeul.naver.com/font/nanum" target="_blank" rel="noopener noreferrer" className="font-semibold text-link underline">
+                  네이버 나눔글꼴 내려받기(새 탭)
+                </a>
+                에서 「나눔스퀘어」를 받아 Bold·ExtraBold 두 개(제목 글꼴)를 설치합니다(무료).
+              </li>
               <li>설치한 뒤에는 브라우저를 완전히 껐다 켜야 인식됩니다.</li>
             </ol>
             <div className="flex flex-col gap-2 border-t border-row-line pt-3">

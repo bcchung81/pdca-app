@@ -29,7 +29,7 @@ const BOX_CHART_MM = SIDE_CHART.headMm + SIDE_CHART.barMm + 2.5;
 
 // ---------------------------------------------------------------------------
 // 글 폭(em) — 2026-10-28 크롬 실측(KoPub바탕체 Light·Bold, KoPub돋움체 Bold, 자간 0 — 화면이 진짜 글꼴을 찾으면 자간 보정이 0, report-fonts.ts).
-// 바탕은 Light·Bold 폭이 같고, 영문은 초안 글의 글자 빈도로 가중한 평균. 라벨(맑은 고딕 10.4pt)·제목 띠(HY헤드라인M)는 이 Mac에 글꼴이 없어
+// 바탕은 Light·Bold 폭이 같고, 영문은 초안 글의 글자 빈도로 가중한 평균. 라벨(맑은 고딕 10.4pt)·제목 띠(나눔스퀘어 ExtraBold)는 이 Mac에 글꼴이 없어
 // 못 쟀음 — 라벨은 예전 화면 실측(2026-09-27, 대체 글꼴 + 자간 −0.12em) 값을 그대로 두고 기관 PC 실측이 필요함(제목 띠 높이는 HEAD_PART_MM 고정값)
 
 /**
@@ -966,9 +966,13 @@ const LONE_CHART_MM = 48 * (104 / 150) + 9.5 * 1.45 * PT + 2;
  * all = 대상사업 상자 + 실행과제 띠 + 제목, task = 실행과제 띠 + 제목, sub = 제목만(section-html sectionBodyHtml의 head와 같음)
  */
 export type HeadMode = "all" | "task" | "sub";
-/** 머리 조각 높이(mm): 대상사업 상자 6.9, 실행과제 띠 7.2(frameHeight 제목부) */
-export const HEAD_PART_MM = { biz: 6.9, task: 7.2 } as const;
-/** 머리를 뺀 만큼(mm): 대상사업 상자를 빼면 6.9, 실행과제 띠까지 빼면 14.1 */
+/**
+ * 머리 조각 높이(mm): 대상사업 상자 6.4, 실행과제 띠 6.8(frameHeight 제목부), 평가내용 상자(경영관리·지표 — .k-biz--eval) 6.1.
+ * 2026-12-02 제목 글꼴 변경(나눔스퀘어)·크기 14/13/12pt에 맞춰 헤드리스 Chrome(나눔스퀘어 Bold·ExtraBold 실제 글꼴, section-css.ts 규칙 그대로)에서 잼:
+ * 대상사업 6.42 · 실행과제 6.79 · 평가내용 6.10mm (예전 15pt 값 6.9·7.2). 평가내용은 글자(12pt×1.3 = 5.5mm)보다 딱지(11pt 상자 + 안 여백·테두리)가 커서 딱지가 높이를 정함
+ */
+export const HEAD_PART_MM = { biz: 6.4, task: 6.8, eval: 6.1 } as const;
+/** 머리를 뺀 만큼(mm): 대상사업 상자를 빼면 6.4, 실행과제 띠까지 빼면 13.2 */
 export const headCut = (head: HeadMode = "all") => (head === "all" ? 0 : head === "task" ? HEAD_PART_MM.biz : HEAD_PART_MM.biz + HEAD_PART_MM.task);
 
 /** 추진성과 강조 띠(오른쪽 칩 — 돋움 11pt 굵게, 안 여백 좌우 6px) 폭: 한 줄에 들면 글 폭, 아니면 40mm에서 줄바꿈 */

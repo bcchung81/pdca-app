@@ -1,5 +1,5 @@
 // 경평 초안 「한글 내려받기(화면 그대로)」의 판정(입출력 없는 순수 함수 — 2026-10-28). 브라우저(내려받기 단추)와 서버(라우트) 둘 다 씀.
-//  · 스냅숏 검사(validateSnapshot): 판(version)·본문 틀 폭(170±0.5mm)·노드 수·깊이·글 길이·그림(PNG 서명·IHDR 크기·픽셀 수)·<img> 주소 모양 — 변환기가 믿고 읽는 모양인지
+//  · 스냅숏 검사(validateSnapshot): 판(version)·본문 틀 폭(170±0.5mm)·노드 수·깊이·글 길이·그림(PNG 서명·IHDR 크기·픽셀 수 — SVG 그림·원·알약 꾸밈 그림 decoImage 합쳐 셈)·<img> 주소 모양 — 변환기가 믿고 읽는 모양인지
 //  · 라우트 판정(parseDomHwpxPost → judgeDomHwpx): 401 로그인 없음 · 413 본문 2MB 넘음 · 400 JSON·스냅숏·글꼴 막힘 · 404 카드·초안 없음 · 409 초안이 바뀜
 //    과제관리카드(app/(app)/cards/[uid]/hwpx POST)는 같은 순서로 judgeSnapshotPost(본문 틀 폭 = 카드 쪽 본문 폭, 글꼴 정책 없음)
 //  · 글꼴 정책(fontGate): 화면 글꼴 표지(<html data-kfont>)에 본문(body)·돋움(dotum)이 없으면 막음, 라벨(label)·제목(head)만 없으면 경고 후 진행
@@ -35,7 +35,7 @@ const isStr = (x: unknown): x is string => typeof x === "string";
 const isRect = (x: unknown) => isObj(x) && isNum(x.x) && isNum(x.y) && isNum(x.w) && isNum(x.h);
 const STYLE_STR = ["display", "position", "bg", "bgImage", "radius", "shadow", "clipPath", "fontFamily", "fontStyle", "color", "textAlign", "textAlignLast", "textJustify", "verticalAlign", "textDecoration", "whiteSpace", "wordBreak"] as const;
 const STYLE_NUM = ["opacity", "fontSize", "fontWeight", "letterSpacing", "wordSpacing", "textIndent"] as const;
-const STYLE_OPT_STR = ["bgSize", "bgPosition", "bgRepeat", "breakBefore"] as const;
+const STYLE_OPT_STR = ["bgSize", "bgPosition", "bgRepeat", "breakBefore", "breakAfter"] as const;
 /**
  * style 글 칸 길이 상한(글자 — 2026-11-17 웹 취약점 재점검 N1: 변환기가 글 조각마다 부모 style을 읽으므로 긴 글꼴 목록 × 많은 글 조각이 처리 시간을 곱으로 키웠음).
  * 정상 화면 최대의 10배 이상으로 넉넉히 잡음. 근거: 경평 초안 스냅숏 103장 계산값 실측 + 과제관리카드 261103판 103장 원본 배치 HTML(lib/hwp/html.ts)의 인라인 값 어림
@@ -133,8 +133,9 @@ export function validateSnapshot(x: unknown, frameW: number = REPORT_BODY_MM.w):
       bad = "그림 주소 모양이 잘못됨";
       return;
     }
-    const im = n.image;
-    if (im !== undefined) {
+    // 그림: SVG를 그린 것(image)과 원·알약 모양 상자의 꾸밈을 그린 것(decoImage — 2026-12-02)을 같은 상한·모양으로 셈
+    for (const im of [n.image, n.decoImage]) {
+      if (im === undefined) continue;
       images += 1;
       if (images > SNAP_LIMITS.images) {
         bad = `그림이 ${SNAP_LIMITS.images}개를 넘음`;
@@ -169,7 +170,7 @@ export function validateSnapshot(x: unknown, frameW: number = REPORT_BODY_MM.w):
 export const FONT_REQUIRED: readonly FontMark[] = ["body", "dotum"];
 export const FONT_OPTIONAL: readonly FontMark[] = ["label", "head"];
 /** 갈래 이름(화면 문구) — 도움말 「이 PC 상태」(report-font-status.tsx)와 같은 이름 */
-export const FONT_GROUP_NAME: Record<FontMark, string> = { body: "KoPub바탕(본문)", dotum: "KoPub돋움(굵은 글·제목 일부)", label: "맑은 고딕(표 머리·라벨)", head: "HY헤드라인M(제목)" };
+export const FONT_GROUP_NAME: Record<FontMark, string> = { body: "KoPub바탕(본문)", dotum: "KoPub돋움(굵은 글·제목 일부)", label: "맑은 고딕(표 머리·라벨)", head: "나눔스퀘어 Bold·ExtraBold(제목)" };
 
 const marksOf = (mark: string | undefined) => new Set((mark ?? "").split(/\s+/).filter(Boolean));
 /** 글꼴 표지 → 막는 갈래(blocked — 하나라도 있으면 화면 그대로 내려받기를 막음)·경고 갈래(warned) */

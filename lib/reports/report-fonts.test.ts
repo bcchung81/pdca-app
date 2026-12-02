@@ -22,14 +22,14 @@ test("표지 없음 → 자간 보정이 예전 값 그대로(글꼴 없는 PC�
   assert.deepEqual(FONT_PROBES.map((p) => p.mark), ["body", "dotum", "label", "head"]);
 });
 
-test("판단 굵기는 화면이 쓰는 굵기(본문 300·700, 돋움 700, 라벨 400·700, 제목 400)이고 그 굵기 글꼴 이름으로 잼", () => {
+test("판단 굵기는 화면이 쓰는 굵기(본문 300·700, 돋움 700, 라벨 400·700, 제목 400·900)이고 그 굵기 글꼴 이름으로 잼", () => {
   assert.deepEqual(
     FONT_PROBES.map((p) => [p.mark, p.checks.map((c) => `${c.weight}:${c.names[0]}`)]),
     [
       ["body", ["300:KoPub바탕체 Light", "700:KoPub바탕체 Bold"]],
       ["dotum", ["700:KoPub돋움체 Bold"]],
       ["label", ["400:맑은 고딕", "700:맑은 고딕 Bold"]],
-      ["head", ["400:HY헤드라인M"]],
+      ["head", ["400:나눔스퀘어 Bold", "900:나눔스퀘어 ExtraBold"]],
     ],
   );
 });
@@ -37,7 +37,7 @@ test("판단 굵기는 화면이 쓰는 굵기(본문 300·700, 돋움 700, 라�
 test("별칭 @font-face: local()만, PostScript 이름(2025 최종본 PDF)이 들어 있고 KoPubWorld(다른 판)는 없음", () => {
   const faces = fontFaceCss();
   assert.ok(REPORT_CSS.includes(faces));
-  for (const ps of ["KoPubBatangLight", "KoPubBatangMedium", "KoPubBatangBold", "KoPubDotumLight", "KoPubDotumMedium", "KoPubDotumBold", "MalgunGothic", "MalgunGothicBold", "H2hdrM", "HCRBatang"])
+  for (const ps of ["KoPubBatangLight", "KoPubBatangMedium", "KoPubBatangBold", "KoPubDotumLight", "KoPubDotumMedium", "KoPubDotumBold", "MalgunGothic", "MalgunGothicBold", "NanumSquareEB", "HCRBatang"])
     assert.ok(faces.includes(`local("${ps}")`), ps);
   assert.doesNotMatch(faces, /url\(/);
   assert.doesNotMatch(REPORT_CSS, /KoPubWorld/);
@@ -51,7 +51,7 @@ test("별칭 @font-face: local()만, PostScript 이름(2025 최종본 PDF)이 �
 });
 
 test("한글 파일 글꼴 이름(HWPX_FACES)은 화면 별칭과 같은 표에서 굵기로 가져온 이름 — 값은 예전 그대로", () => {
-  assert.deepEqual(HWPX_FACES, { body: "KoPub바탕체 Light", bodyB: "KoPub바탕체 Bold", dotumB: "KoPub돋움체 Bold", label: "맑은 고딕", head: "HY헤드라인M", num: "함초롬바탕" });
+  assert.deepEqual(HWPX_FACES, { body: "KoPub바탕체 Light", bodyB: "KoPub바탕체 Bold", dotumB: "KoPub돋움체 Bold", label: "맑은 고딕", head: "나눔스퀘어 Bold", headX: "나눔스퀘어 ExtraBold", num: "함초롬바탕" });
   const faces = fontFaceCss().split("\n");
   for (const [k, group, w] of [
     ["body", "body", 300],

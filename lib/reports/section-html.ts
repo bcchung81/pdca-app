@@ -913,7 +913,7 @@ function mgBody(spec: ReportSectionSpec, blocks: Block[], mg: NonNullable<Report
     if (p.evalNo !== ev) {
       ev = p.evalNo;
       th = "";
-      out.push(`<p class="k-biz"><span class="k-biz__no">평가내용${esc(String(p.evalNo))}</span><span>${esc(p.evalTitle)}</span></p>`);
+      out.push(`<p class="k-biz k-biz--eval"><span class="k-biz__no">평가내용${esc(String(p.evalNo))}</span><span>${esc(p.evalTitle)}</span></p>`);
     }
     const t = `${p.evalNo}.${p.themeNo}`;
     if (t !== th) {
