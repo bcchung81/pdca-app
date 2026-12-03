@@ -176,6 +176,20 @@ test("칸 내용 높이: 줄 배치 마지막 아래 + 안 여백, 줄 배치 �
   assert.equal(cellContentHeight(cell(0, 0, 1000)), 0);
 });
 
+test("띄운 표 높이: 위아래로 밀어내는 표는 크기 값이 낡았으면 행 높이 합(칸 내용 높이·문단 띄운 자리 둘 다), 크기 값이 크면 그대로, 글 앞으로 놓은 표는 크기 값 그대로", () => {
+  const inner = (wrap: string, height: number): Table => {
+    const t = table(1, 2, 1000, [cell(0, 0, 1000, { height: 3000 }), cell(1, 0, 1000, { height: 4000 })]);
+    return { ...t, pos: { ...t.pos, treatAsChar: false, wrap, height } } as Table;
+  };
+  const host = (t: Table): Cell => cell(0, 0, 1000, { margin: [0, 0, 100, 100], paras: [{ ...para("", [line(0, 1000)]), items: [{ kind: "obj", pos: 0, charPr: 0, obj: t }] }] });
+  assert.equal(cellContentHeight(host(inner("TOP_AND_BOTTOM", 2000))), 7000 + 200, "크기 값 2000이 낡음 → 행 합 7000");
+  assert.equal(cellContentHeight(host(inner("TOP_AND_BOTTOM", 9000))), 9000 + 200, "크기 값이 더 크면 그대로");
+  assert.equal(cellContentHeight(host(inner("IN_FRONT_OF_TEXT", 2000))), 2000 + 200, "글 앞으로 놓은 표는 크기 값");
+  const flowMin = (t: Table) => /min-height:([\d.]+)px/.exec(paraHtml(ctxOf([pp()]), host(t).paras[0], { first: true, last: true, prevAfter: 0, width: 1000, depth: 0 }).html)?.[1];
+  assert.equal(flowMin(inner("TOP_AND_BOTTOM", 2000)), f3(px(7000)));
+  assert.equal(flowMin(inner("IN_FRONT_OF_TEXT", 2000)), f3(px(2000)));
+});
+
 test("표 격자: 열 경계는 칸 폭 누적, 표 폭이 가장 넓은 행보다 좁아도 마지막 경계는 표 폭, 높이는 칸 높이 누적, 빈 경계는 고르게", () => {
   const g = tableGrid(table(3, 2, 3000, [cell(0, 0, 1000), cell(0, 1, 1000), cell(0, 2, 1000), cell(1, 0, 1000, { colSpan: 3, width: 3000, height: 2500 })]));
   assert.deepEqual(g.xs, [0, 1000, 2000, 3000]);

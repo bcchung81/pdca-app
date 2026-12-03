@@ -129,6 +129,16 @@ export function deleteLine(card: Json, linePath: string): { card: Json; focus: s
   const arr = getAt(c, arrPath);
   if (!Array.isArray(arr)) return { card: c, focus: null };
   arr.splice(idx, 1);
+  // 월별 실적 상자의 마지막 줄을 지우면 상자째 뺌(잘못 만든 상자를 없애는 길 — 기간 딱지는 고칠 수 없음). 상자가 하나뿐이면 원본 배치가
+  // 새 상자를 본뜰 행이 없어지므로 빈 상자로 둠
+  const box = /^do\.monthly\.(\d+)\.items$/.exec(arrPath);
+  if (box && !arr.length && c.do.monthly.length > 1) {
+    const n = Number(box[1]);
+    c.do.monthly.splice(n, 1);
+    const at = n > 0 ? n - 1 : 0;
+    const items = c.do.monthly[at]?.items;
+    return { card: c, focus: Array.isArray(items) && items.length ? `do.monthly.${at}.items.${n > 0 ? items.length - 1 : 0}` : null };
+  }
   const prev = [...arr.keys()].slice(0, idx).reverse().find((i) => typeof arr[i] === "string");
   return { card: c, focus: prev !== undefined ? `${arrPath}.${prev}` : null };
 }
@@ -153,6 +163,12 @@ export function toggleBox(card: Json, spec: string): Json {
     return k === n ? (b === "☑" ? "□" : "☑") : b;
   });
   return c;
+}
+
+/** 같은 기간(빈칸 무시, 「∼」는 「~」)의 월별 실적 상자가 이미 있는지 — 편집기 「+ 월별 실적」이 같은 기간 상자를 또 만들지 않게 */
+export function hasMonthly(card: Json, period: string): boolean {
+  const key = (s: unknown) => String(s ?? "").replace(/\s+/g, "").replace(/∼/g, "~");
+  return Array.isArray(card?.do?.monthly) && card.do.monthly.some((m: Json) => key(m?.period) === key(period));
 }
 
 /** [Do] 월별 실적 상자 하나 더(맨 끝) */

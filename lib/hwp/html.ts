@@ -303,6 +303,8 @@ export function cellLines(c: Cell): CellLine[] | null {
 
 /**
  * 칸이 내용에 필요한 높이: 한글이 저장한 줄 배치(마지막 줄 아래 끝, 쪽을 넘은 줄은 이어 붙임 — cellLines) + 띄운 개체 아래 끝 + 안 여백.
+ * 글을 위아래로 밀어내는 띄운 표의 높이는 표 크기 값(pos.height)과 그 표의 행 높이 합 중 큰 값 — 한글이 표 크기·칸 높이를 옛 값으로 둔 채 저장한 파일이 있음
+ * (261103판 주요사업3 7-가 [Do] Step 표: 크기 10616·행 합 37011 — 크기 값으로 칸을 잡으면 표가 아래 월별 상자 위로 넘침, floatTableHeight).
  * 줄 배치가 없는 문단(고친 글)이 있으면 알 수 없으므로 0(화면이 내용대로 늘림)
  */
 export function cellContentHeight(c: Cell): number {
@@ -315,11 +317,20 @@ export function cellContentHeight(c: Cell): number {
     for (const it of p.items)
       if (it.kind === "obj" && !it.obj.pos.treatAsChar && it.obj.pos.vertRelTo === "PARA") {
         const o = it.obj;
-        const h = o.kind === "table" ? o.pos.height : Math.abs(o.curH) || o.pos.height;
+        const h = o.kind === "table" ? floatTableHeight(o) : Math.abs(o.curH) || o.pos.height;
         bottom = Math.max(bottom, paraTop + o.pos.vertOffset + o.pos.outMargin[2] + h + o.pos.outMargin[3]);
       }
   });
   return bottom ? bottom + c.margin[2] + c.margin[3] : 0;
+}
+
+/**
+ * 띄운 표의 높이: 글을 위아래로 밀어내는 표(TOP_AND_BOTTOM)는 표 크기 값과 행 높이 합 중 큰 값(cellContentHeight 주석), 그 밖(글 앞·뒤 등)은 표 크기 값 그대로 —
+ * 글 앞으로 놓은 표는 작성자가 빈 문단으로 자리를 만들어 두므로(261103판 주요사업3 4-가) 밀어낼 높이를 늘리지 않음. 칸 높이와 띄운 자리(floatsHtml)가 같은 값을 씀
+ */
+function floatTableHeight(t: Table): number {
+  if (t.pos.wrap !== "TOP_AND_BOTTOM") return t.pos.height;
+  return Math.max(t.pos.height, tableGrid(t).hs.reduce((a, b) => a + b, 0));
 }
 
 /**
@@ -699,7 +710,7 @@ function floatsHtml(ctx: HtmlCtx, fl: Glyph[], pp: ParaPr, width: number, depth:
       const o = (g.item as Extract<Inline, { kind: "obj" }>).obj;
       const [ml, mr, mt, mb] = o.pos.outMargin;
       const w = o.kind === "table" ? o.pos.width : Math.abs(o.curW) || o.pos.width;
-      const h = o.kind === "table" ? o.pos.height : Math.abs(o.curH) || o.pos.height;
+      const h = o.kind === "table" ? floatTableHeight(o) : Math.abs(o.curH) || o.pos.height;
       const refLeft = o.pos.horzRelTo === "PARA" ? pp.left : 0;
       const refW = Math.max(0, width - (o.pos.horzRelTo === "PARA" ? pp.left + pp.right : 0));
       const ha = o.pos.horzAlign;

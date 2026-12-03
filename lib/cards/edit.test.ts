@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addMonthly, applyText, checkEditable, deleteLine, deletePairRow, getAt, insertLineAfter, insertPairRow, pairRowOf, recomputeDerived, toggleBox } from "./edit.ts";
+import { addMonthly, applyText, checkEditable, deleteLine, deletePairRow, getAt, hasMonthly, insertLineAfter, insertPairRow, pairRowOf, recomputeDerived, toggleBox } from "./edit.ts";
 import { renderMgmtCard } from "./render-mgmt.ts";
 import { renderCard } from "./render.ts";
 import { NO_SEED_CARDS, seedCards } from "../testing/originals.ts";
@@ -145,4 +145,33 @@ test("경영관리 짝 칸 표(지적 및 개선방안·전년도 환류) 행 �
   const one = deletePairRow(mg, "feedback", 0).card;
   assert.deepEqual(one.feedback.rows, [{ self: [], plan: [] }]);
   assert.deepEqual(one.feedback.headers, mg.feedback.headers, "머리 그대로");
+});
+
+test("월별 실적 상자: 마지막 줄을 지우면 상자째 빠지고(하나뿐이면 빈 상자로 둠) 초점은 앞 상자 끝 줄, 같은 기간 판정은 빈칸·「∼」 무시", () => {
+  const one = { id: "주요사업9/9-가", group: "주요사업9", taskNo: "9-가", title: "시험 과제", do: { lines: [], monthly: [{ period: "1월~10월", periodTokens: ["1월", "~", "10월"], periodLines: ["1월", "~", "10월"], items: ["∙ 가", "- 나"] }] } };
+  const three = addMonthly(addMonthly(one, "12월").card, "11월").card;
+  assert.deepEqual(three.do.monthly.map((m: { period: string }) => m.period), ["1월~10월", "12월", "11월"]);
+
+  // 잘못 만든 12월 상자: 하나뿐인 줄을 지우면 상자째 빠짐, 초점은 앞 상자 끝 줄
+  const del = deleteLine(three, "do.monthly.1.items.0");
+  assert.deepEqual(del.card.do.monthly.map((m: { period: string }) => m.period), ["1월~10월", "11월"]);
+  assert.equal(del.focus, "do.monthly.0.items.1");
+  assert.equal(three.do.monthly.length, 3, "원본 카드는 그대로");
+  // 줄이 남는 상자는 줄만
+  const line = deleteLine(three, "do.monthly.0.items.0");
+  assert.equal(line.card.do.monthly.length, 3);
+  assert.deepEqual(line.card.do.monthly[0].items, ["- 나"]);
+  // 맨 앞 상자가 비면 빠지고 초점은 새 맨 앞 상자 첫 줄
+  const first = deleteLine(deleteLine(three, "do.monthly.0.items.1").card, "do.monthly.0.items.0");
+  assert.deepEqual(first.card.do.monthly.map((m: { period: string }) => m.period), ["12월", "11월"]);
+  assert.equal(first.focus, "do.monthly.0.items.0");
+  // 상자가 하나뿐이면 빈 상자로 둠(원본 배치가 새 상자를 본뜰 행)
+  const last = deleteLine(deleteLine(one, "do.monthly.0.items.1").card, "do.monthly.0.items.0");
+  assert.equal(last.card.do.monthly.length, 1);
+  assert.deepEqual(last.card.do.monthly[0].items, []);
+
+  assert.equal(hasMonthly(three, " 12 월"), true);
+  assert.equal(hasMonthly(three, "1월 ∼ 10월"), true);
+  assert.equal(hasMonthly(three, "9월"), false);
+  assert.equal(hasMonthly({}, "9월"), false);
 });

@@ -3,7 +3,7 @@
 import { Plus, Save } from "lucide-react";
 import { type Ref, useActionState, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type SaveState, saveCard } from "../../app/(app)/cards/actions";
-import { type PairKey, type SuggestionLike, addMonthly, applySuggestion, applyText, deleteLine, deletePairRow, insertLineAfter, insertPairRow, toggleBox } from "../../lib/cards/edit.ts";
+import { type PairKey, type SuggestionLike, addMonthly, applySuggestion, applyText, deleteLine, deletePairRow, hasMonthly, insertLineAfter, insertPairRow, toggleBox } from "../../lib/cards/edit.ts";
 import type { DraftSource } from "../../lib/cards/draft-edits.ts";
 import { canonicalJson, fixedLabelOf } from "../../lib/cards/fixed.ts";
 import { isMgmtCard } from "../../lib/cards/mgmt-card.ts";
@@ -741,6 +741,10 @@ export function CardEditor(props: {
               onClick={() => {
                 const p = period.trim();
                 if (!p) return;
+                if (hasMonthly(cardRef.current, p)) {
+                  setToast({ text: `「${p}」 상자가 이미 있습니다. 왼쪽 기간 칸에 다른 기간(예: 11월)을 적고 추가해 주세요. 잘못 만든 빈 상자는 그 줄을 지우면 없어집니다.`, tone: "warn" });
+                  return;
+                }
                 const { card: next, path } = addMonthly(cardRef.current, p);
                 restructure(next, path);
               }}
