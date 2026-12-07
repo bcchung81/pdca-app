@@ -33,7 +33,7 @@ export function MaterialRequestsPanel({ dept, from, teamQs, year }: { dept: Dept
                   {c.title}
                 </span>
                 <span className="shrink-0 font-mono text-xs text-muted-2">{c.total}건</span>
-                <Link href={withReturn(`/reports/cards/${c.uid}${teamQs ? `?${teamQs.slice(0, -1)}` : ""}`, from)} className="shrink-0 text-xs font-semibold text-link no-underline hover:underline" title="이 과제의 구성안·초안 화면으로">
+                <Link prefetch={false} href={withReturn(`/reports/cards/${c.uid}${teamQs ? `?${teamQs.slice(0, -1)}` : ""}`, from)} className="shrink-0 text-xs font-semibold text-link no-underline hover:underline" title="이 과제의 구성안·초안 화면으로">
                   열기
                 </Link>
               </div>

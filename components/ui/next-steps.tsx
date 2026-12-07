@@ -72,7 +72,7 @@ export function NextSteps({ id, title, steps, action, empty, inset }: { id: stri
             <StatusMark tone={s.tone} />
             <span className={`text-sm font-semibold whitespace-nowrap ${s.now ? "text-navy" : "text-ink"}`}>{s.label}</span>
             {s.href ? (
-              <Link href={s.href} className={`inline-flex min-h-6 items-center text-ui whitespace-nowrap text-link no-underline hover:underline ${s.now ? "font-semibold" : ""}`}>
+              <Link prefetch={false} href={s.href} className={`inline-flex min-h-6 items-center text-ui whitespace-nowrap text-link no-underline hover:underline ${s.now ? "font-semibold" : ""}`}>
                 {s.state}
               </Link>
             ) : (

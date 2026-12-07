@@ -142,13 +142,13 @@ export function StatPanel({ title, total, unit = "건", segments, allHref, allOn
             {shown.map((s) => {
               const cls = `block h-2.5 min-w-[3px] rounded-chip ${SEG_TONE[s.tone]}`;
               const style = { flexGrow: s.n, flexBasis: 0 };
-              return s.href ? <Link key={s.label} href={s.href} scroll={false} aria-label={`${s.label} ${s.n}${unit}`} title={s.title ?? `${s.label} ${s.n}`} style={style} className={cls} /> : <span key={s.label} title={s.title ?? `${s.label} ${s.n}`} style={style} className={cls} />;
+              return s.href ? <Link prefetch={false} key={s.label} href={s.href} scroll={false} aria-label={`${s.label} ${s.n}${unit}`} title={s.title ?? `${s.label} ${s.n}`} style={style} className={cls} /> : <span key={s.label} title={s.title ?? `${s.label} ${s.n}`} style={style} className={cls} />;
             })}
             {sum === 0 && <span className="block h-2.5 grow rounded-chip bg-line" />}
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs leading-4 text-muted-2">
             {allHref && (
-              <Link href={allHref} scroll={false} aria-current={allOn ? "true" : undefined} className={`flex items-center gap-1.5 no-underline hover:text-navy ${allOn ? "font-bold text-navy" : ""}`}>
+              <Link prefetch={false} href={allHref} scroll={false} aria-current={allOn ? "true" : undefined} className={`flex items-center gap-1.5 no-underline hover:text-navy ${allOn ? "font-bold text-navy" : ""}`}>
                 {allLabel} <b className="font-mono font-medium text-navy">{total ?? sum}</b>
               </Link>
             )}
@@ -162,7 +162,7 @@ export function StatPanel({ title, total, unit = "건", segments, allHref, allOn
               );
               const cls = `flex items-center gap-1.5 whitespace-nowrap ${s.on ? "font-bold text-navy" : ""}`;
               return s.href ? (
-                <Link key={s.label} href={s.href} scroll={false} aria-current={s.on ? "true" : undefined} title={s.title} className={`${cls} no-underline hover:text-navy`}>
+                <Link prefetch={false} key={s.label} href={s.href} scroll={false} aria-current={s.on ? "true" : undefined} title={s.title} className={`${cls} no-underline hover:text-navy`}>
                   {body}
                 </Link>
               ) : (
@@ -179,7 +179,7 @@ export function StatPanel({ title, total, unit = "건", segments, allHref, allOn
           metrics.map((m) => {
             const cls = `${metricCls} shrink-0 border-l border-row-line pl-7 max-md:pl-4`;
             return m.href ? (
-              <Link key={m.label} href={m.href} title={m.title} className={`${cls} no-underline hover:text-navy`}>
+              <Link prefetch={false} key={m.label} href={m.href} title={m.title} className={`${cls} no-underline hover:text-navy`}>
                 {metricBody(m)}
               </Link>
             ) : (
@@ -192,7 +192,7 @@ export function StatPanel({ title, total, unit = "건", segments, allHref, allOn
           <div className="grid min-w-0 grow grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-x-7 gap-y-3">
             {metrics.map((m) =>
               m.href ? (
-                <Link key={m.label} href={m.href} title={m.title} className={`${metricCls} no-underline hover:text-navy`}>
+                <Link prefetch={false} key={m.label} href={m.href} title={m.title} className={`${metricCls} no-underline hover:text-navy`}>
                   {metricBody(m)}
                 </Link>
               ) : (
@@ -237,7 +237,7 @@ export function LinkTabs({ label, tabs }: { label: string; tabs: Array<{ href: s
     // 좁은 폭: 줄어들어 가로 스크롤 한 줄(넘쳐서 옆 영역을 덮지 않게), 칩 높이 36px
     <nav className="flex min-w-0 shrink-0 gap-0.5 overflow-x-auto rounded-lg border border-line-strong bg-paper p-0.5 [scrollbar-width:none] max-md:max-w-full max-md:shrink" aria-label={label}>
       {tabs.map((t) => (
-        <Link
+        <Link prefetch={false}
           key={t.href}
           aria-current={t.on ? "page" : undefined}
           href={t.href}

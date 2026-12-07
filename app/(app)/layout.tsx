@@ -14,10 +14,9 @@ import { homeFor } from "../../lib/auth/access.ts";
 import { ROLE_LABEL, getCurrentUser } from "../../lib/auth/dal.ts";
 import { compareTaskNo, compareUnitId } from "../../lib/cards/view.ts";
 import { navBadges } from "../../lib/nav-badges.ts";
-import { getTrack, getView, visibleEvalKinds } from "../../lib/tracks/current.ts";
+import { activeCards, getTrack, getView, visibleEvalKinds } from "../../lib/tracks/current.ts";
 import type { TrackId } from "../../lib/tracks/index.ts";
 import { cardTrackOf, visibleViews } from "../../lib/tracks/views.ts";
-import { createClient } from "../../lib/supabase/server.ts";
 import { signOut } from "../login/actions";
 import "../../lib/cards/card.css";
 import "../../components/cards/card-marks.css";
@@ -29,15 +28,16 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   const navMode: NavMode = saved === "collapsed" || saved === "open" ? saved : "auto";
   if (!user?.active) return <>{children}</>;
   const who = user.displayName || user.email;
-  // 과제 빠른 찾기 목록(볼 수 있는 카드만 — RLS)
-  const supabase = await createClient();
-  const track = await getTrack();
+  // 사용자만 있으면 되는 읽기는 한 단계로: 보기·평가구분·과제 빠른 찾기 목록(볼 수 있는 카드만 — RLS). 배지는 보기·트랙이 정해지는 대로(부서 담당자의 트랙은 같은 카드 목록에서 셈)
   // 보기(카드 트랙 + 지표가 있는 평가구분): 평가구분 보기면 카드 트랙 배지를 세지 않음(lib/tracks/views.ts — 보이는 평가구분이 없으면 예전과 같음)
-  const [view, evalKinds] = await Promise.all([getView(), visibleEvalKinds()]);
-  const cardTrack = cardTrackOf(view);
-  const [{ data: cards }, badges] = await Promise.all([
-    supabase.from("cards").select("uid, task_no, title, team:teams(name), unit:eval_units(card_group, track)").eq("status", "active"),
-    cardTrack ? navBadges(user, track) : Promise.resolve<Record<string, number>>({}),
+  const [view, evalKinds, { data: cards }, badges] = await Promise.all([
+    getView(),
+    visibleEvalKinds(),
+    activeCards(),
+    Promise.all([getView(), getTrack()]).then(([view, track]) => {
+      const cardTrack = cardTrackOf(view);
+      return cardTrack ? navBadges(user, track) : Promise.resolve<Record<string, number>>({});
+    }),
   ]);
   const first = <X,>(v: X | X[] | null): X | null => (Array.isArray(v) ? (v[0] ?? null) : v);
   const findItems: FindItem[] = (cards ?? [])
@@ -78,7 +78,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
                     <span className="truncate text-xs text-muted">{place}</span>
                   </span>
                 </span>
-                <Link href="/help" className="flex h-10 items-center rounded-md px-3 text-sm font-medium text-muted-2 no-underline hover:bg-paper/60">
+                <Link href="/help" prefetch={false} className="flex h-10 items-center rounded-md px-3 text-sm font-medium text-muted-2 no-underline hover:bg-paper/60">
                   도움말
                 </Link>
                 <form action={signOut}>
@@ -99,7 +99,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
           {/* 진행 중인 AI 작업(없으면 안 그림 — components/shell/ai-jobs-menu.tsx) */}
           <AiJobsMenu />
           <QuickFind items={findItems} base={user.role === "dept_user" ? "/my" : "/cards"} />
-          <Link href="/help" className="shrink-0 text-xs whitespace-nowrap text-link no-underline hover:underline max-md:hidden">
+          <Link href="/help" prefetch={false} className="shrink-0 text-xs whitespace-nowrap text-link no-underline hover:underline max-md:hidden">
             도움말
           </Link>
           <div className="flex size-[30px] shrink-0 items-center justify-center rounded-full border border-navy font-serif text-sm font-semibold text-navy max-md:hidden" aria-hidden="true">

@@ -69,6 +69,16 @@ export async function proxy(request: NextRequest, event: NextFetchEvent) {
   return response;
 }
 
+// 앱 라우터의 미리 불러오기(prefetch)는 지나가지 않음 — 함수 호출 절반이 여기였음. loading.tsx가 없어 prefetch는 라우트 틀만 받고,
+// 머리글은 누구나 붙일 수 있으므로 화면·라우트 핸들러는 늘 안에서 사용자를 다시 확인해야 함(lib/auth/dal.ts).
+// 브라우저 자체의 문서 미리 열기(purpose: prefetch)는 세션 쿠키 갱신이 필요할 수 있어 그대로 지나감
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|woff2?)$).*)"],
+  matcher: [
+    {
+      source: "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|woff2?)$).*)",
+      missing: [
+        { type: "header", key: "next-router-prefetch" },
+      ],
+    },
+  ],
 };

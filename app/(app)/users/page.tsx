@@ -190,7 +190,7 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
                   return (
                     <tr key={u.id} className={`h-12 ${selected ? "bg-row-hover" : "hover:bg-row-hover"} ${u.active ? "" : "text-muted"}`}>
                       <td className={`${cell} ${T.stickTd}`}>
-                        <Link href={href({ edit: u.id })} scroll={false} className={`block truncate no-underline hover:underline ${u.displayName && u.active ? "font-semibold text-navy" : "text-muted"}`} title="눌러서 수정">
+                        <Link prefetch={false} href={href({ edit: u.id })} scroll={false} className={`block truncate no-underline hover:underline ${u.displayName && u.active ? "font-semibold text-navy" : "text-muted"}`} title="눌러서 수정">
                           {u.displayName || "이름 미입력"}
                           {u.id === me.id ? <span className="ml-1 text-xs font-normal text-muted">(나)</span> : null}
                           {!u.active ? <span className="ml-1 rounded-chip border border-field-line px-[5px] text-xs font-normal">중지</span> : null}

@@ -39,7 +39,7 @@ export function CrossChecksPanel({ mg, duplicates, orphans, unitName, cardHref, 
                   const href = cardHref(l.cardId);
                   return (
                     <div key={`${l.cardId}|${l.text}`} className="flex min-w-0 gap-2 py-0.5 text-sm">
-                      <span className="w-[140px] shrink-0 truncate">{href ? <Link href={withReturn(href, from)} className={LINK}>{l.taskNo}</Link> : l.taskNo}</span>
+                      <span className="w-[140px] shrink-0 truncate">{href ? <Link prefetch={false} href={withReturn(href, from)} className={LINK}>{l.taskNo}</Link> : l.taskNo}</span>
                       <span className="min-w-0 break-keep text-ink" title={l.text}>{l.text}</span>
                     </div>
                   );
@@ -71,7 +71,7 @@ export function CrossChecksPanel({ mg, duplicates, orphans, unitName, cardHref, 
                     {o.nearest ? (
                       <>
                         가장 가까운 카드{" "}
-                        {href ? <Link href={withReturn(href, from)} className={LINK}>{o.nearest.taskNo}</Link> : o.nearest.taskNo} · 겹침 {o.nearest.score.toFixed(2)}
+                        {href ? <Link prefetch={false} href={withReturn(href, from)} className={LINK}>{o.nearest.taskNo}</Link> : o.nearest.taskNo} · 겹침 {o.nearest.score.toFixed(2)}
                       </>
                     ) : (
                       "이 지표 카드에 지적 행이 없음"

@@ -232,15 +232,25 @@ export function AiAssist(props: {
   useEffect(() => {
     void loadDocs();
   }, [loadDocs]);
-  // 진행 줄의 「공통 지식」·「최종 점검표」: 선별 방식이 적용되는 요청 → 고른 원문 수(서버가 요청 때와 같은 범위·묶음으로 셈, 없으면 통째로 넣기)와 최종 점검표 유무(작성지원 자료 범위). 요청을 보낼 수 없는 화면에서는 안 물음
-  const [preview, setPreview] = useState<Awaited<ReturnType<typeof getCardSelectPreview>>>({ selected: {}, inspection: false });
+  // 진행 줄의 「공통 지식」·「최종 점검표」: 선별 방식이 적용되는 요청 → 고른 원문 수(서버가 요청 때와 같은 범위·묶음으로 셈, 없으면 통째로 넣기)와 최종 점검표 유무(작성지원 자료 범위).
+  // 카드 열 때가 아니라 진행 줄이 생길 때(요청을 보냄·기다리던 요청을 되살림)마다 물음(카드 열 때 1~2초 서버 일을 덜려고 — 2026-12-07 속도 S3). 받기 전(null)에는 근거 목록을 비워 지어내지 않음
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof getCardSelectPreview>> | null>(null);
   // 진행 줄의 「컨설팅 의견」: 이 카드 요청에 넣는 외부 컨설팅 의견 제목(경영관리 카드에만 — 서버가 요청 때와 같은 조회로 읽음)
   const [consult, setConsult] = useState<string[]>([]);
   useEffect(() => {
     if (props.preview || props.unavailable) return;
-    void getCardSelectPreview(uid).then(setPreview);
     void getCardConsultTitles(uid).then(setConsult);
   }, [uid, props.preview, props.unavailable]);
+  useEffect(() => {
+    if (!pending || props.preview || props.unavailable) return;
+    let alive = true;
+    void getCardSelectPreview(uid).then((p) => {
+      if (alive) setPreview(p);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [uid, pending, props.preview, props.unavailable]);
   const upload = props.canUpload !== false && canEdit;
   // 근거로 들어가는 자료: 카드 자료 전부에서 화면에서 뺀 것과 AI가 못 읽는 것만 제외
   const includedDocs = docs.filter((d) => !off.has(d.id) && d.parseStatus !== "failed");
@@ -521,7 +531,7 @@ export function AiAssist(props: {
                 </div>
                 {t.status === "pending" && (
                   // 진행 줄: 경과 시간 · 넣은 근거(누르면 펼침). 질문의 「앞 대화」는 이 차례 전에 받은 답 수
-                  <AiProgress spec={assistProgress(progressMode(t.mode), { files: t.files ?? [], history: turns.slice(0, idx).filter((x) => x.status === "ok").length, selected: preview.selected[progressMode(t.mode)], selectNote: preview.notes?.[progressMode(t.mode)], inspection: preview.inspection, track: preview.track, consult })} startedAt={Date.parse(t.at)} />
+                  <AiProgress spec={preview ? assistProgress(progressMode(t.mode), { files: t.files ?? [], history: turns.slice(0, idx).filter((x) => x.status === "ok").length, selected: preview.selected[progressMode(t.mode)], selectNote: preview.notes?.[progressMode(t.mode)], inspection: preview.inspection, track: preview.track, consult }) : { ...assistProgress(progressMode(t.mode), { files: [] }), sources: [] }} startedAt={Date.parse(t.at)} />
                 )}
                 {t.status === "error" && (
                   <p role="alert" className="rounded-md border border-error-line bg-error-bg px-3 py-2 text-ui text-error-strong">

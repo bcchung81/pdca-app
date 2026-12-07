@@ -142,10 +142,10 @@ function DraftTable({ rows, teamQs, from, preview }: { rows: CardSubmitRow[]; te
                   <td className={`${T.td} text-center font-mono text-xs`}>{has ? r.humanEdits : null}</td>
                   <td className={T.td}>
                     <div className="flex items-center gap-1.5">
-                      <Link href={href} className={T.btnSm} title={has ? "과제별 초안 열기" : "카드와 첨부 자료로 초안 쓰기"}>
+                      <Link prefetch={false} href={href} className={T.btnSm} title={has ? "과제별 초안 열기" : "카드와 첨부 자료로 초안 쓰기"}>
                         {has ? "초안 열기" : preview ? "초안 보기" : "초안 쓰기"}
                       </Link>
-                      <Link href={withReturn(`/my?${teamQs}peek=${r.uid}`, from)} className={T.btnQuiet} title={`${r.taskNo} 과제관리카드 보기`}>
+                      <Link prefetch={false} href={withReturn(`/my?${teamQs}peek=${r.uid}`, from)} className={T.btnQuiet} title={`${r.taskNo} 과제관리카드 보기`}>
                         카드
                       </Link>
                     </div>
@@ -381,7 +381,7 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
         // 확정할 수 없는 까닭(확정 단추 옆 글) — 서버 확정 검사와 같은 문구(submitBlockedReason). 「자료 준비」는 확정 전이가 없음(canMove)
         const why = submitBlockedReason(readiness) ?? (r.status === "preparing" ? "보고서가 「자료 준비」 상태라 아직 확정할 수 없습니다 — 과제별 초안이 저장되면 「초안 작성」으로 바뀝니다" : !scope.preview && readiness.checks.length ? "확인할 것은 확정을 막지 않습니다 — 확정하면 확인 창에 한 번 더 보입니다" : null);
         const previewLink = (
-          <Link href={withReturn(`/reports/${r.id}${teamQs ? `?${teamQs.slice(0, -1)}` : ""}`, selfHref)} className={`${T.btnQuiet} ml-auto`} title="제출물 미리보기·성과관리팀 코멘트 보기">
+          <Link prefetch={false} href={withReturn(`/reports/${r.id}${teamQs ? `?${teamQs.slice(0, -1)}` : ""}`, selfHref)} className={`${T.btnQuiet} ml-auto`} title="제출물 미리보기·성과관리팀 코멘트 보기">
             제출물 미리보기
           </Link>
         );
@@ -444,7 +444,7 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
                       {kpiGapList.map((k) => (
                         <li key={`${k.uid}#${k.name}`} className="flex min-w-0 items-center gap-2 text-ui">
                           <span className="min-w-0 truncate">{k.name}</span>
-                          <Link href={draftHref(k.uid, teamQs, selfHref)} className="shrink-0 font-mono text-navy no-underline hover:underline" title={`${k.taskNo} 과제별 초안 열기`}>
+                          <Link prefetch={false} href={draftHref(k.uid, teamQs, selfHref)} className="shrink-0 font-mono text-navy no-underline hover:underline" title={`${k.taskNo} 과제별 초안 열기`}>
                             {k.taskNo}
                           </Link>
                         </li>

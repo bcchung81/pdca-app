@@ -299,7 +299,7 @@ export function CardBoard(props: {
                   <tr key={r.id} className={`group h-12 ${selected ? "bg-row-hover" : "hover:bg-row-hover"}`}>
                     <td data-col="title" className={`${cell} border-r border-r-row-line pl-4 ${bg}`}>
                       <div className="flex min-w-0 items-center gap-1">
-                        <Link
+                        <Link prefetch={false}
                           href={boardHref(view, r.uid, props.base)}
                           scroll={false}
                           data-card-link
@@ -320,7 +320,7 @@ export function CardBoard(props: {
                           <span className="hidden shrink-0 rounded border border-field-line bg-paper px-1.5 text-xs font-semibold text-muted-2 group-hover:inline">열기</span>
                         </Link>
                         {props.draftLink && (
-                          <Link
+                          <Link prefetch={false}
                             href={withReturn(`/reports/cards/${r.uid}${props.base?.keep ? `?${new URLSearchParams(props.base.keep)}` : ""}`, returnHref)}
                             title="경평 초안 — 과제별 초안 열기"
                             aria-label={`${r.taskNo} 경평 초안 열기`}

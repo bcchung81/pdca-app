@@ -113,10 +113,11 @@ export function useCardWorkspace(props: WorkspaceProps) {
     return () => document.removeEventListener("mousedown", onDown);
   }, [menu]);
 
+  // 저장 뒤 화면 갱신은 서버가 함: 저장 경로(saveCard·saveDraft·revertCard·restoreCardBlocks)가 바꾼 때마다 revalidatePath를 불러
+  // 그 응답에 지금 화면이 다시 그려져 옴(Next 16 revalidatePath — 서버 함수에서 부르면 보고 있는 화면 갱신). 여기서 refresh를 또 하면 같은 화면을 한 번 더 그림(2026-12-07 속도 S4)
   const onSaved = useCallback(() => {
     setSavedTick((n) => n + 1);
-    router.refresh();
-  }, [router]);
+  }, []);
 
   // 확정(원장 반영): 편집기에 남은 변경을 먼저 저장한 뒤 — 저장 못 하면 확정하지 않음(옛 작성본이 원장에 들어가지 않게)
   const draftOp = (op: "confirm" | "withdraw") =>

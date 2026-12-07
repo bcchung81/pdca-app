@@ -127,7 +127,7 @@ function CardChip({ ctx, id, taskNo }: { ctx: FormCtx; id: string; taskNo: strin
   const uid = ctx.uids[id];
   const cls = "inline-flex h-5 shrink-0 items-center rounded-chip border border-field-line px-[5px] font-mono text-xs leading-5 whitespace-nowrap";
   return uid ? (
-    <Link href={withReturn(`/reports/cards/${uid}`, ctx.from)} title={`${taskNo} 과제별 초안`} className={`${cls} text-link no-underline hover:border-navy`}>
+    <Link prefetch={false} href={withReturn(`/reports/cards/${uid}`, ctx.from)} title={`${taskNo} 과제별 초안`} className={`${cls} text-link no-underline hover:border-navy`}>
       {taskNo}
     </Link>
   ) : (

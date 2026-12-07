@@ -128,7 +128,7 @@ export default async function BusinessLayoutPage({ params, searchParams }: PageP
         <nav aria-label={mg ? "지표 고르기" : "주요사업 고르기"} className="flex shrink-0 flex-wrap items-center gap-1">
           <span className="mr-0.5 text-xs font-semibold text-muted-2">{mg ? "지표" : "주요사업"}</span>
           {units.map((x, i) => (
-            <Link
+            <Link prefetch={false}
               key={x.id}
               href={`/reports/business/${encodeURIComponent(x.id)}${mapOn ? "?map=1" : ""}`}
               aria-current={x.id === unit ? "page" : undefined}
@@ -295,7 +295,7 @@ function Metric({ label, value, note, warn, href, title }: { label: string; valu
     </>
   );
   return href ? (
-    <Link href={href} title={title} className="flex items-baseline gap-1 whitespace-nowrap no-underline hover:underline">
+    <Link prefetch={false} href={href} title={title} className="flex items-baseline gap-1 whitespace-nowrap no-underline hover:underline">
       {body}
     </Link>
   ) : (
@@ -308,7 +308,7 @@ function Metric({ label, value, note, warn, href, title }: { label: string; valu
 /** 카드 밖 부분 화면으로 가는 작은 링크 */
 function PartsLink({ href }: { href: string }) {
   return (
-    <Link href={href} className="text-xs font-semibold text-link no-underline hover:underline">
+    <Link prefetch={false} href={href} className="text-xs font-semibold text-link no-underline hover:underline">
       카드 밖 부분에서 고치기
     </Link>
   );
@@ -346,7 +346,7 @@ function OutsideSheet({ o, html, href, remarkNote }: { o: LaidOutside; html: str
 /** 과제별 초안 작성 화면 아이콘(돌아올 곳 = 이 화면) */
 function WriteLink({ uid, title, from }: { uid: string; title: string; from: string }) {
   return (
-    <Link href={withReturn(`/reports/cards/${uid}`, from)} title={`${title} — 작성 화면`} aria-label={`${title} 작성 화면`} className="flex size-6 shrink-0 items-center justify-center rounded text-link hover:bg-row-hover">
+    <Link prefetch={false} href={withReturn(`/reports/cards/${uid}`, from)} title={`${title} — 작성 화면`} aria-label={`${title} 작성 화면`} className="flex size-6 shrink-0 items-center justify-center rounded text-link hover:bg-row-hover">
       <SquarePen size={13} aria-hidden="true" />
     </Link>
   );
@@ -483,7 +483,7 @@ function SidePanel({ layout, byUid, excluded, notInOutline, from, rule, heads, n
 function CardChips({ label, tone, list, note, from, row, keyCls }: { label: string; tone: Tone; list: Array<{ uid: string; taskNo: string; title: string; note?: string }>; note?: string; from: string; row: string; keyCls: string }) {
   if (!list.length) return null;
   const chip = (c: (typeof list)[number]) => (
-    <Link key={c.uid} href={withReturn(`/reports/cards/${c.uid}`, from)} title={`${c.title}${c.note ? ` · ${c.note}` : ""} — 작성 화면`} className="no-underline">
+    <Link prefetch={false} key={c.uid} href={withReturn(`/reports/cards/${c.uid}`, from)} title={`${c.title}${c.note ? ` · ${c.note}` : ""} — 작성 화면`} className="no-underline">
       <Tag tone={tone}>{c.taskNo}</Tag>
     </Link>
   );

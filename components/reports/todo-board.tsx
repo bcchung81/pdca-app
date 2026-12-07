@@ -78,7 +78,7 @@ function Table({ rows, mg, linkFor, from }: { rows: TodoRow[]; mg: boolean; link
                 </td>
                 <td className={T.td}>
                   {href && (
-                    <Link href={href} className={T.btn} title={r.teamId === null ? "카드 밖 부분 화면으로" : "이 부서 담당자에게 보이는 경평 초안(읽기 전용)"}>
+                    <Link prefetch={false} href={href} className={T.btn} title={r.teamId === null ? "카드 밖 부분 화면으로" : "이 부서 담당자에게 보이는 경평 초안(읽기 전용)"}>
                       열기
                     </Link>
                   )}

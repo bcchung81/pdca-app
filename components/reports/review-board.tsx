@@ -265,10 +265,10 @@ export function ReviewBoard({
                       코멘트 {cnt.total}
                     </Tag>
                   )}
-                  <Link href={c.cardHref} className={HEAD_BTN}>
+                  <Link prefetch={false} href={c.cardHref} className={HEAD_BTN}>
                     카드 보기
                   </Link>
-                  <Link href={c.draftHref} className={HEAD_BTN}>
+                  <Link prefetch={false} href={c.draftHref} className={HEAD_BTN}>
                     과제별 초안 열기
                   </Link>
                   {canComment && (
@@ -282,14 +282,14 @@ export function ReviewBoard({
                 ) : c.recountFail && c.state !== "none" && c.state !== "outline" ? (
                   <div id={`rv-card-${c.uid}`} className="flex items-center gap-2 rounded-md border border-dashed border-warn/60 bg-warn-bg px-4 py-6 text-ui text-warn">
                     <span className="min-w-0">저장된 초안을 그릴 수 없습니다 — {c.recountFail.reason}</span>
-                    <Link href={c.draftHref} className="ml-auto shrink-0 text-xs font-semibold text-link no-underline hover:underline">
+                    <Link prefetch={false} href={c.draftHref} className="ml-auto shrink-0 text-xs font-semibold text-link no-underline hover:underline">
                       과제별 초안 열기
                     </Link>
                   </div>
                 ) : (
                   <div id={`rv-card-${c.uid}`} className="flex items-center gap-2 rounded-md border border-dashed border-field-line bg-field px-4 py-6 text-ui text-muted-2">
                     초안 없음
-                    <Link href={c.draftHref} className="ml-auto shrink-0 text-xs font-semibold text-link no-underline hover:underline">
+                    <Link prefetch={false} href={c.draftHref} className="ml-auto shrink-0 text-xs font-semibold text-link no-underline hover:underline">
                       초안 만들기
                     </Link>
                   </div>

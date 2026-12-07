@@ -136,7 +136,7 @@ export default async function MyInspectionsPage({ searchParams }: PageProps<"/my
                     <td className={`${T.td} text-ui text-muted-2`}>{monthLabel(i.period)} 점검</td>
                     <td className={`${T.td} font-mono text-ui text-navy`}>{i.card.taskNo}</td>
                     <td className={`${T.td} truncate`}>
-                      <Link href={href({ peek: String(i.id) })} scroll={false} title={i.card.title} className="block truncate font-semibold text-navy no-underline hover:underline">
+                      <Link prefetch={false} href={href({ peek: String(i.id) })} scroll={false} title={i.card.title} className="block truncate font-semibold text-navy no-underline hover:underline">
                         {i.card.title}
                       </Link>
                     </td>

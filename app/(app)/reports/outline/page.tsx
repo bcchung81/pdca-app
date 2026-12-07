@@ -265,7 +265,7 @@ function SubRows({ sub, rows, year, half, maxPages, gap }: { sub: string; rows: 
           <tr key={r.card_id} className={`${T.row} ${r.included ? "" : "opacity-60"}`}>
             <td className={`${T.td} pl-6 font-mono text-ui text-navy`}>{c?.task_no}</td>
             <td className={`${T.td} truncate`}>
-              <Link href={withReturn(`/cards/${c?.uid}`, "/reports/outline")} className="font-semibold text-navy no-underline hover:underline" title={c?.title}>
+              <Link prefetch={false} href={withReturn(`/cards/${c?.uid}`, "/reports/outline")} className="font-semibold text-navy no-underline hover:underline" title={c?.title}>
                 {c?.title}
               </Link>
             </td>

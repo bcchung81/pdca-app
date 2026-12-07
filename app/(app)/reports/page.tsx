@@ -173,7 +173,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
                           return (
                             <tr key={r.id} className={T.row}>
                               <td className={`${T.td} ${T.stickTd} truncate`}>
-                                <Link href={withReturn(`/reports/${r.id}`, selfHref)} className="font-semibold text-navy no-underline hover:underline" title={`${r.hq ?? ""} ${r.teamName}`}>
+                                <Link prefetch={false} href={withReturn(`/reports/${r.id}`, selfHref)} className="font-semibold text-navy no-underline hover:underline" title={`${r.hq ?? ""} ${r.teamName}`}>
                                   {r.teamName}
                                 </Link>
                                 {r.leadTeamId === r.teamId && (
@@ -184,7 +184,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
                               </td>
                               <td className={`${T.td} font-mono text-ui text-muted-2`}>{cs.length}</td>
                               <td className={`${T.td} font-mono text-ui ${ready.total && ready.drafted < ready.total ? "text-warn" : "text-muted-2"}`}>
-                                <Link href={withReturn(`/reports/${r.id}`, selfHref)} className="text-inherit no-underline hover:underline" title="과제별 초안(카드마다) 진행 — 눌러 검토 화면으로">
+                                <Link prefetch={false} href={withReturn(`/reports/${r.id}`, selfHref)} className="text-inherit no-underline hover:underline" title="과제별 초안(카드마다) 진행 — 눌러 검토 화면으로">
                                   {ready.drafted}/{ready.total}
                                 </Link>
                               </td>
@@ -204,7 +204,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
                               <td className={`${T.td} font-mono text-ui ${open.get(r.id) ? "text-ink" : "text-muted"}`}>{open.get(r.id) ?? 0}</td>
                               <td className={T.td}>{r.reviewNote ? <Tag tone="warn" title={r.reviewNote}>있음</Tag> : <span className="text-muted">—</span>}</td>
                               <td className={T.td}>
-                                <Link href={withReturn(`/reports/${r.id}`, selfHref)} className={T.btn}>
+                                <Link prefetch={false} href={withReturn(`/reports/${r.id}`, selfHref)} className={T.btn}>
                                   검토
                                 </Link>
                               </td>

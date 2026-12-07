@@ -140,7 +140,7 @@ export default async function ReportCardsPage({ searchParams }: PageProps<"/repo
                       <tr key={c.id} className={T.row}>
                         <td className={`${T.td} font-mono text-ui text-navy`}>{c.task_no}</td>
                         <td className={`${T.td} truncate`}>
-                          <Link href={withReturn(`/reports/cards/${c.uid}`, listHref)} className="font-semibold text-navy no-underline hover:underline" title={c.title}>
+                          <Link prefetch={false} href={withReturn(`/reports/cards/${c.uid}`, listHref)} className="font-semibold text-navy no-underline hover:underline" title={c.title}>
                             {c.title}
                           </Link>
                         </td>

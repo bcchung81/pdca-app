@@ -44,7 +44,7 @@ export function TodoPanel({ items }: { items: TodoItem[] }) {
       <ul className="flex min-h-0 grow flex-col">
         {open.map((t) => (
           <li key={t.label} className="flex min-h-[38px] grow basis-auto xl:basis-0 border-b border-row-line last:border-b-0">
-            <Link href={t.href} className="flex min-w-0 grow items-center gap-3.5 px-4 no-underline hover:bg-row-hover">
+            <Link prefetch={false} href={t.href} className="flex min-w-0 grow items-center gap-3.5 px-4 no-underline hover:bg-row-hover">
               <span className="flex w-10 shrink-0 flex-col items-end">
                 <span className={`font-serif text-title leading-6 font-bold ${t.alert ? "text-warn" : "text-navy"}`}>{t.n}</span>
                 {t.of !== undefined && <span className="font-mono text-xs leading-4 text-muted">/{t.of}</span>}
@@ -108,7 +108,7 @@ export function UnitsPanel({ units, title = "대상사업별", inspection = true
       <ul className={`${TALL_PAD_LIST} ${columns === 2 ? "grid grid-cols-1 gap-x-6 xl:grid-cols-2" : "flex flex-col"}`}>
         {units.map((u) => (
           <li key={u.id} className={`grid h-6 ${TALL_ROW} ${grid} items-center gap-3 border-b border-row-line px-4 text-ui last:border-b-0`}>
-            <Link href={`/cards?unit=${u.id}`} className="truncate font-semibold text-navy no-underline hover:underline" title={u.name}>
+            <Link prefetch={false} href={`/cards?unit=${u.id}`} className="truncate font-semibold text-navy no-underline hover:underline" title={u.name}>
               {u.name}
             </Link>
             <span className="font-mono text-xs text-muted-2" title="과제 수">
@@ -156,7 +156,7 @@ function DeptTileView({ t }: { t: DeptTile }) {
     </>
   );
   return t.teamId ? (
-    <Link href={`/my?team=${t.teamId}`} title={`${detail} — 이 부서 담당자 화면 보기`} className={`${cls} no-underline hover:border-navy`}>
+    <Link prefetch={false} href={`/my?team=${t.teamId}`} title={`${detail} — 이 부서 담당자 화면 보기`} className={`${cls} no-underline hover:border-navy`}>
       {body}
     </Link>
   ) : (

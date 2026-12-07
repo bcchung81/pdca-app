@@ -516,9 +516,13 @@ test("표지 판정 도우미: 맨 위 AND 항만 인정하고 OR·NOT 안의 �
 
 type PolicyRow = { tbl: string; name: string; cmd: string; permissive: boolean; qual: string | null; check: string | null };
 
-/** 스키마(기본 public) 표 정책 가운데 로그인 사용자·비로그인·PUBLIC에 걸린 것(식은 pg_get_expr로 되살린 글) */
+/**
+ * 스키마(기본 public) 표 정책 가운데 로그인 사용자·비로그인·PUBLIC에 걸린 것(식은 pg_get_expr로 되살린 글).
+ * 질의당 한 번 꼴로 감싼 호출 「( SELECT private.fn() AS fn)」은 「private.fn()」로 펴서 돌려줌(20261207130000 — 이 시험들은 판정 구조만 보고, 감쌈은 아래 따로 시험)
+ */
 async function clientPolicies(schema = "public"): Promise<PolicyRow[]> {
-  return rows<PolicyRow>(
+  const unwrap = (x: string | null) => x?.replace(/\( SELECT (private\.\w+\(\)) AS \w+\)/g, "$1") ?? null;
+  const list = await rows<PolicyRow>(
     `select c.relname as tbl, p.polname as name, p.polcmd::text as cmd, p.polpermissive as permissive,
             pg_get_expr(p.polqual, p.polrelid) as qual, pg_get_expr(p.polwithcheck, p.polrelid) as check
        from pg_policy p join pg_class c on c.oid = p.polrelid join pg_namespace n on n.oid = c.relnamespace
@@ -527,6 +531,7 @@ async function clientPolicies(schema = "public"): Promise<PolicyRow[]> {
       order by 1, 2`,
     [schema],
   );
+  return list.map((p) => ({ ...p, qual: unwrap(p.qual), check: unwrap(p.check) }));
 }
 
 test("공개 표에 FOR ALL 정책이 없다(명령별로 나누고 읽기 정책은 따로)", async () => {
@@ -608,4 +613,55 @@ test("로그인 사용자가 부를 수 있는 공개 security definer 함수는
   assert.deepEqual(missing, [], `표지 확인 빠진 security definer 함수 ${missing.length}개: ${missing.join(", ")}`);
   const unused = Object.keys(DEFINER_EXCEPTIONS).filter((k) => !fns.some((f) => f.name === k));
   assert.deepEqual(unused, [], "예외 목록에 남은 없는 함수");
+});
+
+// ── 정책 식의 행 독립 호출은 질의당 한 번(2026-12-07 속도 S1 — 20261207130000) ─────────────────────────────
+// private 판정 함수는 SECURITY DEFINER라 인라인되지 않아, 정책에 그냥 쓰면 행마다 실행됨(운영 실측 부서 담당자 30~270배).
+// 인자가 행 값에 기대지 않는 호출(인자 없음·상수뿐)은 (select private.fn())로 감싸 InitPlan으로 한 번만 평가되게 함. 행 열을 받는 호출은 그대로.
+
+/** 식에서 감싸지 않은 행 독립 private 호출의 함수 이름 — 감싼 꼴 「( SELECT private.fn(…) AS fn)」과 따옴표 안 글은 셈하지 않음 */
+function bareRowFreeCalls(expr: string | null): string[] {
+  if (!expr) return [];
+  const s = expr.replace(/'(?:[^']|'')*'/g, "''");
+  const out: string[] = [];
+  for (const m of s.matchAll(/(?<![\w.])(private\.\w+)\(/g)) {
+    let depth = 0;
+    let j = m.index + m[0].length - 1;
+    for (; j < s.length; j++) {
+      if (s[j] === "(") depth++;
+      else if (s[j] === ")" && --depth === 0) break;
+    }
+    const args = s.slice(m.index + m[0].length, j).replace(/''/g, "").replace(/::[\w ."[\]]+/g, "").replace(/\b(NULL|true|false)\b/gi, "");
+    if (/[a-z_]/i.test(args)) continue; // 행 값(열)을 받는 호출
+    if (/\(\s*SELECT\s+$/i.test(s.slice(0, m.index))) continue; // 이미 감쌈
+    out.push(m[1]);
+  }
+  return out;
+}
+
+test("행 독립 호출 판정 도우미: 인자 없음·상수뿐이고 감싸지 않은 호출만", () => {
+  assert.deepEqual(bareRowFreeCalls("(private.is_staff() OR private.can_read_card(card_id))"), ["private.is_staff"]);
+  assert.deepEqual(bareRowFreeCalls("(( SELECT private.is_staff() AS is_staff) OR private.can_read_card(card_id))"), []);
+  assert.deepEqual(bareRowFreeCalls("(private.is_eval_manager('ceo'::text) AND private.is_eval_manager(kind))"), ["private.is_eval_manager"]);
+  assert.deepEqual(bareRowFreeCalls("(private.can_write_card(private.card_id_by_uid((storage.foldername(name))[1])) AND private.app_write())"), ["private.app_write"]);
+  assert.deepEqual(bareRowFreeCalls("(a = 'private.is_staff()')"), []);
+  assert.deepEqual(bareRowFreeCalls(null), []);
+});
+
+test("정책 식(public·storage)의 행 독립 private 호출은 모두 (select …)로 감쌈 — 대표 정책의 실행 계획에 InitPlan", async () => {
+  const pols = await rows<{ k: string; qual: string | null; chk: string | null }>(
+    `select n.nspname || '.' || c.relname || '.' || p.polname as k, pg_get_expr(p.polqual, p.polrelid) as qual, pg_get_expr(p.polwithcheck, p.polrelid) as chk
+       from pg_policy p join pg_class c on c.oid = p.polrelid join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname in ('public', 'storage') order by 1`,
+  );
+  const bare = pols.flatMap((p) => [...bareRowFreeCalls(p.qual), ...bareRowFreeCalls(p.chk)].map((f) => `${p.k}: ${f}`));
+  assert.deepEqual(bare, [], `감싸지 않은 행 독립 호출 ${bare.length}개 — (select private.fn())로 감쌀 것`);
+  await db.exec("set role authenticated");
+  try {
+    // access_logs_read = (select private.is_admin()) — 행마다가 아니라 한 번(InitPlan)
+    const plan = (await rows<{ "QUERY PLAN": string }>("explain (costs off) select * from public.access_logs")).map((r) => r["QUERY PLAN"]).join("\n");
+    assert.match(plan, /InitPlan/, plan);
+  } finally {
+    await db.exec("reset role");
+  }
 });

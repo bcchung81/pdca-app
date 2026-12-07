@@ -7,15 +7,23 @@ import { cache } from "react";
 import { getCurrentUser } from "../auth/dal.ts";
 import { EVAL_YEAR, type EvalKind, isEvalKind } from "../evals/kinds.ts";
 import { createClient } from "../supabase/server.ts";
-import { TRACK_COOKIE, type TrackId, resolveTrack, trackOfUnit } from "./index.ts";
+import { TRACK_COOKIE, type TrackId, parseTrack, resolveTrack, trackOfUnit } from "./index.ts";
 import { type EvalView, cardTrackOf, resolveView, visibleViews } from "./views.ts";
+
+/**
+ * 내가 볼 수 있는 활성 카드(RLS) — 앱 머리의 과제 빠른 찾기와 부서 트랙 셈이 같이 씀, 요청마다 한 번(2026-12-07 속도 R5: 같은 카드 행을 두 번 훑지 않음).
+ * 읽은 결과를 그대로 돌려주고 받은 행은 고치지 않음
+ */
+export const activeCards = cache(async () => {
+  const supabase = await createClient();
+  return supabase.from("cards").select("uid, task_no, title, eval_unit_id, team:teams(name), unit:eval_units(card_group, track)").eq("status", "active");
+});
 
 /** 부서 담당자가 볼 수 있는(지정된) 활성 카드의 트랙 — RLS로 셈, 요청마다 한 번. 성과관리팀·관리자는 모든 카드를 보므로(두 트랙) 조회하지 않음 */
 const deptTracks = cache(async (): Promise<Set<TrackId>> => {
   const user = await getCurrentUser();
   if (user?.role !== "dept_user") return new Set();
-  const supabase = await createClient();
-  const { data } = await supabase.from("cards").select("eval_unit_id").eq("status", "active");
+  const { data } = await activeCards();
   return new Set((data ?? []).map((c) => trackOfUnit(c.eval_unit_id)));
 });
 
@@ -49,8 +57,11 @@ export const visibleEvalKinds = cache(async (): Promise<Set<EvalKind>> => {
 /** 머리띠에서 고른 보기(카드 트랙 2개 + 보이는 평가구분). 보이는 평가구분이 없으면 getTrack()과 같은 값 */
 export async function getView(): Promise<EvalView> {
   const user = await getCurrentUser();
+  const value = (await cookies()).get(TRACK_COOKIE)?.value;
+  // 성과관리팀·관리자가 평가구분이 아닌 값을 골랐으면 두 트랙이 다 보여 답이 쿠키만으로 정해짐 — 평가구분 조회를 기다리지 않음(앱 머리 배지가 한 단계 앞당겨짐)
+  if (user && user.role !== "dept_user" && !isEvalKind(value)) return parseTrack(value);
   const [cardTracks, evalKinds] = await Promise.all([user?.role === "dept_user" || !user ? deptTracks() : ("all" as const), visibleEvalKinds()]);
-  return resolveView((await cookies()).get(TRACK_COOKIE)?.value, visibleViews({ cardTracks, evalKinds }));
+  return resolveView(value, visibleViews({ cardTracks, evalKinds }));
 }
 
 /** 카드 트랙 화면이 쓸 트랙 — 평가구분 보기면 null(그 화면은 맨 앞에서 안내·404·거절, lib/tracks/guard-static.test.ts). null이 아니면 getTrack()과 같은 값 */
