@@ -32,7 +32,7 @@ export function UnitPeek({ unit, kindName, canManage, closeHref }: { unit: UnitS
         />
         {canManage ? (
           <UnitSettingsForm
-            key={`${unit.id}:${unit.updatedAt}`}
+            version={`${unit.id}:${unit.updatedAt}`}
             unitId={unit.id}
             pages={unit.pages}
             assigned={unit.pagesAssigned}

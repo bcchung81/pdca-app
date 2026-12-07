@@ -660,6 +660,17 @@ test("AI 호출 기록 쓰기(20261116110000 — 웹 취약점 점검): 로그�
   }
 });
 
+test("AI 작업 종류 fill(20261207110000 — 경평 초안 분량 보강 다시): 허용값에 있음(기능 report_block, 지표 작업처럼 카드 없이 running 행), 모르는 작업 종류는 거절", async () => {
+  try {
+    const s = await startAi("license", { feature: "report_block", job: "fill" });
+    assert.ok(s.ok && s.ids?.length === 1);
+    assert.equal(await count("select 1 from public.ai_requests where id = $1 and job = 'fill' and feature = 'report_block' and status = 'running' and card_id is null", [s.ids![0]]), 1);
+    await rejects(() => startAi("license", { feature: "report_block", job: "fill-again" }), /check constraint|violates/);
+  } finally {
+    await clearAi();
+  }
+});
+
 test("AI 호출 시작 rpc(20261117170000): 사용 중지 계정은 남은 토큰으로도 시작 못 함(행을 남기지 않음), 되살리면 다시 됨", { skip: NO_SEED_CARDS }, async () => {
   try {
     await db.query("update public.profiles set active = false where id = $1", [users.license]);

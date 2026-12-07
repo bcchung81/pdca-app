@@ -162,3 +162,20 @@ test("DB ai_requests.job 허용값 = 작업 종류(lib/ai/jobs.ts JOB_KINDS)", m
   assert.ok(jobChecks.length > 0, "ai_requests.job check를 찾지 못함");
   assert.deepEqual(missingJobs, []);
 });
+
+test("분량 보강 다시 작업(fill, 2026-12-07): 기록 기능 키는 보강 블록과 같은 report_block, 경평 초안 묶음이라 집필·구성안과 서로 막고, 주소·이름은 경평 초안 작업과 같음(카드 /reports/cards/<uid>, 지표 /evals/<id>)", () => {
+  assert.equal(JOB_KINDS.fill.feature, "report_block");
+  assert.equal(JOB_KINDS.fill.group, "report");
+  const fill = row({ job: "fill", feature: "report_block", mode: "fill+again" });
+  const j = toAiJob(fill, NOW)!;
+  assert.equal(j.kind, "fill");
+  assert.match(busyJobMessage([row({ job: "plan", feature: "report_section" })], "fill", NOW) ?? "", /「구성안대로 집필」 AI 작업이 아직 돌고 있습니다/);
+  assert.match(busyJobMessage([fill], "outline", NOW) ?? "", /「분량 보강」 AI 작업이 아직 돌고 있습니다/);
+  assert.equal(busyJobMessage([fill], "assist", NOW), null, "작성지원은 따로");
+  assert.equal(jobHref(j), "/reports/cards/u-1");
+  assert.equal(jobTitle(j), "1-가 경평 초안 · 분량 보강");
+  const unit = toAiJob(row({ job: "fill", feature: "report_block", card: null, mode: "unit:SG-3|fill+again" }), NOW, new Map([["SG-3", "더미 지표"]]))!;
+  assert.equal(jobHref(unit), "/evals/SG-3");
+  assert.equal(jobTitle(unit), "더미 지표 지표 초안 · 분량 보강");
+  assert.equal(firstSavedRunning({ ...j, phase: "first_saved" }), true, "단계는 남기지 않지만 같은 묶음 규칙");
+});

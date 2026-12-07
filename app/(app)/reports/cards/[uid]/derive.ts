@@ -25,6 +25,7 @@ import { axesFor } from "../../../../../lib/reports/split-axes.ts";
 import { withReturn } from "../../../../../lib/nav/return-to.ts";
 import { fmtDateTime, isoDay } from "../../../../../lib/format.ts";
 import { subjectOf } from "../../../../../lib/evals/subject.ts";
+import { FILL_AGAIN_MENU } from "../../../../../lib/reports/mg-fill-again.ts";
 import type { CardRow, DraftRow, EditRow, MaterialRowDb, ReportCardData, ReportRef, SiblingRow } from "./load.ts";
 
 /** 성과관리팀 코멘트(점검 결과 탭 — 이 카드의 부서 보고서에서 이 과제 앵커만): card:<uid>(과제 전체)·card:<uid>#b<블록 순번> */
@@ -166,9 +167,9 @@ export function bizStaleLabel(items: BizStaleItem[]): { text: string; title: str
 /**
  * 머리 더보기 메뉴. HWPX 내려받기(2026-10-28): 두 트랙 모두 「화면 그대로」(DOM 방식 — 초안 판 version이 있을 때)가 기본이고,
  * 실패하면 주요사업만 기존 양식(A안 ?form=a — 메뉴 항목은 없고 대체 안내로만)을 안내, 경영관리는 대체 없이 까닭만(2026-12-01 — 개조식 내려받기는 뺌).
- * 메뉴의 HWPX 항목은 두 트랙 모두 「HWPX 내려받기」 하나
+ * 메뉴의 HWPX 항목은 두 트랙 모두 「HWPX 내려받기」 하나. fill = 「분량 보강 다시」를 보임(lib/reports/mg-fill-again.ts fillAgainVisible — 경영관리·초안·구성안 승인·쓰기 가능·잠김 아님)
  */
-export function menuOf(o: { uid: string; teamQs: string; selfHref: string; reportId: number | null; staffView: boolean; mg: boolean; evalUnitId: string; hasSpec: boolean; version: string | null; module: number }): MenuItem[] {
+export function menuOf(o: { uid: string; teamQs: string; selfHref: string; reportId: number | null; staffView: boolean; mg: boolean; evalUnitId: string; hasSpec: boolean; version: string | null; module: number; fill?: boolean }): MenuItem[] {
   const { uid, teamQs, selfHref } = o;
   const hwpxHref = `/reports/cards/${uid}/hwpx`;
   const formA = { href: `${hwpxHref}?form=a`, label: "HWPX(기존 양식)" };
@@ -188,6 +189,8 @@ export function menuOf(o: { uid: string; teamQs: string; selfHref: string; repor
     ...(o.reportId !== null ? [{ href: withReturn(`/reports/${o.reportId}${teamQs}#평가내용2`, selfHref), label: "보고서에서 보기", hint: "이 사업·부서 보고서의 평가내용2에 모아 보기" }] : []),
     // 사업 조판은 성과관리팀 화면(부서 담당자는 열 수 없음 — 부서 화면 보기에서도 숨김)
     ...(o.staffView && !o.mg ? [{ href: withReturn(`/reports/business/${encodeURIComponent(o.evalUnitId)}#bz-${uid}`, selfHref), label: "사업 조판에서 보기", hint: "주요사업 전체를 쪽에 이어 붙인 모습에서 이 과제" }] : []),
+    // 분량 보강 다시(AI — 누르면 확인 창 → 오른쪽 대화에서 진행, 2026-12-07)
+    ...(o.fill ? [{ href: "", act: "fill" as const, ...FILL_AGAIN_MENU }] : []),
     // 한글: 화면 그대로 하나. 기존 양식(?form=a)은 메뉴에서 뺌 — 주요사업 화면 그대로 실패 때 대체로만
     ...dom,
     { href: "/help#report-fonts", label: "글꼴 안내", hint: "화면·한글을 같은 글꼴로 — KoPub 2.0 설치" },

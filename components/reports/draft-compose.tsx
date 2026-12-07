@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { finishCardMaterialUpload, startCardMaterialUpload } from "../../app/(app)/cards/materials-actions";
 import { getCardConsultTitles } from "../../app/(app)/cards/actions";
-import { runReportSectionDraft } from "../../app/(app)/reports/cards/actions";
+import { fillReportDraftAgain, runReportSectionDraft } from "../../app/(app)/reports/cards/actions";
 import { runReportOutline } from "../../app/(app)/reports/cards/outline-actions";
 import { type DraftRunKind, type ProgressSpec, draftExpect, draftProgress, firstSavedProgress, rangeText, remoteDraftProgress } from "../../lib/ai/progress.ts";
 import type { SelectNote } from "../../lib/knowledge/select.ts";
@@ -32,9 +32,9 @@ import { UNIT_WORDS, isUnitKey, unitExcludedLabel, unitFileKind, unitOutlineHint
 
 /**
  * plan = 구성안대로 집필(승인하고 집필과 같음) · revise = 자료 반영 고치기(구성안대로 쓴 초안이 있을 때 — 같은 구성안대로 새 자료·요청 글을 더해 다시 씀, 2026-10-29) ·
- * outline = 구성안 (다시) 만들기 · draft = 구성안 없이 바로 만들기
+ * outline = 구성안 (다시) 만들기 · draft = 구성안 없이 바로 만들기 · fill = 분량 보강 다시(더보기 메뉴에서만 — 요청 칸 칩 없음, 2026-12-07)
  */
-export type DraftMode = "plan" | "revise" | "outline" | "draft";
+export type DraftMode = "plan" | "revise" | "outline" | "draft" | "fill";
 export type DraftBusy = false | DraftMode;
 export type DraftMsg = { ok: boolean; text: string } | null;
 
@@ -53,7 +53,9 @@ const OUTLINE_BUSY: Partial<Record<string, { kind: DraftRunKind; label: string }
 /** 요청 칸 칩 이름(구성안 · 집필 · 고치기 — 바로 만들기는 답의 조용한 단추로만) */
 const CHIP: Partial<Record<DraftMode, string>> = { outline: "구성안", plan: "집필", revise: "고치기" };
 /** 요청 종류 → 백그라운드 작업 종류(진행 표시 자리) */
-const JOB_OF: Record<DraftMode, JobKind> = { outline: "outline", plan: "plan", revise: "revise", draft: "draft" };
+const JOB_OF: Record<DraftMode, JobKind> = { outline: "outline", plan: "plan", revise: "revise", draft: "draft", fill: "fill" };
+/** 분량 보강 다시의 말풍선·확인 단추 이름(더보기 메뉴 항목과 같은 글 — lib/reports/mg-fill-again.ts FILL_AGAIN_MENU) */
+const FILL_LABEL = "분량 보강 다시";
 
 /** 지금 도는(또는 막 끝난·실패한) 요청 — 화면 상태(새로 고치면 사라짐). sig = 보낼 때의 대화 차례 열쇠(바뀌면 서버 기록이 이어받음) */
 interface Live {
@@ -100,6 +102,8 @@ export function DraftCompose(props: {
   onGotoBlock: (j: number) => void;
   /** 할 일을 펼쳐 그 자리로(휴대폰 머리 「할 일」 — 바뀔 때마다) */
   todoFocus: number;
+  /** 더보기 「분량 보강 다시」를 누른 횟수(바뀔 때마다 확인 창 → 보냄 — 작업 공간이 셈) */
+  fillAsk?: number;
   cardFiles: SourceFile[];
   reportFiles: SourceFile[] | null;
   lensCount: number;
@@ -271,7 +275,9 @@ export function DraftCompose(props: {
     running &&
     draftProgress(
       running.kind,
-      running.kind === "outline" || running.kind === "draft"
+      running.kind === "fill"
+        ? { files: [], prior: [], lens: 0, mg: props.mg, selected: picked, selectNote: props.selectNote }
+        : running.kind === "outline" || running.kind === "draft"
         ? { files: [...sel.card, ...sel.report].map((f) => f.fileName), prior: priorNames(sel.priorKeys), lens: props.lensCount, inspection: props.inspection, mg: props.mg, biz: bizNo(sel.biz.map((b) => b.id)), selected: picked, selectNote: props.selectNote, consult, frame: running.own && running.kind === "outline" && frame ? { ...(frame.pattern ? { pattern: patternOf(frame.pattern)?.name ?? frame.pattern } : {}), ...(frame.example ? { example: frame.example.title } : {}) } : undefined }
         : running.kind === "plan" || running.kind === "revise"
           ? { files: planFiles, added: addedFiles, request: running.own && sentRequest, prior: priorNames(src ? src.prior : props.prior.auto), lens: props.lensCount, inspection: props.inspection, mg: props.mg, selected: picked, selectNote: props.selectNote, consult }
@@ -355,7 +361,8 @@ export function DraftCompose(props: {
     const files = sel.card.length + sel.report.length;
     const id = liveSeq + 1;
     setLiveSeq(id);
-    const me: Live = { id, kind: m, label: label(m), lines: [request, m === "outline" && frame && !isEmptyFrame(frame) ? `짜임: ${frameLabel(frame)}` : "", files ? `첨부 ${files}건` : ""].filter(Boolean), at: nowMs(), sig, state: "run", own: true };
+    // 분량 보강 다시는 저장된 초안·근거로만 돎(고른 첨부·요청 글을 보내지 않음 — 말풍선에도 안 적음)
+    const me: Live = { id, kind: m, label: m === "fill" ? FILL_LABEL : label(m), lines: m === "fill" ? [] : [request, m === "outline" && frame && !isEmptyFrame(frame) ? `짜임: ${frameLabel(frame)}` : "", files ? `첨부 ${files}건` : ""].filter(Boolean), at: nowMs(), sig, state: "run", own: true };
     setLive(me);
     setSentRequest(Boolean(request));
     props.setBusy(m);
@@ -363,10 +370,12 @@ export function DraftCompose(props: {
     if (latestJob && latestJob.state !== "running") markAiJobSeen(latestJob.id);
     try {
       // 서버는 시작만 하고 작업 id를 돌려줌 — 작업이 끝날 때까지 기다림(다른 화면에 가도 서버는 끝까지 돌고, 돌아오면 서버 기록으로 진행 줄을 이어 받음)
-      const started = m === "outline" ? runReportOutline(props.uid, sources, request || undefined, frame ?? undefined) : m === "plan" || m === "revise" ? props.onPlan({ pick, request: request || undefined, revise: m === "revise" }) : runReportSectionDraft(props.uid, sources);
+      const started =
+        m === "outline" ? runReportOutline(props.uid, sources, request || undefined, frame ?? undefined) : m === "plan" || m === "revise" ? props.onPlan({ pick, request: request || undefined, revise: m === "revise" }) : m === "fill" ? fillReportDraftAgain(props.uid) : runReportSectionDraft(props.uid, sources);
       const r = await settleAiJob(started, JOB_OF[m], { card: { uid: props.uid }, onStart: (requestId) => setLive((l) => (l && l.id === id ? { ...l, requestId } : l)) });
       if (r.requestId) markAiJobSeen(r.requestId);
-      setLive(r.ok ? { ...me, state: "done" } : { ...me, state: "error", message: r.message });
+      // 분량 보강 다시는 끝맺음 글을 남김(「보탤 것이 없습니다」면 저장이 없어 대화 차례가 안 바뀜 — 그 글이 답)
+      setLive(r.ok ? { ...me, state: "done", ...(m === "fill" ? { message: r.message } : {}) } : { ...me, state: "error", message: r.message });
       if (r.ok) {
         if (own) setMemo("");
         if (m === "outline") setFrame(null);
@@ -398,8 +407,24 @@ export function DraftCompose(props: {
       });
     }
     if ((m === "plan" || m === "revise") && props.hasSpec) steps.push(...overwriteSteps(props.humanEdits));
+    if (m === "fill")
+      steps.push({
+        title: "분량 보강을 다시 돌릴까요?",
+        body: [
+          "AI가 분량이 모자라거나 빈 칸·안 쓴 원장 성과·되풀이가 있는 블록을 골라 다시 써서 보탭니다. 보탤 것이 없으면 AI를 부르지 않고 끝납니다.",
+          `직접 고친 블록도 다시 쓰일 수 있습니다${props.humanEdits.length ? `(사람이 고친 블록 ${props.humanEdits.length}개)` : ""}. 지금 초안은 「수정 이력」의 「판 기록」에 남아 되돌릴 수 있습니다.`,
+        ],
+        confirmLabel: FILL_LABEL,
+      });
     ask(steps, () => void doSend(m));
   };
+  // 더보기 「분량 보강 다시」(작업 공간이 누른 횟수를 올림): 바뀔 때마다 한 번 — 요청 칸 보내기와 같은 send(막힘·확인 창)
+  const fillAsk = props.fillAsk ?? 0;
+  const [seenFillAsk, setSeenFillAsk] = useState(fillAsk);
+  if (seenFillAsk !== fillAsk) {
+    setSeenFillAsk(fillAsk);
+    send("fill");
+  }
   /** 「구성안 (다시) 만들기」: 바로 보내지 않음 — 요청 칸을 그 종류로 바꾸고 메모 칸에 초점(바라는 점·짜임을 정하고 보냄) */
   const askOutline = () => {
     setMode("outline");
@@ -541,8 +566,8 @@ export function DraftCompose(props: {
               {live.state === "run" && spec && <AiProgress key={`${live.kind}-${live.at}`} spec={phased(spec)} startedAt={live.at} />}
               {live.state === "done" && (
                 <AnswerHead at={null}>
-                  <span role="status" className="text-ui text-muted-2">
-                    다 됐어요 — 화면을 새로 그리는 중…
+                  <span role="status" className={live.message ? "text-ui break-keep text-ink" : "text-ui text-muted-2"}>
+                    {live.message ?? "다 됐어요 — 화면을 새로 그리는 중…"}
                   </span>
                 </AnswerHead>
               )}

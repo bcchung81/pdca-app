@@ -65,7 +65,8 @@ test("이음매: 작업대가 지표면 지표 글, 카드면 예전 글(원문 
   assert.match(ws, /const isUnit = isUnitKey\(props\.uid\);/);
   for (const s of ['"앞 과제" : "다음 과제"', '"같은 보고서의 다른 과제"', '"과제별 초안 더보기"', '"더보기 — 카드 보기·보고서에서 보기·HWPX 내려받기"', '"근거 자료 — 전년 보고서 절·평가 기준·카드 전용 자료·보고서 추가자료 고르기"']) assert.ok(ws.includes(s), s);
   assert.match(ws, /<SibLink sib=\{props\.prev\} dir="prev" unit=\{isUnit\} \/>/);
-  assert.match(ws, /<MoreMenu items=\{props\.menu\} unit=\{isUnit\} \/>/);
+  // 더보기는 지표 열쇠를 넘김(2026-12-07부터 「분량 보강 다시」 동작 인자가 더해져 여러 줄)
+  assert.match(ws, /<MoreMenu\s+items=\{props\.menu\}\s+unit=\{isUnit\}/);
   // 여러 안 진행 줄도 지표 근거로
   assert.match(ws, /\}, isUnit\);/);
 });

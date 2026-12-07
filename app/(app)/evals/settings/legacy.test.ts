@@ -62,3 +62,12 @@ test("지표 설정 저장(saveUnitSettings)은 지침(guide)을 읽지도 보�
   const unitForm = form.slice(form.indexOf("export function UnitSettingsForm"), form.indexOf("export function UnitGuideForm"));
   assert.ok(!/GuideField|name="guide"/.test(unitForm), "지표 설정 양식에 지침 칸이 없음");
 });
+
+test("설정 양식은 양식 전체에 updatedAt key를 주지 않음 — 저장 결과 문구가 남도록 칸 묶음에만(version)", () => {
+  const form = src("../../../../components/evals/settings-forms.tsx");
+  for (const place of ["page.tsx", "../../../../components/evals/unit-peek.tsx", "../[unit]/page.tsx"]) {
+    const text = src(place);
+    assert.ok(!/<(Kind\w+Form|Unit\w+Form)[^>]*\bkey=/.test(text), `${place}: 설정 양식에 key를 주면 저장 뒤 다시 마운트돼 「저장했습니다」가 사라짐`);
+  }
+  assert.ok(/<GuideField key=\{version\}/.test(form) && /<GroupFields key=\{version\}/.test(form) && /<UnitSettingsFields key=\{version\}/.test(form));
+});

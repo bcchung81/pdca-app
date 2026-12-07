@@ -1,7 +1,7 @@
 "use client";
 
 import { FIRST_SAVED_LOCK, type ReportSelectPreview, draftExpect, draftProgress, rangeText } from "../../lib/ai/progress.ts";
-import { firstSavedRunning, jobOfKey } from "../../lib/ai/jobs.ts";
+import { JOB_KINDS, firstSavedRunning, jobOfKey } from "../../lib/ai/jobs.ts";
 import { useAiJobs } from "../workspace/ai-jobs";
 import type { FrameChoice } from "../../lib/reports/framework-pick.ts";
 import { ChevronLeft, ChevronRight, Ellipsis, FolderOpen, History, PanelRightClose, PanelRightOpen, Save, Sparkles, X } from "lucide-react";
@@ -47,8 +47,13 @@ const SIDE_LABEL = { ai: "AI 초안", sources: "근거 자료", history: "수정
 const SIDE_SHORT: Partial<Record<keyof typeof SIDE_LABEL, string>> = { ai: "AI" };
 /** 구성안 고치기 창 단추 중 AI 요청(시작하면 창을 닫고 대화에서 진행 줄을 봄 — 판면 줄이기·저장은 창에 남음) */
 const OUTLINE_AI = new Set(["story", "again", "approve"]);
-/** 더보기 항목: 링크(download면 내려받기) 또는 화면 그대로 한글 내려받기(dom — 누르면 숨은 사본을 떠 서버로 보냄, dom-hwpx-download.tsx) */
-export type MenuItem = { href: string; label: string; hint?: string; download?: boolean; dom?: DomHwpxItem };
+/** 더보기 항목이 부르는 화면 동작(링크가 아님) — fill = 분량 보강 다시(오른쪽 「AI 초안」 대화가 확인 창·진행 줄을 맡음, lib/reports/mg-fill-again.ts) */
+export type MenuAct = "fill";
+/**
+ * 더보기 항목: 링크(download면 내려받기) 또는 화면 그대로 한글 내려받기(dom — 누르면 숨은 사본을 떠 서버로 보냄, dom-hwpx-download.tsx)
+ * 또는 화면 동작(act — href는 쓰지 않음, 빈 글)
+ */
+export type MenuItem = { href: string; label: string; hint?: string; download?: boolean; dom?: DomHwpxItem; act?: MenuAct };
 type Sib = { href: string; taskNo: string; title: string } | null;
 
 /** 머리의 아이콘 단추(과제원장 옆 창·전체 페이지와 같은 모양, 이름은 aria-label·title) */
@@ -166,7 +171,12 @@ export function DraftWorkspace(
   const [busy, setBusy] = useState<DraftBusy>(false);
   // 집필이 1차 초안을 저장하고 자동 고치기·분량 보강 중(서버 단계 first_saved — lib/ai/request-phase.ts, 2026-11-25 ⑤): 화면은 1차 초안을 보이되(DraftCompose가 한 번 새로 그림)
   // 끝날 때까지 직접 고치기·블록 고치기·되돌리기·모양 바꾸기·구성안 고치기를 막음 — 그 사이 저장하면 고친 판 저장이 버전 충돌로 버려짐(조용히 잃지 않게 아예 막음). 질문은 그대로
-  const fixing = useAiJobs().some((j) => jobOfKey(j, props.uid) && firstSavedRunning(j));
+  const jobs = useAiJobs();
+  const fixing = jobs.some((j) => jobOfKey(j, props.uid) && firstSavedRunning(j));
+  // 이 초안의 경평 초안 작업이 도는 중(다른 화면·PC에서 보낸 것 포함) — 더보기 「분량 보강 다시」를 막음(서버도 같은 묶음 중복을 막음)
+  const reportRunning = jobs.some((j) => jobOfKey(j, props.uid) && JOB_KINDS[j.kind].group === "report" && j.state === "running");
+  // 더보기 「분량 보강 다시」를 누른 횟수 — 대화(DraftCompose)가 바뀔 때마다 확인 창을 띄우고 보냄(진행 줄·결과는 대화 차례로)
+  const [fillAsk, setFillAsk] = useState(0);
   // 「다른 짜임 여러 안」 대화 창(짜임 고르기에서 시작 — 요청 칸·구성안 패널·경영관리 절 모두 여기 하나)
   const [alts, setAlts] = useState<AltsRequest | null>(null);
   // 진행 줄의 「공통 지식」: 이 카드에 선별 방식이 적용되면 고른 원문 수(서버가 요청 때와 같은 묶음으로 셈, null이면 통째로 넣기) — 요청 칸(DraftCompose)과 여러 안이 같은 값을 씀. 요청을 보낼 수 없으면 안 물음
@@ -423,7 +433,16 @@ export function DraftWorkspace(
             {paneOpen ? <PanelRightClose size={16} aria-hidden /> : <PanelRightOpen size={16} aria-hidden />}
             <span className={T.deskOnly}>{paneOpen ? "오른쪽 창 접기" : "오른쪽 창 펴기"}</span>
           </button>
-          <MoreMenu items={props.menu} unit={isUnit} />
+          <MoreMenu
+            items={props.menu}
+            unit={isUnit}
+            actBlocked={Boolean(busy) || Boolean(ed.busy) || fixing || reportRunning}
+            onAct={() => {
+              // 확인 창·진행 줄은 오른쪽 「AI 초안」 대화에서 — 다른 패널이 열려 있거나 접혀 있으면 대화를 펼침
+              openSide(null);
+              setFillAsk((n) => n + 1);
+            }}
+          />
           {/* 닫기(2026-09-29 사용자 요구 — 과제원장 옆 창처럼 맨 오른쪽 ✕): 목록 아이콘과 같은 곳(이 화면을 연 곳)으로 — 링크라 고친 글은 먼저 저장(onLinkCapture) */}
           <Link href={props.back.href} aria-label={`닫기 — ${props.back.label}`} title={`닫기 — ${props.back.label}`} className={`${T.iconLabelBtn} border-field-line text-muted hover:border-navy`}>
             <X size={16} aria-hidden />
@@ -654,6 +673,7 @@ export function DraftWorkspace(
                   setTimeout(() => flashBlock(paperRef.current, j), 60);
                 }}
                 todoFocus={todoFocus}
+                fillAsk={fillAsk}
                 cardFiles={props.cardFiles}
                 reportFiles={props.reportFiles}
                 lensCount={props.lens.length}
@@ -836,8 +856,11 @@ function SibLink({ sib, dir, unit = false }: { sib: Sib; dir: "prev" | "next"; u
   );
 }
 
-/** 머리의 더보기(… 단추): 바깥 누르기·Esc로 닫히고, 위·아래 화살표로 항목을 옮김. unit = 지표 초안(설명은 지표 메뉴 항목 이름만) */
-function MoreMenu({ items, unit = false }: { items: MenuItem[]; unit?: boolean }) {
+/**
+ * 머리의 더보기(… 단추): 바깥 누르기·Esc로 닫히고, 위·아래 화살표로 항목을 옮김. unit = 지표 초안(설명은 지표 메뉴 항목 이름만).
+ * 화면 동작 항목(act)은 onAct로 넘기고, AI 작업이 도는 동안(actBlocked)은 막음
+ */
+function MoreMenu({ items, unit = false, onAct, actBlocked = false }: { items: MenuItem[]; unit?: boolean; onAct?: (act: MenuAct) => void; actBlocked?: boolean }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -914,6 +937,25 @@ function MoreMenu({ items, unit = false }: { items: MenuItem[]; unit?: boolean }
                 {it.hint && <span className="block text-xs text-muted">{it.hint}</span>}
               </>
             );
+            if (it.act) {
+              const act = it.act;
+              return (
+                <button
+                  key={it.label}
+                  type="button"
+                  role="menuitem"
+                  disabled={actBlocked || !onAct}
+                  title={actBlocked ? "AI 작업이 도는 중입니다 — 끝난 뒤 누를 수 있습니다" : undefined}
+                  onClick={() => {
+                    setOpen(false);
+                    onAct?.(act);
+                  }}
+                  className={`${itemCls} text-left ${T.off}`}
+                >
+                  {body}
+                </button>
+              );
+            }
             if (it.dom) {
               const dom = it.dom;
               return (

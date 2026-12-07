@@ -15,10 +15,12 @@ import { mgPartLabel } from "../../../../lib/reports/mg-outline.ts";
 import type { PlanRevise } from "../../../../lib/reports/draft-sources.ts";
 import type { JobKind } from "../../../../lib/ai/jobs.ts";
 import { markAiPhase } from "../../../../lib/ai/request-phase.ts";
-import { type Prepared, type ReportDraftState, type ReportJob, beginAi, beginJob, launchReportJob, logAiError, mgAiFiles } from "./draft-prepare.ts";
+import { type AiReq, type Prepared, type ReportDraftState, type ReportJob, beginAi, beginJob, launchReportJob, logAiError, mgAiFiles } from "./draft-prepare.ts";
+import type { DraftSaveResult } from "../../../../lib/reports/draft-store.ts";
+import { FILL_AGAIN_FIRST_MS, FILL_AGAIN_MSG, type FillAgainDraft, closedPartsOf, withoutFillWarnings } from "../../../../lib/reports/mg-fill-again.ts";
 import { evFillVolume } from "../../../../lib/evals/engine.ts";
 import { evItemPages } from "../../../../lib/evals/unit-card.ts";
-import { type UnitJob, type UnitPrepared, beginUnitAi, beginUnitJob, launchUnitJob, saveUnitFirstThenFill, unitSpecSources, unitWarnings } from "../../evals/prepare-unit.ts";
+import { type UnitJob, type UnitPrepared, beginUnitAi, beginUnitJob, launchUnitJob, saveUnitDraft, saveUnitFirstThenFill, unitSpecSources, unitWarnings } from "../../evals/prepare-unit.ts";
 
 /** 호출 기록 mode 꼬리(구성안 뒤 추가된 자료 수·담당자 요청 있음) */
 const reviseTag = (r?: PlanRevise | null) => `${r?.added.length ? `+${r.added.length}new` : ""}${r?.request.trim() ? "+req" : ""}`;
@@ -303,5 +305,89 @@ async function writeUnitDraftWork(r: UnitJob, plan: Composition & { mg: NonNulla
     return { ok: true, message: `승인한 구성안대로 초안을 만들었습니다(${note ? `${note} 반영 · ` : ""}절 ${spec.mg?.parts.length ?? 0}개 · 블록 ${spec.blocks?.length ?? 0}개)${v.unknownNumbers.length ? ` — 근거에 없는 숫자 ${v.unknownNumbers.length}개(붉은 점선)를 원자료로 확인해 주세요` : ""}.${fillMessage(saved.value, saved.second, saved.message)}` };
   } catch (e) {
     return { ok: false, message: await logAiError(ai, "report_section", e) };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 분량 보강 다시(2026-12-07 — lib/reports/mg-fill-again.ts): 저장된 경영관리 카드·평가구분 지표 초안에 집필 뒤와 같은 분량 채움 보강(runMgFill)을 한 번 더.
+// 서버 액션 actions.ts fillReportDraftAgain이 권한·잠금·초안·승인한 구성안을 보고 근거를 모은 뒤 부름. 작업 행(job fill, 기능 report_block)은 보강 내내 running —
+// 동시 2건 한도에서 작업 행 + 블록 호출 한 건(runMgFill은 블록을 하나씩 부름). 저장은 시작할 때 읽은 updated_at 조건으로만(그 사이 사람이 고쳤으면 저장하지 않음)
+
+/** 호출 기록 mode(작업 행 — 블록 호출은 fill+b{번호}) */
+const fillAgainMode = (files: number) => `fill+again${files ? `+${files}f` : ""}`;
+
+/**
+ * 끝맺음(카드·지표 공용): 보탤 것 없음·저장·충돌·저장 실패 모두 작업 행을 ok로 끝맺음(AI 호출은 블록마다 따로 기록 — 작업 행에는 토큰을 적지 않아 사용량을 두 번 세지 않음, 걸린 시간만).
+ * 예외는 부르는 쪽이 logAiError로 error 끝맺음. 결과 글은 집필 뒤 보강과 같은 fillMessage(저장했을 때)
+ */
+async function finishFillAgain(ai: AiReq, t0: number, run: MgFillRun | null, save: (run: MgFillRun) => Promise<{ saved: DraftSaveResult; unknown: number }>): Promise<ReportDraftState> {
+  if (!run) {
+    await ai.finish({ status: "ok", timings: { call: Date.now() - t0 } });
+    return { ok: true, message: FILL_AGAIN_MSG.none };
+  }
+  const { saved, unknown } = await save(run);
+  await ai.finish({ status: "ok", timings: { call: Date.now() - t0 } });
+  if (!saved.ok) {
+    if (!saved.conflict) console.error("fillDraftAgain save", saved.message);
+    return { ok: false, message: saved.conflict ? FILL_AGAIN_MSG.conflict : FILL_AGAIN_MSG.saveError };
+  }
+  return { ok: true, message: `분량 보강을 다시 돌렸습니다.${fillMessage(run, "saved")}${unknown ? ` 근거에 없는 숫자 ${unknown}개(붉은 점선)를 원자료로 확인해 주세요.` : ""}` };
+}
+
+/**
+ * 보강 입력의 집필 때 값 중 저장본에 없는 것: closed(코드가 원장 줄로 채운 절 — verifyMgDraft)는 「추진성과」 블록이 있는 절로 갈음(closedPartsOf — 까닭은 거기).
+ * dropped(앱이 정리하며 뺀 블록 모양 — verifyMgDraft droppedShapes)는 저장본에서 알 수 없어 생략 — 그 블록도 빠진 블록 되살리기 후보가 되지만 받기 검사(원문 대조·근거 밖 숫자·모양)를 거침
+ */
+const againFixed = (d: FillAgainDraft) => ({ closed: closedPartsOf(d.spec), plan: d.plan });
+
+/** 경영관리 카드 초안 분량 보강 다시 — 시작만 하고 돌려줌(근거·권한·잠금은 부르는 쪽이 prepareDraft로) */
+export async function fillMgDraftAgain(p: Prepared, d: FillAgainDraft): Promise<ReportDraftState> {
+  const b = await beginJob(p, "fill", fillAgainMode(p.files.length));
+  if (!b.ok) return b;
+  return launchReportJob(b, FILL_AGAIN_MSG.started, (r) => fillMgAgainWork(r, d));
+}
+
+/** 경영관리 카드 보강 다시 본문(after 안): 입력은 writeMgDraftWork의 fillIn과 같고(집필 결과 대신 저장본), 저장은 그 두 번째 저장과 같은 patch */
+async function fillMgAgainWork(r: ReportJob, d: FillAgainDraft): Promise<ReportDraftState> {
+  const p = r.p;
+  const ai = r.ai;
+  const t0 = Date.now();
+  try {
+    const fillIn: MgFillInput = { card: p.card.data, known: p.known, quoteOnly: p.quoteOnly, year: p.year, today: p.actuals.today, ...againFixed(d), refs: relevantRefs(p.kb), ...(p.promptKnown ? { promptKnown: p.promptKnown } : {}) };
+    const run = await runMgFill(d.spec, fillIn, { prompts: reportBlockPromptsMg().prompts, call: fillCall(p), t0, firstMs: FILL_AGAIN_FIRST_MS, deadlineMs: fixDeadlineMs() });
+    return await finishFillAgain(ai, t0, run, async (got) => {
+      const patch = mgFillPatch({ spec: d.spec, warnings: withoutFillWarnings(d.warnings) }, got, fillIn);
+      const saved = await saveDraftRow(p.supabase, { cardId: p.card.id, year: p.year }, { spec: patch.spec, warnings: patch.warnings, unknown_numbers: patch.unknownNumbers }, d.version);
+      return { saved, unknown: patch.unknownNumbers.length };
+    });
+  } catch (e) {
+    return { ok: false, message: await logAiError(ai, "report_block", e) };
+  }
+}
+
+/** 평가구분 지표 초안 분량 보강 다시 — 시작만 하고 돌려줌(근거·권한·확정 여부는 부르는 쪽이 prepareUnitDraft로) */
+export async function fillUnitDraftAgain(p: UnitPrepared, d: FillAgainDraft): Promise<ReportDraftState> {
+  const b = await beginUnitJob(p, "fill", fillAgainMode(p.files.length));
+  if (!b.ok) return b;
+  return launchUnitJob(b, FILL_AGAIN_MSG.started, (r) => fillUnitAgainWork(r, d));
+}
+
+/** 지표 보강 다시 본문(after 안): 입력·블록 요청 맨 앞 지표 작성 지침(lead)은 writeUnitDraftWork와 같고, 지표 경고는 지금 재료로 다시 셈(보강 전 초안의 지표 경고를 빼고 보강한 초안의 것으로) */
+async function fillUnitAgainWork(r: UnitJob, d: FillAgainDraft): Promise<ReportDraftState> {
+  const p = r.p;
+  const ai = r.ai;
+  const t0 = Date.now();
+  try {
+    const fillIn: MgFillInput = { card: p.card.data, known: p.known, quoteOnly: p.quoteOnly, year: p.year, today: p.actuals.today, ...againFixed(d), refs: [], volume: evFillVolume(evItemPages(p.unit.view), p.unit.view.pagesBasis), ...(p.unit.min ? { rounds: p.unit.min.fillRounds } : {}), subject: "unit" };
+    const run = await runMgFill(d.spec, fillIn, { prompts: p.unit.engine.sets.block.prompts, call: unitFillCall(p), t0, firstMs: FILL_AGAIN_FIRST_MS, deadlineMs: fixDeadlineMs(), lead: p.unit.fillLead });
+    return await finishFillAgain(ai, t0, run, async (got) => {
+      const extra = new Set(unitWarnings(d.spec, p));
+      const patch = mgFillPatch({ spec: d.spec, warnings: withoutFillWarnings(d.warnings) }, got, fillIn);
+      const warnings = [...patch.warnings.filter((w) => !extra.has(w)), ...unitWarnings(patch.spec, p)];
+      const saved = await saveUnitDraft(p.supabase, p.unit.id, p.year, { spec: patch.spec, warnings, unknown_numbers: patch.unknownNumbers }, d.version);
+      return { saved, unknown: patch.unknownNumbers.length };
+    });
+  } catch (e) {
+    return { ok: false, message: await logAiError(ai, "report_block", e) };
   }
 }

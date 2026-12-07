@@ -124,6 +124,7 @@ function ThemeList({ no, initial, max, nameMax }: { no: number; initial: string[
  */
 export function UnitSettingsForm({
   unitId,
+  version,
   pages,
   assigned,
   evals,
@@ -131,6 +132,8 @@ export function UnitSettingsForm({
   itemLimits,
 }: {
   unitId: string;
+  /** 저장 뒤 서버가 정리한 값(updatedAt 등) — 바뀌면 칸만 새로 맞춤(저장 결과 문구는 남음) */
+  version: string;
   pages: number | null;
   /** 할당 쪽수(알림 글에만) */
   assigned: number | null;
@@ -139,6 +142,22 @@ export function UnitSettingsForm({
   itemLimits: EvalItemLimits;
 }) {
   const [state, action, pending] = useActionState<EvalFormState, FormData>(saveUnitSettings, idle);
+  return (
+    <form action={action} className="flex flex-col gap-4">
+      <input type="hidden" name="unit" value={unitId} />
+      <UnitSettingsFields key={version} pages={pages} assigned={assigned} evals={evals} limits={limits} itemLimits={itemLimits} />
+      <div className="flex items-center gap-3">
+        <button type="submit" disabled={pending} className={T.btnPrimary}>
+          {pending ? "저장 중…" : "저장"}
+        </button>
+        <Result state={state} />
+      </div>
+    </form>
+  );
+}
+
+/** 지표 설정 칸 묶음(상태를 들고 있어 version이 바뀌면 다시 마운트해 저장된 값으로 맞춤) */
+function UnitSettingsFields({ pages, assigned, evals, limits, itemLimits }: { pages: number | null; assigned: number | null; evals: EvalItemField[]; limits: SettingsLimits; itemLimits: EvalItemLimits }) {
   const [unitPages, setUnitPages] = useState(pages === null ? "" : String(pages));
   const [itemPages, setItemPages] = useState<Record<number, string>>(() => Object.fromEntries(evals.map((e) => [e.no, e.pages === null ? "" : String(e.pages)])));
   const notice = evalPagesNotice(
@@ -147,8 +166,7 @@ export function UnitSettingsForm({
     assigned,
   );
   return (
-    <form action={action} className="flex flex-col gap-4">
-      <input type="hidden" name="unit" value={unitId} />
+    <>
       <label className={T.label}>
         쪽수 (0.5쪽 단위)
         <input name="pages" type="number" step={0.5} min={0.5} max={limits.pagesMax} required value={unitPages} onChange={(e) => setUnitPages(e.target.value)} className={`${T.field} max-w-[140px]`} />
@@ -201,23 +219,17 @@ export function UnitSettingsForm({
           </fieldset>
         ))}
       </div>
-      <div className="flex items-center gap-3">
-        <button type="submit" disabled={pending} className={T.btnPrimary}>
-          {pending ? "저장 중…" : "저장"}
-        </button>
-        <Result state={state} />
-      </div>
-    </form>
+    </>
   );
 }
 
 /** 지표 하나의 작성 지침: 평가구분 설정의 목록(줄을 펼친 자리)과 지표 초안 작업대의 지침 창(?guide=1)에서 바로 저장. className = 놓이는 자리의 여백 */
-export function UnitGuideForm({ unitId, label, guide, limits, className = "px-5 pb-4 max-md:px-4" }: { unitId: string; label: string; guide: string | null; limits: SettingsLimits; className?: string }) {
+export function UnitGuideForm({ unitId, version, label, guide, limits, className = "px-5 pb-4 max-md:px-4" }: { unitId: string; version: string; label: string; guide: string | null; limits: SettingsLimits; className?: string }) {
   const [state, action, pending] = useActionState<EvalFormState, FormData>(saveUnitGuide, idle);
   return (
     <form action={action} className={`flex flex-col gap-3 ${className}`}>
       <input type="hidden" name="unit" value={unitId} />
-      <GuideField words={{ label: `${label} — ${UNIT_GUIDE.label}`, help: UNIT_GUIDE.help }} guide={guide} max={limits.guideMax} minRows={14} hideLabel />
+      <GuideField key={version} words={{ label: `${label} — ${UNIT_GUIDE.label}`, help: UNIT_GUIDE.help }} guide={guide} max={limits.guideMax} minRows={14} hideLabel />
       <div className="flex items-center gap-3">
         <button type="submit" disabled={pending} className={T.btnPrimary}>
           {pending ? "저장 중…" : "저장"}
@@ -229,12 +241,12 @@ export function UnitGuideForm({ unitId, label, guide, limits, className = "px-5 
 }
 
 /** 평가구분 탭: 공통 지침 */
-export function KindGuideForm({ kind, guide, limits }: { kind: string; guide: string | null; limits: SettingsLimits }) {
+export function KindGuideForm({ kind, version, guide, limits }: { kind: string; version: string; guide: string | null; limits: SettingsLimits }) {
   const [state, action, pending] = useActionState<EvalFormState, FormData>(saveKindGuide, idle);
   return (
     <form action={action} className="flex flex-col gap-3 p-5 max-md:p-4">
       <input type="hidden" name="kind" value={kind} />
-      <GuideField words={KIND_GUIDE} guide={guide} max={limits.guideMax} minRows={14} hideLabel />
+      <GuideField key={version} words={KIND_GUIDE} guide={guide} max={limits.guideMax} minRows={14} hideLabel />
       <div className="flex items-center gap-3">
         <button type="submit" disabled={pending} className={T.btnPrimary}>
           {pending ? "저장 중…" : "저장"}
@@ -267,12 +279,12 @@ function GroupFields({ groups }: { groups: FormGroup[] }) {
 }
 
 /** 평가구분 판형·분량 편집(빈 칸은 값 없음 — 다 비우면 지금 판면 그대로). 저장하면 분량 환산·한글 쪽 정의가 새 값으로 */
-export function KindPageFormatForm({ kind, groups }: { kind: string; groups: FormGroup[] }) {
+export function KindPageFormatForm({ kind, version, groups }: { kind: string; version: string; groups: FormGroup[] }) {
   const [state, action, pending] = useActionState<EvalFormState, FormData>(saveKindPageFormat, idle);
   return (
     <form action={action} className="flex flex-col gap-3 p-5 max-md:p-4">
       <input type="hidden" name="kind" value={kind} />
-      <GroupFields groups={groups} />
+      <GroupFields key={version} groups={groups} />
       <div className="flex items-center gap-3">
         <button type="submit" disabled={pending} className={T.btnPrimary}>
           {pending ? "저장 중…" : "저장"}
@@ -284,12 +296,12 @@ export function KindPageFormatForm({ kind, groups }: { kind: string; groups: For
 }
 
 /** 평가구분 원문 칸(실적 기간·기한 등) 편집 — 원문 글과 날짜·값을 같이 고침(평가의견·본문 밖 장 표는 적재 그대로) */
-export function KindFactsForm({ kind, groups }: { kind: string; groups: FormGroup[] }) {
+export function KindFactsForm({ kind, version, groups }: { kind: string; version: string; groups: FormGroup[] }) {
   const [state, action, pending] = useActionState<EvalFormState, FormData>(saveKindFacts, idle);
   return (
     <form action={action} className="flex flex-col gap-3 p-5 max-md:p-4">
       <input type="hidden" name="kind" value={kind} />
-      <GroupFields groups={groups} />
+      <GroupFields key={version} groups={groups} />
       <div className="flex items-center gap-3">
         <button type="submit" disabled={pending} className={T.btnPrimary}>
           {pending ? "저장 중…" : "저장"}

@@ -59,7 +59,7 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
         <div className="flex min-w-0 flex-col gap-3">
           <Panel title={KIND_GUIDE.label} aside={kindView.updatedAt && kindView.editedByScreen ? `화면에서 고침 ${fmtDateTime(kindView.updatedAt)}` : undefined}>
             {canManage ? (
-              <KindGuideForm key={`${kindView.kind}:${kindView.updatedAt}`} kind={kindView.kind} guide={kindView.guide} limits={LIMITS} />
+              <KindGuideForm version={`${kindView.kind}:${kindView.updatedAt}`} kind={kindView.kind} guide={kindView.guide} limits={LIMITS} />
             ) : (
               <div className="p-5 max-md:p-4">
                 <GuideView help={KIND_GUIDE.help} text={kindView.guide} />
@@ -89,7 +89,7 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
                       </span>
                     </summary>
                     {canManage ? (
-                      <UnitGuideForm key={`${u.id}:${u.updatedAt}`} unitId={u.id} label={u.name} guide={u.guide} limits={LIMITS} />
+                      <UnitGuideForm version={`${u.id}:${u.updatedAt}`} unitId={u.id} label={u.name} guide={u.guide} limits={LIMITS} />
                     ) : (
                       <div className="px-5 pb-4 max-md:px-4">
                         <GuideView help={UNIT_GUIDE.help} text={u.guide} />
@@ -104,7 +104,7 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
             {canManage ? (
               <>
                 {kindView.pageFormatBroken && <p className="px-5 pt-4 text-sm text-error max-md:px-4">판형 값의 모양이 틀려 빈 칸으로 보입니다. 다시 적어 저장하면 바로잡힙니다.</p>}
-                <KindPageFormatForm key={`pf:${kindView.kind}:${kindView.updatedAt}`} kind={kindView.kind} groups={pageFormatInputs(kindView.pageFormat)} />
+                <KindPageFormatForm version={`pf:${kindView.kind}:${kindView.updatedAt}`} kind={kindView.kind} groups={pageFormatInputs(kindView.pageFormat)} />
               </>
             ) : (
             <div className="p-5 max-md:p-4">
@@ -125,7 +125,7 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
           </Panel>
           <Panel title="실적 기간·기한 등" aside={canManage ? "원문과 날짜·값을 함께 고침" : "원문"}>
             {canManage ? (
-              <KindFactsForm key={`facts:${kindView.kind}:${kindView.updatedAt}`} kind={kindView.kind} groups={kindFactInputs(kindView.fields)} />
+              <KindFactsForm version={`facts:${kindView.kind}:${kindView.updatedAt}`} kind={kindView.kind} groups={kindFactInputs(kindView.fields)} />
             ) : (
               <div className="p-5 max-md:p-4">{kindView.facts.length ? <Facts rows={kindView.facts} /> : <p className="text-sm text-muted">적재된 값이 없습니다.</p>}</div>
             )}

@@ -482,3 +482,51 @@ test("지표 열쇠 → AI 작업 주체: 구성안 만들기는 startAiJob({ un
   assert.deepEqual(edit, { ok: false, message: unitPrep.UNIT_NO_RIGHT_MSG });
   assert.equal(calls.length, 0);
 });
+
+test("분량 보강 다시(fillReportDraftAgain, 2026-12-07): 지표 — 부서 화면 보기·성과관리팀·초안 없음·구성안 미승인·확정이면 작업 전에 거절, 되면 startAiJob({ unitId, kind fill }) · 카드 — 주요사업 초안 거절·제출한 보고서는 관리자도 거절, 경영관리 초안은 카드 작업으로 시작", async () => {
+  const { PREVIEW_WRITE_MSG } = await import("../../../../lib/auth/preview-url.ts");
+  const { FILL_AGAIN_MSG } = await import("../../../../lib/reports/mg-fill-again.ts");
+  const { DRAFT_LOCKED_MSG } = prep;
+  const outline = { version: 1, blocks: [], materials: [], mg: { axis: "", parts: [UNIT_PART] } };
+  const unitRow = (o: Row = {}): Row => ({ eval_unit_id: "SG-91", year: 2026, spec: UNIT_SPEC, warnings: [], outline, outline_status: "approved", updated_at: "2026-11-22T00:00:00Z", confirmed_at: null, ...o });
+  const run = async (tables: Record<string, Row[]>, me: unknown = ME, preview = false) => {
+    const f = seamWith(tables, me);
+    g.__seam.preview = preview;
+    const r = await actions.fillReportDraftAgain(UNIT_KEY);
+    return { r, f };
+  };
+  // 거절은 모두 작업 시작 전(startAiJob을 부르지 않음)
+  const refused = async (tables: Record<string, Row[]>, message: string, me: unknown = ME, preview = false) => {
+    assert.deepEqual((await run(tables, me, preview)).r, { ok: false, message });
+    assert.equal(g.__seam.jobs, undefined, message);
+  };
+  await refused(UNIT_TABLES({ eval_unit_drafts: [unitRow()] }), PREVIEW_WRITE_MSG, ME, true);
+  await refused(UNIT_TABLES({ eval_unit_drafts: [unitRow()] }), unitPrep.UNIT_NO_RIGHT_MSG, PMO);
+  await refused(UNIT_TABLES(), FILL_AGAIN_MSG.noDraft);
+  await refused(UNIT_TABLES({ eval_unit_drafts: [unitRow({ outline_status: "draft" })] }), FILL_AGAIN_MSG.noOutline);
+  await refused(UNIT_TABLES({ eval_unit_drafts: [unitRow({ confirmed_at: "2026-11-23T00:00:00Z" })] }), unitPrep.UNIT_CONFIRMED_MSG);
+  const ok = await run(UNIT_TABLES({ eval_unit_drafts: [unitRow()] }));
+  assert.deepEqual(ok.r, { ok: false, message: "시험: 작업을 시작하지 않음" });
+  assert.equal(g.__seam.jobs?.length, 1);
+  const job = g.__seam.jobs![0];
+  assert.deepEqual({ unitId: job.unitId, kind: job.kind, mode: job.mode, card: "cardId" in job }, { unitId: "SG-91", kind: "fill", mode: "fill+again+1f", card: false }, "근거 = 저장된 자료 파일(f-own)");
+  assert.ok(!ok.f.log.some((l) => /^from (cards|card_)/.test(l)), "지표 갈래는 카드 표를 읽지 않음");
+
+  // 카드 갈래
+  const MG_SPEC = { ...UNIT_SPEC, card: { id: "card-m1", taskNo: "3-1", title: "더미 경영관리 과제" }, sources: [{ kind: "card", id: "m-m1", name: "더미 간담회.pdf" }], ev: undefined };
+  const BIZ_SPEC = { ...MG_SPEC, mg: undefined };
+  const cardRun = async (draft: Row, reports: Row[] = []) => {
+    const f = fakeDb({ ...CARD_TABLES(), card_report_drafts: [draft], reports: [...CARD_TABLES().reports, ...reports] }, LEDGER_RPC);
+    g.__seam = { me: ME, db: f.db, clients: 0 };
+    return actions.fillReportDraftAgain(draft.card_id === "card-b1" ? BIZ_UID : MG_UID);
+  };
+  const draftOf = (cardId: string, spec: unknown): Row => ({ card_id: cardId, year: 2026, spec, warnings: [], outline, outline_status: "approved", updated_at: "2026-11-22T00:00:00Z" });
+  assert.deepEqual(await cardRun(draftOf("card-b1", BIZ_SPEC)), { ok: false, message: FILL_AGAIN_MSG.biz });
+  assert.equal(g.__seam.jobs, undefined);
+  assert.deepEqual(await cardRun(draftOf("card-m1", MG_SPEC), [{ id: 12, eval_unit_id: "MG-3", team_id: 8, year: 2026, status: "submitted" }]), { ok: false, message: DRAFT_LOCKED_MSG }, "제출한 보고서는 관리자도(판 되돌리기와 같음)");
+  assert.equal(g.__seam.jobs, undefined);
+  assert.deepEqual(await cardRun(draftOf("card-m1", MG_SPEC)), { ok: false, message: "시험: 작업을 시작하지 않음" });
+  // 앞의 assert.equal(…, undefined)가 좁힌 형을 풀어 다시 읽음
+  const cardJob = (g.__seam as Seam).jobs?.[0] as Row | undefined;
+  assert.deepEqual({ cardId: cardJob?.cardId, kind: cardJob?.kind, mode: cardJob?.mode }, { cardId: "card-m1", kind: "fill", mode: "fill+again+1f" });
+});

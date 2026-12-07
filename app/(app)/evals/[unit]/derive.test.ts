@@ -75,6 +75,11 @@ test("더보기 메뉴: HWPX 내려받기(화면 그대로 dom)는 초안 판이
   const h = { unit: "/u" };
   assert.deepEqual(unitMenuOf({ unitId: "SG-3", hasSpec: false, version: null, hrefs: h }).map((x) => x.label), ["지표 설정", "글꼴 안내"]);
   assert.deepEqual(unitMenuOf({ unitId: "SG-3", hasSpec: true, version: null, hrefs: h }).map((x) => x.label), ["지표 설정", "글꼴 안내"], "초안 판이 없으면 HWPX 항목 없음");
+  // 「분량 보강 다시」(2026-12-07): fill일 때만 맨 앞 화면 동작(act fill — 카드 경영관리 초안과 같은 항목). 보일 조건은 lib/reports/mg-fill-again.ts fillAgainVisible(그 시험)
+  const withFill = unitMenuOf({ unitId: "SG-3", hasSpec: true, version: "v", hrefs: h, fill: true });
+  assert.deepEqual(withFill.map((x) => x.label), ["분량 보강 다시", "HWPX 내려받기", "지표 설정", "글꼴 안내"]);
+  assert.equal(withFill[0].act, "fill");
+  assert.ok(!unitMenuOf({ unitId: "SG-3", hasSpec: true, version: "v", hrefs: h }).some((x) => x.act));
 });
 
 test("작업대 옆 창 주소: 지침·지표 설정·과제 매칭·자료·닫기 모두 같은 화면 /evals/<지표>, 돌아갈 주소(from)는 열 때·닫을 때 모두 이어 둠(앱 밖 주소는 버림)", () => {

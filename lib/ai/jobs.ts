@@ -9,7 +9,7 @@ import { type AiPhase, isAiPhase } from "./request-phase.ts";
 /**
  * 작업 종류 → 호출 기록 기능 키(ai_requests.feature)·묶음(같은 카드에서 한 번에 하나 — 같은 묶음끼리 막음)·이름.
  * report = 경평 초안(모두 같은 초안 행에 씀), assist = 과제원장 AI 작성지원·질문(한 대화), comment = 카드 리뷰어 코멘트,
- * inspect = 월간 점검 AI 초안(2026-11-10 — 같은 과제의 점검은 점검월이 달라도 한 번에 하나). DB ai_requests.job의 허용값(check)도 같은 목록이어야 함
+ * inspect = 월간 점검 AI 초안(2026-11-10 — 같은 과제의 점검은 점검월이 달라도 한 번에 하나), fill = 경평 초안 분량 보강 다시(2026-12-07). DB ai_requests.job의 허용값(check)도 같은 목록이어야 함
  */
 export const JOB_KINDS = {
   outline: { feature: "report_outline", group: "report", label: "구성안 만들기" },
@@ -22,6 +22,9 @@ export const JOB_KINDS = {
   chat: { feature: "card_chat", group: "assist", label: "질문" },
   comment: { feature: "card_comment", group: "comment", label: "리뷰어 코멘트" },
   inspect: { feature: "inspection", group: "inspect", label: "AI 점검 초안" },
+  // 분량 보강 다시(2026-12-07 — 저장된 경영관리·평가구분 지표 초안에 분량 채움 보강을 한 번 더). 기능 키는 보강 블록 호출 기록과 같은 report_block
+  // (블록마다 기록 한 행 mode fill+b{번호} — draft-write.ts fillCall·unitFillCall, 작업 행은 mode fill+again·토큰 없음). 같은 초안 행에 쓰므로 경평 초안 묶음
+  fill: { feature: "report_block", group: "report", label: "분량 보강" },
 } as const;
 export type JobKind = keyof typeof JOB_KINDS;
 export type JobGroup = (typeof JOB_KINDS)[JobKind]["group"];

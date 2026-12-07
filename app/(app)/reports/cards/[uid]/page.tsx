@@ -18,6 +18,7 @@ import { recountStored } from "../../../../../lib/reports/draft-recount-queries.
 import { createClient } from "../../../../../lib/supabase/server.ts";
 import { bizChoicesOf, bizStaleLabel, bizStaleOf, cardCommentsOf, cardRefs, checkNeedsOf, menuOf, neighborsOf, outlineDataOf, priorChoices, sourceFilesOf, threadOf, usedOf } from "./derive.ts";
 import { loadCard, loadReportCardData } from "./load.ts";
+import { fillAgainVisible } from "../../../../../lib/reports/mg-fill-again.ts";
 import { ReportCardPreview } from "./report-card-preview";
 import { ReportFontNotice } from "../../../../../components/reports/report-font-status";
 import { ReportToolbar, ReportToolbarEnd } from "./report-card-toolbar";
@@ -95,7 +96,9 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   const self = (u: string) => withReturn(`/reports/cards/${u}${teamQs}`, from);
   // 머리 글: 주요사업은 묶음 이름(주요사업N), 경영관리는 지표명(묶음 id 경영관리N은 식별자라 화면 글자로 쓰지 않음)
   const group = mg ? (unit?.name ?? card.eval_unit_id) : (unit?.card_group ?? card.eval_unit_id);
-  const menu = menuOf({ uid, teamQs, selfHref: `/reports/cards/${uid}${teamQs}`, reportId: report?.id ?? null, staffView, mg, evalUnitId: card.eval_unit_id, hasSpec: Boolean(spec), version: draft?.updated_at ? String(draft.updated_at) : null, module: spec?.module ?? 1 });
+  // 분량 보강 다시: 잠김은 부서만이 아니라 누구에게나(제출·승인한 보고서 — 서버 fillReportDraftAgain도 같은 판정)
+  const fill = fillAgainVisible({ mg, hasSpec: Boolean(spec?.blocks?.length), outlineApproved: draft?.outline_status === "approved" && Boolean(composition?.mg), canWrite, locked: report?.status === "submitted" || report?.status === "approved" });
+  const menu = menuOf({ uid, teamQs, selfHref: `/reports/cards/${uid}${teamQs}`, reportId: report?.id ?? null, staffView, mg, evalUnitId: card.eval_unit_id, hasSpec: Boolean(spec), version: draft?.updated_at ? String(draft.updated_at) : null, module: spec?.module ?? 1, fill });
 
   // 오른쪽 「AI 초안」 대화: 저장된 구성안·초안·블록 고치기 이력으로 차례, 예전 점검 결과(채울 자료·확인할 것)는 마지막 답의 할 일 하나로(2026-11-04)
   const needs = checkNeedsOf(spec, card.data);

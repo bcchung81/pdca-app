@@ -31,6 +31,7 @@ import { createClient } from "../../../../lib/supabase/server.ts";
 import { checkNeedsOf, outlineDataOf, threadOf } from "../../reports/cards/[uid]/derive.ts";
 import { ReportCardPreview } from "../../reports/cards/[uid]/report-card-preview";
 import { ReportToolbar } from "../../reports/cards/[uid]/report-card-toolbar";
+import { fillAgainVisible } from "../../../../lib/reports/mg-fill-again.ts";
 import { CONFIRMED_NOTE, fileAreaUnitOf, sourceFilesOfUnit, unitHeadButtons, unitMenuOf, unitPeekHrefs, unitPeekOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
 import { loadUnitChanges } from "../prepare-unit.ts";
 import { loadMatchedLedgers, loadUnitDraft, loadUnitEdits, loadUnitBuild, loadUnitLens } from "./load.ts";
@@ -140,7 +141,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
         back={back}
         prev={sib(units[at - 1])}
         next={sib(units[at + 1])}
-        menu={unitMenuOf({ unitId, hasSpec: Boolean(spec), version, hrefs })}
+        menu={unitMenuOf({ unitId, hasSpec: Boolean(spec), version, hrefs, fill: fillAgainVisible({ mg: true, hasSpec: Boolean(version), outlineApproved: draft?.outline_status === "approved" && Boolean(composition?.mg), canWrite: ui.canWrite, locked: confirmed }) })}
         actions={<UnitHeadLinks buttons={heads} />}
         canWrite={ui.canWrite}
         locked={false}
@@ -196,7 +197,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
       {peek === "guide" && (
         <Peek label={UNIT_GUIDE.label} title={UNIT_GUIDE.label} eyebrow={`${kind} · ${label} ${unit.name}`} closeHref={hrefs.close} width={760}>
           {canManage ? (
-            <UnitGuideForm key={`${unit.id}:${unit.updatedAt}`} unitId={unit.id} label={unit.name} guide={unit.guide} limits={{ pagesMax: PAGES_MAX, guideMax: GUIDE_MAX, titleMax: TITLE_MAX }} className="p-6 max-md:p-4" />
+            <UnitGuideForm version={`${unit.id}:${unit.updatedAt}`} unitId={unit.id} label={unit.name} guide={unit.guide} limits={{ pagesMax: PAGES_MAX, guideMax: GUIDE_MAX, titleMax: TITLE_MAX }} className="p-6 max-md:p-4" />
           ) : (
             <div className="p-6 max-md:p-4">
               <GuideView help={UNIT_GUIDE.help} text={unit.guide} />

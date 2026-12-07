@@ -13,6 +13,7 @@ import { unitKey } from "../../../../lib/evals/subject.ts";
 import { evPageMm } from "../../../../lib/evals/engine.ts";
 import { withReturn } from "../../../../lib/nav/return-to.ts";
 import { mgSpecHeight } from "../../../../lib/reports/business-layout.ts";
+import { FILL_AGAIN_MENU } from "../../../../lib/reports/mg-fill-again.ts";
 import { PAGE_MM } from "../../../../lib/reports/fit.ts";
 import type { ReportSectionSpec } from "../../../../lib/reports/section.ts";
 
@@ -142,10 +143,12 @@ export function unitHeadButtons(o: { hrefs: UnitPeekHrefs; peek: UnitPeek | null
 /**
  * 머리 더보기 메뉴(지표에 없는 기능 — 카드 보기·보고서·사업 조판 — 은 없음). HWPX는 화면 그대로(dom — 초안 판 version이 있을 때) 하나.
  * 실패하면 대체 없이 까닭만(2026-12-01 — 개조식 내려받기는 뺌). 지침·과제 매칭은 머리 단추(unitHeadButtons)에 있어 메뉴에는 지표 설정만.
+ * fill = 맨 앞에 「분량 보강 다시」(lib/reports/mg-fill-again.ts fillAgainVisible — 카드 경영관리 초안과 같은 항목)
  */
-export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: string | null; hrefs: Pick<UnitPeekHrefs, "unit"> }): MenuItem[] {
+export function unitMenuOf(o: { unitId: string; hasSpec: boolean; version: string | null; hrefs: Pick<UnitPeekHrefs, "unit">; fill?: boolean }): MenuItem[] {
   const hwpx = `/evals/${o.unitId}/hwpx`;
   return [
+    ...(o.fill ? [{ href: "", act: "fill" as const, ...FILL_AGAIN_MENU }] : []),
     ...(o.hasSpec && o.version
       ? [{ href: hwpx, label: "HWPX 내려받기", hint: "화면 그대로(HWPX) — 미리보기 배치대로 옮김, 여러 쪽은 한글이 나눔", dom: { uid: unitKey(o.unitId), version: o.version, limitMm: null, fallback: null } }]
       : []),

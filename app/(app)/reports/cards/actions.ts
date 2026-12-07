@@ -10,8 +10,12 @@ import { saveDraftRow } from "../../../../lib/reports/draft-store.ts";
 import { readSection } from "../../../../lib/reports/section.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { DRAFT_LOCKED_MSG, type DraftSources, type ReportDraftState, prepareDraft, refresh } from "./draft-prepare.ts";
-import { writeDraft } from "./draft-write.ts";
-import { unitOf } from "../../evals/prepare-unit.ts";
+import { fillMgDraftAgain, fillUnitDraftAgain, writeDraft } from "./draft-write.ts";
+import { UNIT_CONFIRMED_MSG, prepareUnitDraft, unitGate, unitOf } from "../../evals/prepare-unit.ts";
+import { readFillAgainDraft } from "../../../../lib/reports/mg-fill-again.ts";
+import { specSources } from "../../../../lib/reports/draft-sources.ts";
+import { evSourceIds } from "../../../../lib/reports/draft-recount.ts";
+import { EVAL_YEAR } from "../../../../lib/evals/kinds.ts";
 
 export type { DraftSources, ReportDraftState } from "./draft-prepare.ts";
 
@@ -52,6 +56,49 @@ export async function runReportSectionDraft(uid: string, sources?: DraftSources)
   if (p.mg) return { ok: false, message: "경영관리는 「구성안 만들기」로 시작합니다(이 카드가 맡을 평가내용·대주제·절을 먼저 정하고 승인한 뒤 집필)." };
   // 시작만 하고 돌려줌(AI·저장은 after — 화면이 작업 끝을 보고 새로 그림)
   return writeDraft(p);
+}
+
+/** 다시 돌릴 초안 행의 열(카드·지표 같은 열 — lib/reports/mg-fill-again.ts readFillAgainDraft) */
+const FILL_AGAIN_COLS = "spec, warnings, updated_at, outline, outline_status";
+
+/**
+ * 「분량 보강 다시」(2026-12-07 — lib/reports/mg-fill-again.ts): 저장된 경영관리 카드·평가구분 지표 초안에 집필 뒤와 같은 분량 채움 보강만 한 번 더 돌림(집필 없음).
+ * 주체 열쇠로 갈래 — unit:<지표 id>면 지표(쓰기 판정 unitGate·확정 중 거절 — prepareUnitDraft), 아니면 카드(prepareDraft의 권한·부서 잠금 + 제출·승인한 보고서는 누구도 — 판 되돌리기와 같음).
+ * 주요사업 카드는 대상 아님(보강 경로가 없음). 저장된 초안(블록 목록)과 승인한 구성안이 있어야 하고, 근거는 초안을 만들 때의 것(저장된 근거 목록 — 그 뒤 지운 자료는 뺌, 블록 고치기와 같은 loose).
+ * 같은 묶음(경평 초안) 작업이 돌면 시작 때 막음(startAiJob). 시작만 하고 requestId(작업 종류 fill — 보강·저장은 after, draft-write.ts fillMgDraftAgain·fillUnitDraftAgain)
+ */
+export async function fillReportDraftAgain(uid: string): Promise<ReportDraftState> {
+  const unitId = unitOf(uid);
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  if (unitId) return fillUnitAgain(unitId);
+  await requireUser("/reports/cards");
+  const supabase = await createClient();
+  const { data: card } = await supabase.from("cards").select("id, eval_unit_id, team_id").eq("uid", uid).maybeSingle();
+  if (!card) return { ok: false, message: "카드를 찾을 수 없습니다." };
+  const year = Number(currentPeriod().slice(0, 4));
+  if (await reportLockedFor(supabase, card, year)) return { ok: false, message: DRAFT_LOCKED_MSG };
+  const { data: row } = await supabase.from("card_report_drafts").select(FILL_AGAIN_COLS).eq("card_id", card.id).eq("year", year).maybeSingle();
+  const d = readFillAgainDraft(row);
+  if (!d.ok) return d;
+  const saved = specSources(d.draft.spec.sources, d.draft.spec.priorKeys);
+  const p = await prepareDraft(uid, saved, { loose: saved });
+  if (!p.ok) return p;
+  return fillMgDraftAgain(p, d.draft);
+}
+
+/** 지표 갈래: 쓰기 판정(평가담당·관리자) → 초안·확정 → 근거(저장된 자료 파일, 지운 것은 뺌) → 시작 */
+async function fillUnitAgain(unitId: string): Promise<ReportDraftState> {
+  const gate = await unitGate(unitId, true);
+  if (!gate.ok) return gate;
+  const supabase = await createClient();
+  const { data: row } = await supabase.from("eval_unit_drafts").select(`${FILL_AGAIN_COLS}, confirmed_at`).eq("eval_unit_id", unitId).eq("year", EVAL_YEAR).maybeSingle();
+  if (row?.confirmed_at) return { ok: false, message: UNIT_CONFIRMED_MSG };
+  const d = readFillAgainDraft(row);
+  if (!d.ok) return d;
+  const saved = { card: evSourceIds(d.draft.spec).files, report: [] };
+  const p = await prepareUnitDraft(unitId, saved, { loose: saved });
+  if (!p.ok) return p;
+  return fillUnitDraftAgain(p, d.draft);
 }
 
 /**

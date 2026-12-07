@@ -302,3 +302,17 @@ test("선별 표시 filled 0: 과제 연결만으로 기준 건수를 채운 경
   const d = draftProgress("plan", { files: [], prior: [], lens: 0, selected: 5, selectNote: { filled: 0 } }).sources.find((x) => x.label === "공통 지식")!.detail;
   assert.match(d, / · 이 과제에 고른 자료가 적어 과제 연결을 더해 기준 건수를 채움$/);
 });
+
+test("분량 보강 다시 진행 줄(2026-12-07 — fill): 서버가 실제로 넣는 것(지금 초안·승인한 구성안·초안 근거, 카드는 원장·공통 지식, 지표는 지침·매칭 원장)만 — 고른 첨부·요청 글·전년 절은 없음, 보통 시간 위쪽은 보강 상한", () => {
+  const card = draftProgress("fill", { files: ["a.pdf"], prior: ["전년 절"], lens: 3, mg: true, request: true, selected: 4 });
+  assert.equal(card.title, "분량을 다시 채우는 중");
+  assert.deepEqual(card.sources.map((x) => x.label), ["지금 초안", "카드", "초안 근거", "승인한 구성안", "분량 보강", "공통 지식"]);
+  assert.match(card.sources.find((x) => x.label === "공통 지식")!.detail, /고른 자료 4건/);
+  const unit = draftProgress("fill", { files: ["a.pdf"], prior: [], lens: 2, mg: true }, true);
+  assert.deepEqual(unit.sources.map((x) => x.label), ["지금 초안", "지침", "매칭 과제 원장", "초안 근거", "승인한 구성안", "분량 보강"]);
+  assert.match(unit.sources.find((x) => x.label === "분량 보강")!.detail, new RegExp(`최대 ${MG_FILL.rounds}회`));
+  assert.deepEqual(card.expect, { min: 30, max: MG_FILL.maxSec });
+  assert.deepEqual(draftExpect("fill", true, true), card.expect, "주요사업 초안 참고와 무관(집필 없음)");
+  const remote = remoteDraftProgress("fill", true);
+  assert.deepEqual({ title: remote.title, expect: remote.expect, n: remote.sources.length }, { title: card.title, expect: card.expect, n: 0 }, "다른 화면에서 시작한 작업도 같은 제목·시간");
+});

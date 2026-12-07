@@ -176,9 +176,10 @@ export function assistProgress(mode: WriterMode | "chat", o: { files: string[]; 
 /**
  * outline = 구성안 만들기 · story = 고른 짜임(틀·구성 패턴·예시 절)으로 구성안 다시 짜기 · again = 메모 반영해 구성안 다시 만들기
  * plan = 구성안대로 집필(승인하고 집필) · revise = 자료 반영 고치기(초안이 있을 때 — 같은 구성안대로 새 자료·요청을 더해 다시 씀, 2026-10-29) ·
- * draft = 구성안 없이 바로 만들기 · alts = 다른 짜임 여러 안(구성안 N번을 동시에 — 저장 안 함, 2026-10-12)
+ * draft = 구성안 없이 바로 만들기 · alts = 다른 짜임 여러 안(구성안 N번을 동시에 — 저장 안 함, 2026-10-12) ·
+ * fill = 분량 보강 다시(저장된 경영관리·평가구분 지표 초안에 분량 채움 보강만 한 번 더 — 2026-12-07)
  */
-export type DraftRunKind = "outline" | "story" | "again" | "plan" | "revise" | "draft" | "alts";
+export type DraftRunKind = "outline" | "story" | "again" | "plan" | "revise" | "draft" | "alts" | "fill";
 
 /** 구성안을 만드는 요청(끝나면 구성안 머리로 옮김) */
 export const OUTLINE_RUNS = new Set<DraftRunKind>(["outline", "story", "again"]);
@@ -195,6 +196,8 @@ const DRAFT_EXPECT: Record<DraftRunKind, ProgressExpect> = {
   draft: { min: 120, max: 300 },
   // 여러 안은 동시에 불러 가장 늦은 안을 기다림 — 구성안 한 번의 범위 위쪽을 조금 넓힘(실측 전 어림)
   alts: { min: 60, max: 300 },
+  // 분량 보강 다시: 보탤 것이 없으면 AI 없이 곧 끝나고, 있으면 보강 전체 상한(MG_FILL.maxSec — Vercel은 fixDeadlineMs 690초가 먼저)까지 블록을 하나씩
+  fill: { min: 30, max: MG_FILL.maxSec },
 };
 // 경영관리 집필·자료 반영 고치기는 집필 한 번(89·99초) 뒤 분량 채움 보강(2026-10-29 — lib/reports/mg-fill.ts)이 보강할 수 있는 블록 전부를 하나씩, 모자라면 2회차까지 다시 씀.
 // 위쪽 = 집필 180초 + 보강 전체 상한 MG_FILL.maxSec(실측 블록 호출 16~44초·평균 약 27초 × 두 라운드 블록 약 20개 — mg-fill-limits.ts). 보강 사유가 없으면 집필 한 번으로 끝나 아래쪽은 그대로
@@ -229,6 +232,7 @@ const DRAFT_TITLE: Record<DraftRunKind, string> = {
   revise: "자료를 반영해 초안 다시 쓰는 중",
   draft: "초안 쓰는 중",
   alts: "여러 안을 동시에 짜는 중",
+  fill: "분량을 다시 채우는 중",
 };
 
 /** 경평 초안 진행 줄의 공통 지식 — selected가 없으면 예전 「공통 지식 전체」 그대로, 있으면 선별 방식 문구. 방법론은 선별 대상이 아니라(chunk-role method) 둘 다 원문 그대로 */
@@ -273,6 +277,7 @@ export function draftProgress(
   /** 평가구분 지표 초안(주체 열쇠 unit:) — 근거 목록을 지표 요청이 실제로 넣는 것으로(unitDraftSources). 없으면 카드 경로 그대로 */
   unit?: boolean,
 ): ProgressSpec {
+  if (kind === "fill") return { title: DRAFT_TITLE.fill, expect: draftExpect("fill"), sources: fillAgainSources(o, unit) };
   if (unit) return { title: DRAFT_TITLE[kind], expect: draftExpect(kind, o.mg), sources: unitDraftSources(kind, o) };
   const sources: ProgressSource[] = [
     { label: "카드", detail: "확정 과제관리카드(원장)" },
@@ -322,8 +327,36 @@ function unitDraftSources(kind: DraftRunKind, o: { files: string[]; lens: number
   return sources;
 }
 
+/**
+ * 분량 보강 다시의 근거(서버 app/(app)/reports/cards/draft-write.ts fillMgDraftAgain·fillUnitDraftAgain — 블록 고치기·집필 뒤 보강과 같은 근거·검증):
+ * 저장된 초안 + 승인한 구성안 + 초안을 만들 때의 근거(저장된 근거 목록 — 그 뒤 지운 자료는 빠짐). 카드는 원장·공통 지식(블록 요청과 같음), 지표는 지표 작성 지침·확정 매칭 원장·자료 파일 글.
+ * 새로 고른 자료·요청 글은 넣지 않음(이 요청에는 요청 칸이 없음)
+ */
+function fillAgainSources(o: { selected?: number; selectNote?: SelectNote }, unit?: boolean): ProgressSource[] {
+  const draft: ProgressSource = { label: "지금 초안", detail: `저장된 초안 — 분량이 배정의 ${Math.round(MG_FILL.low * 100)}%보다 적거나 나란한 칸이 비었거나 안 쓴 원장 성과·같은 수치·비슷한 문장 되풀이·구성안에서 빠진 블록이 있는지 코드가 재고, 있을 때만 블록을 골라 하나씩 다시 씀(없으면 AI를 부르지 않음)` };
+  const plan: ProgressSource = { label: "승인한 구성안", detail: "빠진 블록 되살리기·되풀이 수치를 남길 자리를 정함" };
+  const run: ProgressSource = { label: "분량 보강", detail: `최대 ${MG_FILL.rounds}회·${Math.round(MG_FILL.maxSec / 60)}분 안(배포 서버는 약 11분) — 블록 고치기와 같은 검증(근거 밖 숫자·모양 바뀜·분량 줄어듦이면 받지 않고 지금 글 그대로), 사람이 고친 블록도 고를 수 있음` };
+  if (unit)
+    return [
+      draft,
+      { label: "지침", detail: "지표 작성 지침(적혀 있을 때) — 블록 요청 맨 앞, 쓰는 방식 지시로만 씀(근거 아님)" },
+      { label: "매칭 과제 원장", detail: "평가담당이 이 지표에 확정한 과제의 원장 글(보탤 원장 성과도 여기서)" },
+      { label: "초안 근거", detail: "초안을 만들 때 고른 자료 파일의 글(그 뒤 지우거나 「AI에 보내지 않음」으로 바꾼 파일은 빠짐)" },
+      plan,
+      run,
+    ];
+  return [
+    draft,
+    { label: "카드", detail: "확정 과제관리카드(원장)" },
+    { label: "초안 근거", detail: "초안을 만들 때 고른 첨부·주요사업 초안·실사 답변·2025 보고서 등 숫자 근거와 이 과제에 연결된 공통 지식 조각(그 뒤 지우거나 뺀 첨부는 빠짐)" },
+    plan,
+    run,
+    reportKnowledge(o.selected, "", o.selectNote),
+  ];
+}
+
 /** 백그라운드 작업 종류 → 경평 초안 진행 줄 종류 */
-const JOB_RUN: Partial<Record<JobKind, DraftRunKind>> = { outline: "outline", alts: "alts", part: "story", plan: "plan", revise: "revise", draft: "draft" };
+const JOB_RUN: Partial<Record<JobKind, DraftRunKind>> = { outline: "outline", alts: "alts", part: "story", plan: "plan", revise: "revise", draft: "draft", fill: "fill" };
 
 /**
  * 다른 화면·다른 PC에서 보내 아직 도는 경평 초안 작업의 진행 줄(2026-11-06 — 백그라운드 작업): 이 화면은 그 요청에 넣은 근거를 모르므로 근거 목록은 비우고
