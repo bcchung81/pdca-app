@@ -15,6 +15,7 @@ import { versionLabel, versionStates, workspaceData } from "../../../lib/cards/v
 import { currentPeriod } from "../../../lib/cards/view.ts";
 import { monthLabel } from "../../../lib/format.ts";
 import { receivedInspections } from "../../../lib/inspections/queries.ts";
+import { pageTimer } from "../../../lib/ops/page-timing.ts";
 import { loadSubmitCards } from "../../../lib/reports/queries.ts";
 import { boardUnits } from "../../../lib/tracks/board-units.ts";
 import { getCardTrack, getTrack } from "../../../lib/tracks/current.ts";
@@ -33,8 +34,10 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
  * 부서 담당자는 카드를 열어 이달 실적을 반영(작성본)하고 직접 확정(원장 반영)
  */
 export default async function MyTasksPage({ searchParams }: PageProps<"/my">) {
+  const timer = pageTimer("/my");
   const user = await requireUser("/my");
   if (!(await getCardTrack())) return <CardTrackOnly title="내 과제" />;
+  timer.mark("gate");
   const staff = user.role !== "dept_user";
   const sp = await searchParams;
   const scope = await deptScope(user, sp);
@@ -45,15 +48,18 @@ export default async function MyTasksPage({ searchParams }: PageProps<"/my">) {
   const peekUid = one(sp.peek);
   const base = { path: "/my", keep: staff && scope.team ? { team: String(scope.team.id) } : undefined };
   const supabase = await createClient();
+  timer.mark("scope");
   // 「N월에 할 일」 띠 재료(부서가 정해졌을 때만): 점검·초안은 행선 화면(/my/inspections·/my/report)과 같은 조회
   const team = scope.team;
   const [rows, ws, versions, received, submitCards] = await Promise.all([
-    staff ? listCards({ teamId: scope.team?.id, track }) : listCards({ assigneeId: user.id, track }),
-    peekUid ? workspaceData(user, peekUid, { preview: staff }) : null,
-    versionStates(supabase, period),
-    team ? receivedInspections(supabase, team.id) : [],
-    team ? loadSubmitCards(supabase, Number(period.slice(0, 4)), { teamId: team.id, track, presence: true }) : null,
+    timer.wrap("cards", staff ? listCards({ teamId: scope.team?.id, track }) : listCards({ assigneeId: user.id, track })),
+    peekUid ? timer.wrap("workspace", workspaceData(user, peekUid, { preview: staff })) : null,
+    timer.wrap("versions", versionStates(supabase, period)),
+    team ? timer.wrap("inspections", receivedInspections(supabase, team.id)) : [],
+    team ? timer.wrap("submit", loadSubmitCards(supabase, Number(period.slice(0, 4)), { teamId: team.id, track, presence: true })) : null,
   ]);
+  timer.mark("data");
+  timer.done();
   const drafts: Record<string, string> = {};
   for (const r of rows) {
     const label = versionLabel(versions.get(r.id));

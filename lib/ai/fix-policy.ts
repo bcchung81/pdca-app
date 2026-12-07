@@ -81,10 +81,12 @@ export function draftScore(c: Pick<SectionCheck, "spec" | "unknownNumbers" | "ye
 
 /**
  * 집필 AI 기록(ai_requests.timings)에 남길 값 — 전체·1차·고치기·「판면만 한 번 더」 ms와 고친 횟수, 고치기를 건너뛴 이유(계획서 §10 E5).
- * 없는 값은 키째 뺌(시간이 없는 단계와 0초를 구분)
+ * 없는 값은 키째 뺌(시간이 없는 단계와 0초를 구분).
+ * issues = shouldFix가 본 1차 초안의 문제(2026-12-08 측정 — 어떤 사유가 고치기를 부르는지): why_need는 판면 판정 값, 나머지는 문제 수(0이면 뺌)
  */
-export function draftTimings(callMs: number, passes: number, trace: { firstMs?: number; fixMs?: number; againMs?: number; skipped?: string }): Record<string, number | string> {
+export function draftTimings(callMs: number, passes: number, trace: { firstMs?: number; fixMs?: number; againMs?: number; skipped?: string; issues?: FirstIssues }): Record<string, number | string> {
   return {
+    ...Object.fromEntries(Object.entries(trace.issues ?? {}).flatMap(([k, v]) => (v ? [[`why_${k}`, v]] : []))),
     call: callMs,
     passes,
     ...(trace.firstMs ? { first: trace.firstMs } : {}),

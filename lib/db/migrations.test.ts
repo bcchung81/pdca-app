@@ -1966,6 +1966,41 @@ test("일반 문서(5단계 범용 조각기): generic_section 유형·검색 �
   }
 });
 
+test("공통 지식 판 번호(knowledge_rev — 20261208120000): 구성원은 1행을 읽고 팀 없는 계정은 0행, 로그인 사용자는 관리자도 직접 못 씀, knowledge_chunks 넣기·고치기·지우기·비우기 문장마다 +1(행 수와 무관)", { skip: NO_SEED_CARDS }, async () => {
+  const rev = async () => Number((await db.query<{ rev: string }>("select rev from public.knowledge_rev where id = 1")).rows[0].rev);
+  for (const who of ["license", "pmo", "admin"] as const) assert.equal(await as(who, () => count("select 1 from public.knowledge_rev")), 1, who);
+  const noTeam = "00000000-0000-0000-0000-0000000000f3";
+  await db.query("insert into auth.users (id, email) values ($1, 'rev-noteam@kca.test')", [noTeam]);
+  await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [noTeam]);
+  await db.exec("set role authenticated");
+  try {
+    assert.equal(await count("select 1 from public.knowledge_rev"), 0, "팀 없는 계정(비구성원)은 0행 — 코드는 5분 만료로");
+  } finally {
+    await db.exec("reset role");
+    await db.query(`select set_config('request.jwt.claim.sub', '', false)`);
+  }
+  for (const sql of ["update public.knowledge_rev set rev = rev + 1", "insert into public.knowledge_rev (id) values (1)", "delete from public.knowledge_rev"]) {
+    await rejects(() => as("admin", () => db.query(sql)), /permission denied/);
+  }
+  const r0 = await rev();
+  await db.query("insert into public.knowledge_documents (doc_id, title, file_name) values ('rev-test', 't', 't.md')");
+  await db.query(
+    "insert into public.knowledge_chunks (chunk_key, doc_id, seq, unit_type, track, title, context_prefix, blocks, text, search_text) values ('rev-test/1', 'rev-test', 1, 'qa_pair', '주요사업', 't', 'p', '[]'::jsonb, 'x', 'x'), ('rev-test/2', 'rev-test', 2, 'qa_pair', '주요사업', 't', 'p', '[]'::jsonb, 'x', 'x')",
+  );
+  assert.equal(await rev(), r0 + 1, "두 행 넣기 한 문장 = +1");
+  await db.query("update public.knowledge_chunks set text = 'y' where doc_id = 'rev-test'");
+  assert.equal(await rev(), r0 + 2, "고치기");
+  await db.query("update public.knowledge_chunks set text = 'y' where chunk_key = 'rev-none'");
+  assert.equal(await rev(), r0 + 3, "0행 문장도 +1(문장 단위 — 놓치는 것보다 한 번 더 읽는 쪽)");
+  await db.query("delete from public.knowledge_chunks where chunk_key = 'rev-test/1'");
+  assert.equal(await rev(), r0 + 4, "지우기");
+  await db.query("delete from public.knowledge_documents where doc_id = 'rev-test'");
+  assert.ok((await rev()) > r0 + 4, "문서를 지울 때 조각 연쇄 삭제도");
+  // 비우기(truncate) 트리거는 실제로 비우지 않고 정의만 확인(시드 조각을 지우지 않게)
+  const trg = await db.query<{ t: string }>("select tgname as t from pg_trigger where tgrelid = 'public.knowledge_chunks'::regclass and not tgisinternal and tgname like 'knowledge_chunks_rev%' order by 1");
+  assert.deepEqual(trg.rows.map((x) => x.t), ["knowledge_chunks_rev", "knowledge_chunks_rev_truncate"]);
+});
+
 test("옛 knowledge_card_links는 이관 뒤에도 그대로 남아 있다(운영 확인 전에는 지우지 않음)", { skip: NO_SEED_CARDS }, async () => {
   assert.equal(await count("select 1 from information_schema.tables where table_schema = 'public' and table_name = 'knowledge_card_links'"), 1);
 });

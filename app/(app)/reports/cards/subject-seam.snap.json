@@ -204,11 +204,12 @@
    "from knowledge_chunks",
    "from knowledge_chunks",
    "rpc search_knowledge",
-   "from knowledge_chunks",
-   "from knowledge_chunks",
+   "from knowledge_rev",
    "from knowledge_chunks",
    "from card_knowledge_scope",
-   "from task_map"
+   "from task_map",
+   "from knowledge_chunks",
+   "from knowledge_chunks"
   ]
  },
  "경영관리": {
@@ -498,8 +499,7 @@
    "from knowledge_chunks",
    "from knowledge_chunks",
    "rpc search_knowledge",
-   "from knowledge_chunks",
-   "from knowledge_chunks",
+   "from knowledge_rev",
    "from knowledge_chunks",
    "from card_knowledge_scope",
    "from task_map",
@@ -508,6 +508,8 @@
    "from knowledge_chunks",
    "from knowledge_chunks",
    "from cards",
+   "from knowledge_chunks",
+   "from knowledge_chunks",
    "from knowledge_chunks"
   ]
  }

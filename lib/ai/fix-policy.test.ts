@@ -96,3 +96,8 @@ test("continueAfterFirst: 1차 저장이 던지면 기록만 하고 이어 감(1
   assert.equal(await continueAfterFirst({ fix: true }, () => { throw new Error("동기 오류"); }, "1차"), true);
   assert.equal(err.mock.callCount(), 2);
 });
+
+test("draftTimings(2026-12-08): shouldFix가 본 1차 문제를 why_*로 — 0·null은 키째 뺌, issues 없으면 예전과 같음", () => {
+  assert.deepEqual(draftTimings(10, 1, { issues: { need: "under", year: 0, compose: 3, prose: 2, title: 1 } }), { call: 10, passes: 1, why_need: "under", why_compose: 3, why_prose: 2, why_title: 1 });
+  assert.deepEqual(draftTimings(10, 0, { skipped: "none", issues: { need: null, year: 0, compose: 0, prose: 0, title: 0 } }), { call: 10, passes: 0, skip: "none" });
+});

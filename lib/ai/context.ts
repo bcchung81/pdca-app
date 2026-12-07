@@ -2,7 +2,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { BUNDLE_COLS, type BundleChunk, type BundlePurpose, type KnowledgeBundle, type LayerId, RULES_DIGEST_UNIT, buildBundle } from "../knowledge/bundle.ts";
-import { cachedChunks, storeChunks } from "../knowledge/chunk-cache.ts";
+import { cachedChunks, knowledgeRev, storeChunks } from "../knowledge/chunk-cache.ts";
 import { MGMT_COMMON_NARRATIVE_KEYS } from "../knowledge/common-narrative.ts";
 import { digestChunks, digestTarget } from "../knowledge/rules-digest.ts";
 import { CONSULT_UNIT_TYPE, REPORT_METHOD_USAGE } from "../knowledge/usage.ts";
@@ -26,7 +26,7 @@ const PER_CHUNK = 2_500;
 
 /**
  * 이 트랙 요청의 공통 지식 조각 전부(트랙을 안 정하면 주요사업). "all"은 모든 트랙 — 올릴 때 크기 보호처럼 트랙별로 따로 재야 하는 곳이 씀(AI 요청에는 안 씀:
- * 요청에 붙는 조각은 평가단위의 트랙으로 걸러짐, layerOf). 캐시 5분(lib/knowledge/chunk-cache.ts — 공통 지식은 구성원(성과관리팀·관리자, 팀이 지정된 활성 사용자 — DB private.is_member())만 읽고
+ * 요청에 붙는 조각은 평가단위의 트랙으로 걸러짐, layerOf). 캐시는 공통 지식 판(knowledgeRev)이 같으면 계속, 판을 못 읽으면 5분(lib/knowledge/chunk-cache.ts — 공통 지식은 구성원(성과관리팀·관리자, 팀이 지정된 활성 사용자 — DB private.is_member())만 읽고
  * 구성원은 모두 같은 것을 읽음. 이 함수를 부르는 곳은 카드를 읽을 수 있는 AI·경평 경로·관리자 화면·서비스 키 스크립트뿐이라 구성원이고, 빈 결과는 캐시에 안 들어감),
  * opts.fresh는 캐시를 건너뜀: 올리기 크기 보호는 다른 서버 인스턴스가 방금 올린 문서까지 재야 함(개선 계획 P2-2).
  * 외부 컨설팅 의견(consult_comment)은 읽지 않음 — DB가 카드 단위로 읽게 해(20261120090000) 사람마다 결과가 달라 공유 캐시에 두면 안 되고, 공유 층에도 안 들어감.
@@ -34,7 +34,9 @@ const PER_CHUNK = 2_500;
  */
 export async function loadBundleChunks(supabase: SupabaseClient, track: TrackSpec | "all" = DEFAULT_TRACK, opts: { fresh?: boolean } = {}): Promise<BundleChunk[]> {
   const key: TrackId | "all" = track === "all" ? "all" : track.id;
-  const hit = opts.fresh ? null : cachedChunks<BundleChunk>(key);
+  // 판은 조각보다 먼저 읽음(읽는 사이 적재되면 다음 요청이 다시 읽게) — fresh도 넣을 때 판을 붙이려고 읽음
+  const rev = await knowledgeRev(supabase);
+  const hit = opts.fresh ? null : cachedChunks<BundleChunk>(key, Date.now(), rev);
   if (hit) return hit;
   const rows: BundleChunk[] = [];
   for (let from = 0; ; from += 1000) {
@@ -44,7 +46,7 @@ export async function loadBundleChunks(supabase: SupabaseClient, track: TrackSpe
     rows.push(...((data ?? []) as BundleChunk[]));
     if ((data ?? []).length < 1000) break;
   }
-  storeChunks(key, rows);
+  storeChunks(key, rows, Date.now(), rev);
   return rows;
 }
 
@@ -54,15 +56,16 @@ const METHOD_CACHE_KEY = "report_method";
 /**
  * 경평 초안 작성 방법론 조각(meta.usage = report_method) 전부 — 사업·트랙과 상관없이 모든 경평 초안에 같은 글(layerOf가 purpose report면 트랙 검사 전에 ①).
  * 올릴 때 트랙이 주요사업이라(upload-scope.ts report-method) 트랙으로 읽는 loadBundleChunks로는 경영관리 요청에 안 와서 report 묶음만 이것을 더함(2026-11-26).
- * 캐시는 loadBundleChunks와 같은 5분·같은 비우기(clearChunkCache), 열쇠만 따로. 올릴 때 크기 보호(40만 자)가 report 크기에 방법론을 넣어 재므로 한 번 읽기 상한(1천 행)에 닿지 않음
+ * 캐시는 loadBundleChunks와 같은 판 확인(못 읽으면 5분)·같은 비우기(clearChunkCache), 열쇠만 따로. 올릴 때 크기 보호(40만 자)가 report 크기에 방법론을 넣어 재므로 한 번 읽기 상한(1천 행)에 닿지 않음
  */
 export async function loadMethodChunks(supabase: SupabaseClient): Promise<BundleChunk[]> {
-  const hit = cachedChunks<BundleChunk>(METHOD_CACHE_KEY);
+  const rev = await knowledgeRev(supabase);
+  const hit = cachedChunks<BundleChunk>(METHOD_CACHE_KEY, Date.now(), rev);
   if (hit) return hit;
   const { data, error } = await supabase.from("knowledge_chunks").select(BUNDLE_COLS).eq("meta->>usage", REPORT_METHOD_USAGE).order("chunk_key");
   if (error) throw new Error(`작성 방법론 조각을 읽지 못했습니다(${error.message})`);
   const rows = (data ?? []) as BundleChunk[];
-  storeChunks(METHOD_CACHE_KEY, rows);
+  storeChunks(METHOD_CACHE_KEY, rows, Date.now(), rev);
   return rows;
 }
 
@@ -183,17 +186,55 @@ export function setSelectionSource(src: SelectionSource | null): void {
  * 이 카드의 선별 결과 행(card_knowledge_select, 순위 순)에서 과제 대응표 rejected 조각을 뺀 키. 로그인 사용자 권한(RLS — 카드를 읽을 수 있는 사람).
  * 읽기 오류는 행 없음과 같게(loadScopeKeys와 같은 결 — 통째로 넣기로 돌아감)
  */
-async function loadSelectKeys(supabase: SupabaseClient, cardId: string): Promise<{ keys: string[]; rejected: Set<string> }> {
+async function loadSelectKeys(supabase: SupabaseClient, cardId: string): Promise<SelectKeys> {
   const [{ data: rows }, { data: rejected }] = await Promise.all([
     supabase.from("card_knowledge_select").select("chunk_key, rank").eq("card_id", cardId).order("rank"),
     supabase.from("card_knowledge_scope").select("chunk_key").eq("card_id", cardId).eq("status", "rejected"),
   ]);
-  const off = new Set(((rejected ?? []) as Array<{ chunk_key: string }>).map((r) => r.chunk_key));
-  const keys = ((rows ?? []) as Array<{ chunk_key: string; rank: number }>)
+  return selectKeysOf((rows ?? []) as Array<{ chunk_key: string; rank: number }>, (rejected ?? []) as Array<{ chunk_key: string }>);
+}
+
+/** 한 카드의 선별 결과 키(순위 순)와 대응표 rejected 조각 */
+export interface SelectKeys {
+  keys: string[];
+  rejected: Set<string>;
+}
+
+/** 선별 결과 행·rejected 행 → 순위 순 키(rejected 뺌) — 과제 하나 읽기(loadSelectKeys)와 여러 과제 읽기(loadSelectKeysFor) 공용 */
+function selectKeysOf(rows: Array<{ chunk_key: string; rank: number }>, rejected: Array<{ chunk_key: string }>): SelectKeys {
+  const off = new Set(rejected.map((r) => r.chunk_key));
+  const keys = rows
     .toSorted((a, b) => a.rank - b.rank || a.chunk_key.localeCompare(b.chunk_key))
     .map((r) => r.chunk_key)
     .filter((k) => !off.has(k));
   return { keys, rejected: off };
+}
+
+/**
+ * 여러 과제의 loadSelectKeys를 한 번에(card_id in — 과제마다 2질의 대신, 사업 조판 다시 세기 2026-12-08 속도 3단계 T3). 1000행씩 이어 읽음.
+ * 과제마다 값은 loadSelectKeys와 같음(같은 표·같은 조건·같은 정렬). 읽기 오류면 모든 과제가 행 없음(loadSelectKeys가 오류를 행 없음으로 두는 것과 같음)
+ */
+export async function loadSelectKeysFor(supabase: SupabaseClient, cardIds: readonly string[]): Promise<Map<string, SelectKeys>> {
+  const empty = () => new Map(cardIds.map((id) => [id, { keys: [], rejected: new Set<string>() }]));
+  if (!cardIds.length) return empty();
+  const readAll = async <R,>(q: (from: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<R[] | null> => {
+    const out: R[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await q(from);
+      if (error) return null;
+      out.push(...((data ?? []) as R[]));
+      if (((data ?? []) as R[]).length < 1000) return out;
+    }
+  };
+  type SelRow = { card_id: string; chunk_key: string; rank: number };
+  const [rows, rejected] = await Promise.all([
+    readAll<SelRow>((from) => supabase.from("card_knowledge_select").select("card_id, chunk_key, rank").in("card_id", [...cardIds]).order("card_id").order("rank").order("chunk_key").range(from, from + 999)),
+    readAll<{ card_id: string; chunk_key: string }>((from) =>
+      supabase.from("card_knowledge_scope").select("card_id, chunk_key").in("card_id", [...cardIds]).eq("status", "rejected").order("card_id").order("chunk_key").range(from, from + 999),
+    ),
+  ]);
+  if (!rows || !rejected) return empty();
+  return new Map(cardIds.map((id) => [id, selectKeysOf(rows.filter((r) => r.card_id === id), rejected.filter((r) => r.card_id === id))]));
 }
 
 /** 선별 결과 + 채운 키(닮은 순 — fillSelectionKeys) 또는 통째로 넣은 사유. sel이 null이고 miss도 없으면 선별이 꺼진 요청(사유 아님) */
@@ -221,12 +262,13 @@ async function dbSelection(
   purpose: BundlePurpose,
   feature?: SelectFeature,
   fill?: SelectionFill,
+  pre?: SelectKeys | Promise<SelectKeys>,
 ): Promise<SelectionResult> {
   const spec = trackSpecOfUnit(card.evalUnitId);
   if (!selectTrackOn(process.env.KNOWLEDGE_SELECT_TRACKS, spec.id, purpose, feature)) return { sel: null };
   const digest = spec.selectRules === "raw" ? { track: "", unit: "" } : freshDigest(chunks, spec.id, unit);
   if (typeof digest === "string") return { sel: null, miss: digest };
-  const { keys, rejected } = await loadSelectKeys(supabase, card.id);
+  const { keys, rejected } = await (pre ?? loadSelectKeys(supabase, card.id));
   if (keys.length >= SELECT_MIN_KEYS) return { sel: { keys, digest } };
   const filled = fill ? fillSelectionKeys(fill.bundle, keys, fill.roles, rejected) : null;
   return filled ? { sel: { keys: [...new Set([...keys, ...fill!.bundle.list.relevant, ...filled])], digest }, filled } : { sel: null, miss: "few-keys" };
@@ -256,14 +298,14 @@ function freshDigest(chunks: BundleChunk[], track: TrackId, unit: string): CardS
 
 /**
  * 이 요청을 선별 방식으로 할 때의 선별 결과(아니면 null — 통째로 넣기). 용도(또는 card 용도의 그 기능)가 KNOWLEDGE_SELECT에 들고, 출처(꽂힌 것 우선 — 그 출처가 모르는 카드(undefined)면 DB)가
- * 결과를 주고, 규칙 문서가 이 평가단위의 기준류 자리를 모두 대신할 때만(digestCovers — 반쪽 선별 안 함). pre = 이미 읽은 조각(다시 읽지 않게).
+ * 결과를 주고, 규칙 문서가 이 평가단위의 기준류 자리를 모두 대신할 때만(digestCovers — 반쪽 선별 안 함). pre = 이미 읽은 조각·선별 결과 키(loadSelectKeysFor — 다시 읽지 않게).
  * 키가 모자라도 채우지 않음(채우기는 묶음이 있는 loadCardBundle만 — 평가 관점 고르기(lens-queries.ts)는 예전처럼 null이면 검색 순)
  */
 export async function loadCardSelection(
   supabase: SupabaseClient,
   card: { id: string; evalUnitId: string; knowledgeUnit?: string },
   purpose: BundlePurpose,
-  pre: { chunks?: BundleChunk[] } = {},
+  pre: { chunks?: BundleChunk[]; selectKeys?: SelectKeys | Promise<SelectKeys> } = {},
   feature?: SelectFeature,
 ): Promise<CardSelection | null> {
   return (await resolveCardSelection(supabase, card, purpose, pre, feature)).sel;
@@ -276,7 +318,7 @@ export async function resolveCardSelection(
   supabase: SupabaseClient,
   card: { id: string; evalUnitId: string; knowledgeUnit?: string },
   purpose: BundlePurpose,
-  pre: { chunks?: BundleChunk[]; fill?: SelectionFill } = {},
+  pre: { chunks?: BundleChunk[]; fill?: SelectionFill; selectKeys?: SelectKeys | Promise<SelectKeys> } = {},
   feature?: SelectFeature,
 ): Promise<SelectionResult> {
   if (!selectOn(process.env.KNOWLEDGE_SELECT, purpose, feature)) return { sel: null };
@@ -284,7 +326,7 @@ export async function resolveCardSelection(
   const chunks = pre.chunks ?? (await loadBundleChunks(supabase, trackSpecOfUnit(card.evalUnitId)));
   const plugged = selectionSource ? await selectionSource({ id: card.id, evalUnitId: card.evalUnitId, unit }, { purpose, feature }) : undefined;
   if (plugged !== undefined) return { sel: plugged && digestCovers(chunks, unit, purpose, plugged) ? plugged : null };
-  const r = await dbSelection(supabase, chunks, card, unit, purpose, feature, pre.fill);
+  const r = await dbSelection(supabase, chunks, card, unit, purpose, feature, pre.fill, pre.selectKeys);
   if (!r.sel) return r;
   return digestCovers(chunks, unit, purpose, r.sel) ? r : { sel: null, miss: "digest-gap" };
 }

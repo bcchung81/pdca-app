@@ -236,7 +236,10 @@ test("사업 조판 다시 세기(recountLayoutItems): 과제마다 따로 센 �
       assert.deepEqual(got.get(it.cardId), one, it.cardId);
     }
     assert.deepEqual(got.get("card-1")?.unknown, ["35", "91.2"], "연결한 2025 절(BZ-1/a 120건)은 근거, 연결 안 한 절(BZ-1/b 35곳)·어디에도 없는 숫자는 없는 숫자");
-    assert.equal(log.filter((t) => t === "card_knowledge_scope").length, 1, "대응표는 한 번(선별 켬도 — 꽂은 선별 출처라 뺌 행은 안 읽음)");
+    // 선별 켬(report): 선별 결과 키·뺌 행을 과제 전체 한 번씩 미리 읽음(속도 3단계 T3 — 꽂은 선별 출처라 쓰이지는 않음), 대응표 = 평가 관점 키 + 뺌 행
+    const on = process.env.KNOWLEDGE_SELECT === "report";
+    assert.equal(log.filter((t) => t === "card_knowledge_scope").length, on ? 2 : 1, "대응표는 한 번(선별 켬이면 뺌 행 한 번 더)");
+    assert.equal(log.filter((t) => t === "card_knowledge_select").length, on ? 1 : 0, "선별 결과 표는 선별 켬일 때만 한 번");
   }
 });
 
@@ -247,7 +250,8 @@ test("trackChunks: 캐시가 빌 때 같은 트랙을 동시에 읽으면 한 �
   const [a, b, c] = await Promise.all([trackChunks(db, "BZ-1"), trackChunks(db, "BZ-2"), trackChunks(db, "MG-3")]);
   assert.equal(a, b, "같은 트랙(주요사업)은 같은 배열");
   assert.notEqual(a, c);
-  assert.deepEqual(log, ["knowledge_chunks", "knowledge_chunks"], "주요사업 한 번 + 경영관리 한 번");
+  // 공통 지식 판(knowledge_rev — 가짜 DB에는 없어 못 읽음 → 5분 만료)은 같은 클라이언트가 한 번만 읽음(2026-12-08 속도 3단계 T1)
+  assert.deepEqual(log, ["knowledge_rev", "knowledge_chunks", "knowledge_chunks"], "판 한 번 + 주요사업 한 번 + 경영관리 한 번");
   await trackChunks(db, "BZ-3");
-  assert.equal(log.length, 2, "캐시");
+  assert.equal(log.length, 3, "캐시");
 });

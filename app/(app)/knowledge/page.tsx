@@ -10,7 +10,7 @@ import { BUSINESSES } from "../../../lib/knowledge/dictionaries.ts";
 import { getCardTrack, getTrack } from "../../../lib/tracks/current.ts";
 import { CardTrackOnly } from "../../../components/shell/track-gate";
 import { MGMT_INDICATORS } from "../../../lib/tracks/mgmt-units.ts";
-import { cachedChunks, storeChunks } from "../../../lib/knowledge/chunk-cache.ts";
+import { cachedChunks, knowledgeRev, storeChunks } from "../../../lib/knowledge/chunk-cache.ts";
 import { knowledgeImagePath, metaImages } from "../../../lib/knowledge/images.ts";
 import { UNIT_LABEL } from "../../../lib/knowledge/labels.ts";
 import { filterMine, linkedChunkKeys, type ScopeLink } from "../../../lib/knowledge/my-scope.ts";
@@ -60,13 +60,14 @@ interface LinkedCard {
 
 /**
  * 유형·지표 집계용 조각 목록 — 한 번에 1,000행까지만 돌아오므로(PostgREST 기본 한도) 모자랄 때까지 이어서 읽음.
- * 화면을 열 때마다 전 조각(약 5천 행)을 훑지 않게 공통 지식 조각 캐시(5분, 올리기·지우기 때 비움 — lib/knowledge/chunk-cache.ts)에 둠(개선 계획 P2-7).
+ * 화면을 열 때마다 전 조각(약 5천 행)을 훑지 않게 공통 지식 조각 캐시(공통 지식 판이 같으면 계속·못 읽으면 5분, 올리기·지우기 때 비움 — lib/knowledge/chunk-cache.ts)에 둠(개선 계획 P2-7).
  * 구성원(isKnowledgeMember)일 때만 부름 — 캐시는 서버 인스턴스의 모든 요청이 함께 써서, 비구성원의 RLS 빈 결과가 들어가면 남의 집계까지 비었음(2026-11-10 T3 리뷰 T4-R1).
  * 외부 컨설팅 의견은 DB가 카드 단위로 읽게 해(20261120090000) 부서 담당자마다 결과가 달라지므로, 부서 담당자 쪽 집계는 그 유형을 빼고 읽어 따로 캐시함(성과관리팀 이상은 전부 — 모두 같음)
  */
 async function facetRows(supabase: Awaited<ReturnType<typeof createClient>>, staff: boolean): Promise<FacetRow[]> {
   const key = staff ? "facets" : "facets-member";
-  const hit = cachedChunks<FacetRow>(key);
+  const rev = await knowledgeRev(supabase);
+  const hit = cachedChunks<FacetRow>(key, Date.now(), rev);
   if (hit) return hit;
   const rows: FacetRow[] = [];
   for (let from = 0; ; from += 1000) {
@@ -76,7 +77,7 @@ async function facetRows(supabase: Awaited<ReturnType<typeof createClient>>, sta
     rows.push(...(data ?? []));
     if ((data?.length ?? 0) < 1000) break;
   }
-  storeChunks(key, rows);
+  storeChunks(key, rows, Date.now(), rev);
   return rows;
 }
 

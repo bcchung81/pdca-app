@@ -2,6 +2,7 @@
 // 이 평가구분에서는 「윗 역할이 아랫 역할을 모두 봄」의 쓰기 쪽이 성립하지 않으므로 requireAtLeast로 대신하지 않습니다. 최종 판정은 RLS(private.is_eval_manager 등)이고 여기는 화면·서버 액션 앞단.
 // 판정식(순수 canReadEval·canManageEval)은 시험으로 고정하고, 서버 함수는 필요한 서버 모듈을 부를 때 읽어 시험이 server-only에 걸리지 않게 함.
 
+import { cache } from "react";
 import type { AppRole } from "../auth/access.ts";
 import type { CurrentUser } from "../auth/dal.ts";
 import { type EvalKind, isEvalKind } from "./kinds.ts";
@@ -32,8 +33,11 @@ export function canManageEval(actor: EvalActor, assigned: boolean): boolean {
 
 const actorOf = (u: CurrentUser): EvalActor => ({ role: u.role, hasTeam: u.team !== null });
 
-/** 내가 평가담당인 평가구분(eval_managers — 본인 행은 RLS가 읽게 함). 표가 없거나 오류면 빈 집합 */
-export async function myEvalKinds(userId: string): Promise<Set<EvalKind>> {
+/**
+ * 내가 평가담당인 평가구분(eval_managers — 본인 행은 RLS가 읽게 함). 표가 없거나 오류면 빈 집합.
+ * 요청마다 한 번(React cache, 인자는 userId 문자열 — 2026-12-08 속도 T2: 화면 게이트가 보기·쓰기 판정에서 두 번 부름). 렌더 밖(서버 액션)에서는 cache가 그냥 부르므로 예전과 같음(getCurrentUser와 같은 방식)
+ */
+export const myEvalKinds = cache(async (userId: string): Promise<Set<EvalKind>> => {
   const { createClient } = await import("../supabase/server.ts");
   const supabase = await createClient();
   const { data, error } = await supabase.from("eval_managers").select("kind").eq("user_id", userId);
@@ -42,15 +46,17 @@ export async function myEvalKinds(userId: string): Promise<Set<EvalKind>> {
     return new Set();
   }
   return new Set((data ?? []).map((r) => r.kind).filter(isEvalKind));
-}
+});
 
 /** 화면 게이트: 그 평가구분을 볼 수 있으면 사용자, 아니면 null(화면이 안내를 보여 줌). 로그인·사용 중지는 requireUser가 처리 */
 export async function requireEvalReader(kind: EvalKind): Promise<CurrentUser | null> {
   if (!isEvalKind(kind)) return null;
   const [{ requireUser }, { visibleEvalKinds }] = await Promise.all([import("../auth/dal.ts"), import("../tracks/current.ts")]);
   const user = await requireUser("/evals");
-  const visible = (await visibleEvalKinds()).has(kind);
-  const assigned = user.role === "dept_user" ? (await myEvalKinds(user.id)).has(kind) : false;
+  // 보이는 평가구분과 평가담당 여부는 서로 기다릴 일이 없어 같이 읽음(속도 T2)
+  const [visibleKinds, assignedKinds] = await Promise.all([visibleEvalKinds(), user.role === "dept_user" ? myEvalKinds(user.id) : null]);
+  const visible = visibleKinds.has(kind);
+  const assigned = assignedKinds?.has(kind) ?? false;
   return canReadEval(actorOf(user), assigned, visible) ? user : null;
 }
 

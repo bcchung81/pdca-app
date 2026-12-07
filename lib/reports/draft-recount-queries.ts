@@ -9,7 +9,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { loadMethodChunks } from "../ai/context.ts";
+import { type SelectKeys, loadMethodChunks, loadSelectKeysFor } from "../ai/context.ts";
 import { readImageChecks } from "../ai/image-reads.ts";
 import { withImageChecks } from "../ai/material-text.ts";
 import { runPool } from "../ai/pool.ts";
@@ -20,6 +20,8 @@ import { scopeOfRow, unitIdFor } from "../evals/scope.ts";
 import { type KindSettingsDbRow, type KindSettingsView, type UnitSettingsDbRow, type UnitSettingsView, toKindView, toUnitView } from "../evals/settings.ts";
 import { isoDay } from "../format.ts";
 import { buildBundle, relevantRefs } from "../knowledge/bundle.ts";
+import { selectPurposes, selectTrackOn } from "../knowledge/select.ts";
+import { trackSpecOfUnit } from "../tracks/index.ts";
 import type { KnowledgeRef } from "../ai/writer.ts";
 import { loadScopeKeys } from "../prep/scope-queries.ts";
 import { yearActuals } from "./actuals.ts";
@@ -233,19 +235,24 @@ export async function recountLayoutItems(supabase: SupabaseClient, unit: string,
   const mg = unit.startsWith("MG-");
   // 미리 읽기가 실패하면 null — 모든 장이 「근거 자료를 읽지 못함」(막힘)
   // 평가 관점의 평가단위 공통 근거(평가 기준·집행 의견·유관기관 사례 등)와 과제별 대응표 키도 한 번씩(2026-12-08 속도 2단계 — 예전에는 과제마다 다시 읽음)
-  let pre: { cardOf: Map<string, { team_id: number | string | null; data: unknown }>; reportOf: Map<string, number>; priorSections: PriorSection[]; mgNumbers?: string; shared: LensShared; scopes: Map<string, LensScope> } | null;
+  // 선별 방식(KNOWLEDGE_SELECT에 report, 이 트랙이 KNOWLEDGE_SELECT_TRACKS에 듦)이면 평가 관점 선별의 선별 결과 키·뺌 행도 과제 전체를 한 번에
+  // (속도 3단계 T3 — 예전에는 과제마다 2질의). 꺼져 있으면 안 읽음(dbSelection이 같은 판정으로 표를 안 읽고 돌아감)
+  const ids = drafted.map((it) => it.cardId);
+  let pre: { cardOf: Map<string, { team_id: number | string | null; data: unknown }>; reportOf: Map<string, number>; priorSections: PriorSection[]; mgNumbers?: string; shared: LensShared; scopes: Map<string, LensScope>; selects: Map<string, SelectKeys> | null } | null;
   try {
-    const [{ data: cards }, { data: reports }, priorSections, mgNumbers, shared, scopes] = await Promise.all([
-      supabase.from("cards").select("id, team_id, data").in("id", drafted.map((it) => it.cardId)),
+    const [{ data: cards }, { data: reports }, priorSections, mgNumbers, shared, scopes, selects] = await Promise.all([
+      supabase.from("cards").select("id, team_id, data").in("id", ids),
       supabase.from("reports").select("id, team_id").eq("eval_unit_id", unit).eq("year", year),
       mg ? Promise.resolve([] as PriorSection[]) : loadPriorSections(supabase as Parameters<typeof loadPriorSections>[0], unit),
       mg ? loadMgNumberEvidence(supabase, unit) : Promise.resolve(undefined),
       loadLensShared(supabase, unit),
-      loadLensScopes(supabase, drafted.map((it) => it.cardId)),
+      loadLensScopes(supabase, ids),
+      selectPurposes(process.env.KNOWLEDGE_SELECT).has("report") && selectTrackOn(process.env.KNOWLEDGE_SELECT_TRACKS, trackSpecOfUnit(unit).id, "report") ? loadSelectKeysFor(supabase, ids) : Promise.resolve(null),
     ]);
     pre = {
       shared,
       scopes,
+      selects,
       cardOf: new Map(((cards ?? []) as Array<{ id: string; team_id: number | string | null; data: unknown }>).map((c) => [String(c.id), c])),
       reportOf: new Map(((reports ?? []) as Array<{ id: number; team_id: number | string | null }>).map((r) => [String(r.team_id), Number(r.id)])),
       priorSections,
@@ -268,7 +275,7 @@ export async function recountLayoutItems(supabase: SupabaseClient, unit: string,
       return recountStored(supabase, card, it.spec!, year, stored, {
         priorSections: pre.priorSections,
         reportId: pre.reportOf.get(String(row.team_id)) ?? null,
-        lensPre: { shared: pre.shared, scope },
+        lensPre: { shared: pre.shared, scope, ...(pre.selects ? { select: pre.selects.get(it.cardId) ?? { keys: [], rejected: new Set<string>() } } : {}) },
         linked: scope.all,
         ...(pre.mgNumbers !== undefined ? { mgNumbers: pre.mgNumbers } : {}),
       });

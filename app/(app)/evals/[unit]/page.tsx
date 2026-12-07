@@ -64,62 +64,84 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const kind = evalKindOfUnit(unitId);
   if (!kind) notFound();
   const from = safeReturn(sp.from);
-  // 단계 시간 한 줄 로그(lib/ops/page-timing.ts — 2026-12-07 속도 P0): gate·data·ledgers·recount·lens·changed·image, 재료 크기는 estimate(늦으면 late 줄)
+  // 단계 시간 한 줄 로그(lib/ops/page-timing.ts — 2026-12-07 속도 P0): gate·data는 앞 표지부터, ledgers·recount·lens·changed·image는 data 시작부터 끝날 때까지(wrap — 앞 일을 기다린 시간 포함, 2026-12-08 T2),
+  // 재료 크기는 estimate(늦으면 late 줄)
   const timer = pageTimer("/evals/[unit]");
   const me = await requireUser(`/evals/${unitId}`);
-  if (!(await requireEvalReader(kind))) {
+  // 보기·쓰기 판정은 같이 읽고(평가담당 조회는 요청마다 한 번 — myEvalKinds cache) 보기부터 판정 — 판정 순서·결과는 예전 그대로(2026-12-08 속도 T2)
+  const [reader, manager] = await Promise.all([requireEvalReader(kind), requireEvalManager(kind)]);
+  if (!reader) {
     return (
       <Screen header={<PageHeader title="지표 초안" />}>
         <Empty title="볼 수 없는 평가구분입니다">이 평가구분은 평가담당·성과관리팀·관리자만 볼 수 있습니다.</Empty>
       </Screen>
     );
   }
-  const canManage = (await requireEvalManager(kind)) !== null;
+  const canManage = manager !== null;
   timer.mark("gate");
   const supabase = await createClient();
   const peek = unitPeekOf(sp);
   // 재료 크기·재료 목록의 글자 수 = 실제 요청을 만드는 함수로 센 값(확정 과제 원장·절 나누기·표 평탄화 포함). 못 읽으면 estimate null(저장된 글자 수)
   // 첫 그림은 기다리지 않음(2026-12-07 속도 P5): 처음부터 겹쳐 시작하고, 이 값을 그리는 옆 창(자료·과제 매칭)이 열렸을 때만 기다림 — 도구줄 「재료 크기」 칩은 Suspense로 늦게
   const estimates = timer.wrap("estimate", loadKindEstimates(supabase, kind, EVAL_YEAR, undefined, [unitId]));
-  const [units, kindView, materials, draft, edits, storedAll] = await Promise.all([
-    loadUnitSettings(kind),
-    loadKindSettings(kind),
-    // 서명 주소(내려받기 링크)는 근거 자료 창이 쓰는 이 지표 범위·공통 파일만 — 자료 창(모든 지표 파일 목록)이 열렸을 때만 전부(2026-12-07 속도 P4)
-    loadEvalMaterialItems(kind, peek === "files" ? true : (s) => inScope(s, unitId)),
-    loadUnitDraft(supabase, unitId, EVAL_YEAR),
-    loadUnitEdits(supabase, unitId, EVAL_YEAR),
-    loadStoredMatches([unitId]),
-  ]);
+  // 각 일은 입력이 준비되는 즉시 시작(2026-12-08 속도 T2 — 예전에는 아래 여섯 묶음을 다 기다린 뒤 시작): 초안 → 다시 세기·그림 확인, 지표 설정 → 평가 관점, 자료 목록 + 초안 → 재료 바뀜, 저장 매칭 → 원장.
+  // 먼저 시작한 일이 notFound 등으로 버려져도 처리 안 된 거절이 남지 않게 early로 거절 처리기를 붙임(기다리는 쪽은 예전처럼 거절을 받음)
+  const early = <T,>(p: Promise<T>): Promise<T> => {
+    p.catch(() => {});
+    return p;
+  };
+  const unitsP = loadUnitSettings(kind);
+  // 서명 주소(내려받기 링크)는 근거 자료 창이 쓰는 이 지표 범위·공통 파일만 — 자료 창(모든 지표 파일 목록)이 열렸을 때만 전부(2026-12-07 속도 P4)
+  const materialsP = loadEvalMaterialItems(kind, peek === "files" ? true : (s) => inScope(s, unitId));
+  const draftP = loadUnitDraft(supabase, unitId, EVAL_YEAR);
+  const storedP = loadStoredMatches([unitId]);
+  const specP = draftP.then((d) => readDraftSpec(d?.spec));
+  const storedOf = (d: Awaited<typeof draftP>) => ({ unknown: d?.unknown_numbers, warnings: Array.isArray(d?.warnings) ? d.warnings.map(String) : [] });
+  // 초안 시각(「집필 뒤 올린 파일」·「올림」 판정): 구성안대로 쓴 초안은 승인 시각 — 블록을 고쳐 updated_at이 늦어져도 앞서 올린 파일을 빼지 않게
+  const draftAtOf = (d: Awaited<typeof draftP>, s: Awaited<typeof specP>["spec"]) => (s?.plan && d?.outline_approved_at ? String(d.outline_approved_at) : d?.updated_at ? String(d.updated_at) : null);
+  const inScopeOf = (m: Awaited<typeof materialsP>) => m.items.filter((x) => inScope(x.scope, unitId));
+  // 확정 매칭 원장(금기 4 — 원장 JSON만): 머리 「과제 매칭 N」·재료 크기·PDCA 뼈대·올해 실적 결손에 씀
+  const ledgersP = early(timer.wrap("ledgers", storedP.then((all) => loadMatchedLedgers(supabase, all[unitId] ?? []))));
+  // 없는 숫자 다시 세기: 저장 경로와 같은 근거(근거 목록이 가리키는 자료·원장 + 만들 때와 같은 조립) — 던지지 않고 실패하면 막힘
+  const recountP = early(
+    timer.wrap(
+      "recount",
+      Promise.all([draftP, specP]).then(([d, { spec: s, issue }]) =>
+        s ? loadUnitBuild(supabase, s).then((build) => recountUnitStored(supabase, unitId, s, EVAL_YEAR, storedOf(d), build)) : issue ? recountFailed(storedOf(d), issue) : null,
+      ),
+    ),
+  );
+  const lensP = early(timer.wrap("lens", unitsP.then((us) => us.find((u) => u.id === unitId)).then((u) => (u ? loadUnitLens(supabase, u, kind, EVAL_YEAR) : []))));
+  // 집필 뒤 재료가 바뀜 알림은 lib/evals/changed.ts(참고 등급 — 글은 안 바꿈, 못 읽으면 빈 목록)
+  const changedP = early(
+    timer.wrap(
+      "changed",
+      Promise.all([materialsP, draftP, specP]).then(([m, d, { spec: s }]) =>
+        loadUnitChanges(supabase, unitId, s, EVAL_YEAR, { uploads: inScopeOf(m).map((x) => ({ id: x.id, name: x.fileName, createdAt: x.createdAt, evidence: x.evidenceEffective })), draftAt: draftAtOf(d, s) }),
+      ),
+    ),
+  );
+  // 그림 수치 확인(2026-12-07 그림 판독): 이 초안 근거 자료 중 판독 확인 전이 있는 파일 — spec만 있으면 됨
+  const imageP = early(timer.wrap("image", specP.then(({ spec: s }) => (s ? loadImagePending(supabase, [{ table: "eval_materials", ids: evSourceIds(s).files }]) : []))));
+  const [units, kindView, materials, draft, edits, storedAll] = await Promise.all([unitsP, loadKindSettings(kind), materialsP, draftP, loadUnitEdits(supabase, unitId, EVAL_YEAR), storedP]);
   const unit = units.find((u) => u.id === unitId);
   if (!unit) notFound();
   const fmt = kindView?.pageFormat ?? null;
   timer.mark("data");
 
-  // 확정 매칭 원장(금기 4 — 원장 JSON만): 머리 「과제 매칭 N」·재료 크기·PDCA 뼈대·올해 실적 결손에 씀
   const matches = storedAll[unitId] ?? [];
   const matchRows = matches.map((m) => ({ card_id: m.cardId, eval_no: m.evalNo, status: m.status }));
-  const ledgerRows = await loadMatchedLedgers(supabase, matches);
+  const ledgerRows = await ledgersP;
   const ledgers = confirmedLedgers(matchRows, ledgerRows);
   const cardJson = evCardJson(unit, ledgers);
-  timer.mark("ledgers");
 
-  const { spec, issue: brokenSpec } = readDraftSpec(draft?.spec);
+  const { spec, issue: brokenSpec } = await specP;
   const confirmed = Boolean(draft?.confirmed_at);
   const ui = unitUiState({ canManage, confirmed, hasSpec: Boolean(spec) });
-  const stored = { unknown: draft?.unknown_numbers, warnings: Array.isArray(draft?.warnings) ? draft.warnings.map(String) : [] };
-  // 초안 시각(「집필 뒤 올린 파일」·「올림」 판정): 구성안대로 쓴 초안은 승인 시각 — 블록을 고쳐 updated_at이 늦어져도 앞서 올린 파일을 빼지 않게
-  const draftAt = spec?.plan && draft?.outline_approved_at ? String(draft.outline_approved_at) : draft?.updated_at ? String(draft.updated_at) : null;
-  const inScopeItems = materials.items.filter((m) => inScope(m.scope, unitId));
-  const uploads = inScopeItems.map((m) => ({ id: m.id, name: m.fileName, createdAt: m.createdAt, evidence: m.evidenceEffective }));
-  // 없는 숫자 다시 세기: 저장 경로와 같은 근거(근거 목록이 가리키는 자료·원장 + 만들 때와 같은 조립) — 던지지 않고 실패하면 막힘
-  // 집필 뒤 재료가 바뀜 알림은 lib/evals/changed.ts(참고 등급 — 글은 안 바꿈, 못 읽으면 빈 목록)
-  // 그림 수치 확인(2026-12-07 그림 판독): 이 초안 근거 자료 중 판독 확인 전이 있는 파일 — spec만 있으면 되므로 같은 묶음에서 병렬(속도 P1)
-  const [recount, lens, changed, imageFiles] = await Promise.all([
-    timer.wrap("recount", spec ? loadUnitBuild(supabase, spec).then((build) => recountUnitStored(supabase, unitId, spec, EVAL_YEAR, stored, build)) : Promise.resolve(brokenSpec ? recountFailed(stored, brokenSpec) : null)),
-    timer.wrap("lens", loadUnitLens(supabase, unit, kind, EVAL_YEAR)),
-    timer.wrap("changed", loadUnitChanges(supabase, unitId, spec, EVAL_YEAR, { uploads, draftAt })),
-    timer.wrap("image", spec ? loadImagePending(supabase, [{ table: "eval_materials", ids: evSourceIds(spec).files }]) : Promise.resolve([])),
-  ]);
+  const stored = storedOf(draft);
+  const draftAt = draftAtOf(draft, spec);
+  const inScopeItems = inScopeOf(materials);
+  const [recount, lens, changed, imageFiles] = await Promise.all([recountP, lensP, changedP, imageP]);
   // 재료 크기를 그리는 옆 창이 열렸을 때만 기다림(닫혀 있으면 근거 자료 글자 수는 저장된 글자 수 — sourceFilesOfUnit의 est null 대체)
   const est = peek === "files" || peek === "match" ? ((await estimates).before.find((e) => e.unitId === unitId) ?? null) : null;
   const warnings: string[] = recount?.warnings ?? stored.warnings;

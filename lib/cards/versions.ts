@@ -3,6 +3,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CurrentUser } from "../auth/dal.ts";
 import { monthLabel, shiftPeriod } from "../format.ts";
+import type { PageTimer } from "../ops/page-timing.ts";
 import { createClient } from "../supabase/server.ts";
 import { type CardChange, diffCards } from "./diff.ts";
 import { fixedSectionsOf, withFixedFrom } from "./fixed.ts";
@@ -135,9 +136,10 @@ export interface ReviewProps {
  * 카드 작업 공간에 필요한 값. 부서 담당자(또는 부서 화면 보기)는 열린 작성본을, 성과관리팀은 원장과 제출된 작성본의 병합 미리보기를 받습니다.
  * 주관 부서라 읽을 수 있는 다른 부서 카드는 읽기 전용(작성본 없음)으로 엽니다.
  */
-export async function workspaceData(user: CurrentUser, uid: string, opts: { preview: boolean }) {
+export async function workspaceData(user: CurrentUser, uid: string, opts: { preview: boolean; timer?: PageTimer }) {
   const card = await getCardForEdit(uid);
   if (!card) return null;
+  opts.timer?.mark("card"); // 카드 읽기 + 그림 서명 주소(getCardForEdit)
   const supabase = await createClient();
   const period = currentPeriod();
   const staff = user.role !== "dept_user";
@@ -177,6 +179,7 @@ export async function workspaceData(user: CurrentUser, uid: string, opts: { prev
       };
     }
   }
+  opts.timer?.mark("draft");
   // 작성본에만 있는 그림(한글 파일로 채운 현행화 그림)의 서명 주소도 함께
   if (initial !== card.data) {
     try {
@@ -185,6 +188,7 @@ export async function workspaceData(user: CurrentUser, uid: string, opts: { prev
     } catch {
       // 그리지 못하는 작성본이면 원장 그림만
     }
+    opts.timer?.mark("draft_images");
   }
   // 고정 영역이 확정된 카드: 부서 작성본에서는 그 영역을 잠가 보여 줌(성과관리팀 원장 편집은 그대로)
   const locked = card.fixedLockedAt && (!staff || opts.preview) ? [...fixedSectionsOf(card.data)] : undefined;

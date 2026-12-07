@@ -40,7 +40,7 @@ import { type MatchResult, matchPrompt, matchShared } from "./match.ts";
 import { streamClock } from "./stream-timing.ts";
 import { writingSignal } from "./phase-scope.ts";
 import { API_TOTAL_MS, apiErrorKind, apiErrorMessage, deadlinePassed, remainingMs, shouldRetryApi, switchesKey } from "./api-errors.ts";
-import { canFixAgain, continueAfterFirst, draftScore, fixDeadlineMs, shouldFix } from "./fix-policy.ts";
+import { canFixAgain, continueAfterFirst, draftScore, fixDeadlineMs, shouldFix, type FirstIssues } from "./fix-policy.ts";
 import { type AiFeature, type Effort, FEATURE_MAX_TOKENS, outlineEffortOverride, specForFeature } from "./models.ts";
 import { isMgmtCard } from "../cards/mgmt-card.ts";
 import { type LinkIndexRow, parseLinkIndex } from "../inspections/biz-links.ts";
@@ -751,6 +751,8 @@ export interface FitTrace {
   fixMs?: number;
   /** 「판면만 한 번 더」 호출 ms */
   againMs?: number;
+  /** shouldFix가 본 1차 초안의 문제(호출 기록 timings의 why_* — lib/ai/fix-policy.ts draftTimings) */
+  issues?: FirstIssues;
   /** 고치기를 안 한 이유(lib/ai/fix-policy.ts shouldFix — 문제 없음·문장 문제만·시간 부족, stopped = 1차 저장이 멈추라고 함) */
   skipped?: "none" | "prose-only" | "time" | "stopped";
 }
@@ -795,7 +797,8 @@ export async function callReportSectionFitted(
   const trace: FitTrace = { drafts: [note(best.check)], chose: 0, firstMs };
   let passes = 0;
   const deadline = opts.deadlineMs ?? fixDeadlineMs();
-  const decision = shouldFix({ need, year: year.length, compose: compose.length, prose: prose.length, title: title.length }, Date.now() - t0, firstMs, deadline);
+  trace.issues = { need, year: year.length, compose: compose.length, prose: prose.length, title: title.length };
+  const decision = shouldFix(trace.issues, Date.now() - t0, firstMs, deadline);
   if (!decision.fix) trace.skipped = decision.reason;
   // 고치기 전에 1차 초안을 먼저 저장(끊겨도 남게) — 저장이 멈추라고 하면(충돌) 고치지 않음
   const go = await continueAfterFirst(decision, opts.onFirst, best);

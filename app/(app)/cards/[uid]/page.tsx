@@ -8,6 +8,7 @@ import { workspaceData } from "../../../../lib/cards/versions.ts";
 import { currentPeriod } from "../../../../lib/cards/view.ts";
 import { monthLabel } from "../../../../lib/format.ts";
 import { returnTarget } from "../../../../lib/nav/return-to.ts";
+import { pageTimer } from "../../../../lib/ops/page-timing.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 
 /** 탭 제목에 과제번호(예: 「1-가 과제관리카드 · 경평AI비서」, 2026-12-07 #15) — 사용자 권한(RLS)으로 번호만 읽고, 못 읽으면 예전 제목 */
@@ -30,7 +31,9 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 export default async function CardPage({ params, searchParams }: PageProps<"/cards/[uid]">) {
   const { uid } = await params;
   const sp = await searchParams;
+  const timer = pageTimer("/cards/[uid]");
   const user = await requireUser(`/cards/${uid}`);
+  timer.mark("gate");
   const dept = user.role === "dept_user";
   // 부서 화면 보기는 ?team=이 있을 때만 판정(그 밖의 성과관리팀·관리자 방문마다 부서 목록을 조회하지 않게)
   const teamParam = one(sp.team);
@@ -38,8 +41,10 @@ export default async function CardPage({ params, searchParams }: PageProps<"/car
   // ?team=이 있으면 팀을 못 찾아도(잘못된 id·트랙을 바꿔 그 트랙에 과제가 없는 팀) 읽기 전용 — 원장 편집이 열리지 않게(저장은 Referer로 어차피 거절됨)
   const preview = Boolean(scope);
   const previewTeam = scope?.team ?? null;
-  const ws = await workspaceData(user, uid, { preview });
+  timer.mark("scope");
+  const ws = await workspaceData(user, uid, { preview, timer });
   if (!ws) notFound();
+  timer.done();
   const defaultClose = dept ? `/my?peek=${ws.card.uid}` : preview ? (previewTeam ? `/my?team=${previewTeam.id}&peek=${ws.card.uid}` : "/my") : `/cards?peek=${ws.card.uid}`;
   const target = returnTarget(sp.from, defaultClose);
   return (

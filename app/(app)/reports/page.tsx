@@ -9,6 +9,7 @@ import { requireAtLeast } from "../../../lib/auth/dal.ts";
 import { currentPeriod } from "../../../lib/cards/view.ts";
 import { fmtDate, isoDay } from "../../../lib/format.ts";
 import { withReturn } from "../../../lib/nav/return-to.ts";
+import { pageTimer } from "../../../lib/ops/page-timing.ts";
 import { kpiGaps, yearActuals } from "../../../lib/reports/actuals.ts";
 import { CARD_PART_COLS, cardParts } from "../../../lib/reports/card-slim.ts";
 import { crossCardDuplicates } from "../../../lib/reports/cross-card.ts";
@@ -31,11 +32,14 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 
 /** 성과관리팀 · 경평 초안 관리판: 사업×부서 보고서마다 과제별 초안 진행·확인할 것·원장 실적·상태(부서 확정 = 승인)를 보고 검토 화면으로 들어갑니다 */
 export default async function ReportsPage({ searchParams }: PageProps<"/reports">) {
+  const timer = pageTimer("/reports");
   const me = await requireAtLeast("pmo", "/reports");
   if (!me) return <NoAccess title="경평 초안" need="성과관리팀" />;
   if (!(await getCardTrack())) return <CardTrackOnly title="경평 초안" />;
+  timer.mark("gate");
   // 트랙(2026-10-09 R3): 주요사업 = 사업 × 부서, 경영관리 = 지표 × 부서 — 같은 틀, 데이터만 가름
   const track = await getTrack();
+  timer.mark("track");
   const mg = track === "경영관리";
   const sp = await searchParams;
   const status = STATUSES.includes(one(sp.status) as ReportStatus) ? (one(sp.status) as ReportStatus) : null;
@@ -52,6 +56,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
     // 소관 카드 없는 '25 지적(경영관리) — 그 트랙 지표들의 평가위원 지적 원문을 한 번에
     mg ? supabase.from("knowledge_chunks").select("chunk_key, title, text, unit_type, meta").eq("unit_type", "evaluator_comment").like("chunk_key", "plan-2607/eval25/MG-%").order("seq") : Promise.resolve({ data: [] }),
   ]);
+  timer.mark("data");
   // 원장은 필요한 구역만(card-slim), 올해 실적은 카드마다 한 번 읽어 모음·표가 같이 씀
   const today = isoDay();
   const cards = ((cardRows ?? []) as unknown as Array<{ id: string; uid: string; eval_unit_id: string; team_id: number | null; task_no: string }>).map((c) => {
@@ -62,6 +67,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
   const reports = allReports.filter((r) => unitIds.has(r.evalUnitId));
   const ids = reports.map((r) => r.id);
   const [materials, open] = await Promise.all([materialCounts(supabase, ids), openCommentCounts(supabase, ids)]);
+  timer.mark("counts");
   const count = (s: ReportStatus) => reports.filter((r) => r.status === s).length;
   const teamName = new Map((teams ?? []).map((t) => [t.id, t.name]));
   const cardsOf = (unit: string, team: number) => cards.filter((c) => c.eval_unit_id === unit && c.team_id === team);
@@ -95,6 +101,8 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
   const unitNameOf = new Map((units ?? []).map((u) => [u.id as string, u.name as string]));
   // 검토 화면으로 가는 링크가 돌아올 이 목록 주소(상태 필터 포함)
   const selfHref = status ? `/reports?status=${status}` : "/reports";
+  timer.mark("calc");
+  timer.done();
 
   return (
     <Screen

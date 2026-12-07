@@ -449,6 +449,13 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `lib/inspections/slim.test.ts`(2026-12-08) | 점검 목록이 판단 칸만 읽어도 충족 수·보완·집중보완이 점검표 전체와 같음(두 양식, 빈·옛 행 포함) |
 | `lib/reports/card-slim.test.ts`(2026-12-08, 원본 필요: `seed/cards/260916`) | 경평 목록이 원장 일부 구역만 읽어도 올해 실적·중복 후보가 카드 전체와 같음 |
 | `lib/reports/lens-queries.test.ts`(속도 2단계, 2026-12-08) | 사업 조판·과제별 초안이 평가 관점 공통 근거(`loadLensShared`)·대응표 키(`loadLensScopes`)를 한 번 읽어 넘겨도 평가 관점·다시 세기 결과가 같음(두 트랙·선별 켬/끔), 다시 세기 숫자 근거(`linkedRefs`) = `relevantRefs(loadCardBundle(…, report))`, 유관기관 사례 B+·B0만 읽어도 같음, `trackChunks`가 동시 읽기를 한 번으로 |
+| `lib/knowledge/chunk-cache.test.ts`(속도 3단계 T1, 2026-12-08) | 공통 지식 판(`knowledge_rev`)이 같으면 5분이 지나도 캐시를 쓰고, 판이 바뀌면 바로 다시 읽고, 판이 같아도 1시간 넘으면 다시 읽음, 판을 모르면(표 없음·0행·오류·항목에 판 없음) 예전 5분, `knowledgeRev`는 같은 클라이언트 5초 안 한 번만 읽고 실패는 null |
+| `lib/db/migrations.test.ts` 「공통 지식 판 번호」(속도 3단계 T1) | 구성원은 `knowledge_rev` 1행·팀 없는 계정 0행, 관리자도 직접 쓰기 거절, `knowledge_chunks` 넣기(여러 행 한 문장 +1)·고치기·0행 문장·지우기·문서 연쇄 삭제마다 증가, 트리거 둘 |
+| `lib/db/grants.test.ts` 「공통 지식 판 번호 표」(속도 3단계 T1) | `knowledge_rev`는 authenticated select만·읽기 정책 하나(is_member), 트리거 함수 private security definer·실행 권한 없음, 트리거 둘 다 문장 단위 |
+| `lib/ai/context-select.test.ts` 「여러 과제 선별 결과 키」(속도 3단계 T3) | `loadSelectKeysFor`(card_id in 한 번)로 넘긴 선별 = 과제마다 읽은 `loadCardSelection`(선별됨·통째로), 1000행 넘어도 이어 읽음·rejected 뺌, 오류면 모든 과제 행 없음 |
+| `lib/reports/lens-queries.test.ts` 사업 조판 다시 세기(속도 3단계 T3) | 선별 켬이면 선별표·뺌 행을 과제 전체 한 번씩, 꺼짐이면 안 읽음 · 트랙 조각 읽기 질의 목록에 판 질의(`knowledge_rev`) 1줄 |
+| `lib/ops/page-timing.test.ts`(속도 3단계 T4) | 줄마다 콜드 표지 `inst`·`seq`·`up`, late 줄은 그 화면과 같은 값 |
+| `lib/ai/fix-policy.test.ts`(속도 3단계 T5) | 고치기 사유가 `why_*`로 남고 없는 사유는 키째 뺌 |
 | `lib/db/grants.test.ts`(RLS·search_path 구조, 2026-11-22) | 공개 스키마 일반·분할 표 전부 RLS 켜짐(금기 2 — 읽기 권한만 준 표도), public·private security definer 함수 전부 `search_path = ''` — RLS 없는 표·search_path 안 고친 definer 회귀 |
 | `lib/auth/preview-guard.test.ts`(부서 화면 보기 쓰기 막기 구조, 2026-11-22) | app/ 서버 액션마다 `previewWriteBlocked()` 호출 또는 이유를 적은 `NOT_GUARDED`(로그인·읽기만·관리 화면), 목록의 없는 이름·이미 부르는 이름도 실패 — 새 쓰기 액션에서 부르기를 잊는 회귀 |
 | `lib/db/migrations.test.ts`(카드 영구 삭제 정책 `20261122120000`) | 표지가 있어도 관리자의 보관 카드만 1행, 성과관리팀(활성·보관)·관리자(활성)·지정된 부서 담당자·표지 없는 관리자는 0행 |

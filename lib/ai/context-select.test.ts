@@ -21,7 +21,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
 });
-const { cardSelectInfo, cardSelectPreview, loadBundleChunks, loadCardBundle, loadMethodChunks, reportSelectPreview, setSelectionSource } = await import("./context.ts");
+const { cardSelectInfo, cardSelectPreview, loadBundleChunks, loadCardBundle, loadCardSelection, loadMethodChunks, loadSelectKeysFor, reportSelectPreview, setSelectionSource } = await import("./context.ts");
 const { loadLens } = await import("../reports/lens-queries.ts");
 
 type Op = [string, unknown[]];
@@ -191,6 +191,31 @@ test("DB 출처 선별 결과 표: 대응표 rejected 조각은 표에 있어도
   const blocked = await bundle({ select: [], rejected: selectable.filter((k) => !LINKED.includes(k)) });
   assert.equal(blocked.select, undefined, "채워도 모자람 → 통째로 넣기");
   assert.equal(blocked.selectMiss, "few-keys", "rejected 조각은 채우기에도 안 씀");
+});
+
+test("여러 과제 선별 결과 키(loadSelectKeysFor, 속도 3단계 T3): 과제마다 따로 읽은 선별과 같은 결과, 1000행 넘어도 이어 읽고, 읽기 오류면 모든 과제가 행 없음", async () => {
+  withEnv("report");
+  const chunks = [...SYN_CHUNKS, ...DIGESTS];
+  const CARD2 = { ...CARD, id: "card-2" };
+  // card-2는 순위를 섞어 1,200행(같은 키를 되풀이 — 정렬·이어 읽기만 봄)과 rejected 하나
+  const many = Array.from({ length: 1200 }, (_, i) => ({ card_id: "card-2", chunk_key: SEL[i % SEL.length], rank: 1200 - i, score: 0.5, judge: "test" }));
+  const tables = {
+    knowledge_chunks: chunks as unknown as Row[],
+    card_knowledge_scope: [...scope(LINKED), ...scope(["att3-2604/qa/BZ-1/2"], "rejected").map((r) => ({ ...r, card_id: "card-2" }))],
+    card_knowledge_select: [...selectRows(SEL), ...many],
+    task_map: [],
+  };
+  const pre = await loadSelectKeysFor(fakeDb(tables), ["card-1", "card-2", "card-x"]);
+  assert.equal(pre.get("card-2")?.keys.length, 1200 - 240, "1000행 넘어도 이어 읽음(rejected 키 240행은 뺌)");
+  for (const c of [CARD, CARD2, { ...CARD, id: "card-x" }]) {
+    const one = await loadCardSelection(fakeDb(tables), c, "report", { chunks });
+    const batched = await loadCardSelection(fakeDb(tables), c, "report", { chunks, selectKeys: pre.get(c.id)! });
+    assert.deepEqual(batched, one, c.id);
+  }
+  // 모든 질의가 오류로 끝나는 가짜(어느 메서드든 이어 부르고 range에서 오류)
+  const failing: unknown = new Proxy({}, { get: (_, p) => (p === "range" ? async () => ({ data: null, error: { message: "x" } }) : () => failing) });
+  const broken = { from: () => failing } as unknown as SupabaseClient;
+  assert.deepEqual([...(await loadSelectKeysFor(broken, ["card-1"])).entries()], [["card-1", { keys: [], rejected: new Set() }]]);
 });
 
 test("통째로 넣은 사유(selectMiss): 규칙 문서 없음·낡음·기준류 자리 못 대신함 — 설정이 꺼졌거나 트랙이 꺼진 것은 사유가 아님(칸 없음), 평가 관점용 loadCardSelection은 채우지 않음", async () => {

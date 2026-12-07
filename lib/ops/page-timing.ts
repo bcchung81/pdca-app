@@ -20,6 +20,11 @@ export interface PageTimer {
   done(): void;
 }
 
+// 콜드 스타트 표지(2026-12-08): inst = 모듈을 처음 불러올 때 만든 무작위 값(사용자·요청과 무관), seq = 이 인스턴스의 page_timing 순번(1이면 첫 화면 = 콜드 후보), up = 모듈 적재 뒤 지난 초
+const inst = Math.random().toString(36).slice(2, 8);
+const loadedAt = performance.now();
+let count = 0;
+
 /** 단계 시간 기록기. now·log는 시험용 */
 export function pageTimer(route: string, o: { now?: () => number; log?: (line: string) => void } = {}): PageTimer {
   const now = o.now ?? (() => performance.now());
@@ -28,9 +33,12 @@ export function pageTimer(route: string, o: { now?: () => number; log?: (line: s
   const start = now();
   let last = start;
   let ended = false;
+  // 화면을 시작할 때 정함 — late 줄도 그 화면과 같은 값
+  const seq = ++count;
+  const up = Math.floor((performance.now() - loadedAt) / 1000);
   const steps: Record<string, number> = {};
   const line = (s: Record<string, number>, total: number, late = false) =>
-    JSON.stringify({ t: new Date().toISOString(), kind: "page_timing", route: r, steps: s, total, ...(late ? { late: true } : {}) });
+    JSON.stringify({ t: new Date().toISOString(), kind: "page_timing", route: r, inst, seq, up, steps: s, total, ...(late ? { late: true } : {}) });
   return {
     mark(step) {
       const t = now();

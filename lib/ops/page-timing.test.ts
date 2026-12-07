@@ -60,3 +60,22 @@ test("pageTimer.wrap: done() 뒤에 끝난 단계(늦게 그리는 칸)는 그 �
   assert.equal(late.late, true);
   assert.equal(late.route, "/evals/[unit]");
 });
+
+test("pageTimer: 콜드 표지 — inst는 인스턴스 안에서 같고 seq는 화면마다 1씩, up은 지난 초, late 줄은 그 화면 값 그대로", async () => {
+  const lines: string[] = [];
+  const log = (l: string) => void lines.push(l);
+  const a = pageTimer("/my", { log });
+  const b = pageTimer("/reports", { log });
+  let resolve!: () => void;
+  const p = a.wrap("x", new Promise<void>((r) => (resolve = r)));
+  a.done();
+  b.done();
+  resolve();
+  await p;
+  const [first, second, late] = lines.map((l) => JSON.parse(l));
+  assert.match(first.inst, /^[a-z0-9]{1,6}$/);
+  assert.equal(second.inst, first.inst);
+  assert.equal(second.seq, first.seq + 1);
+  assert.ok(Number.isInteger(first.up) && first.up >= 0);
+  assert.deepEqual([late.late, late.inst, late.seq, late.up], [true, first.inst, first.seq, first.up]);
+});

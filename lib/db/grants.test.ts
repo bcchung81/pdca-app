@@ -305,6 +305,24 @@ test("접속 기록 표(access_logs)·운영 스위치 표(app_switches — 2026
   assert.deepEqual(trg.map((x) => x.t), ["access_logs_no_delete", "access_logs_no_truncate", "access_logs_no_update"]);
 });
 
+test("공통 지식 판 번호 표(knowledge_rev — 20261208120000): 로그인 사용자는 읽기만(쓰기 권한·쓰기 정책 없음 — 트리거만 씀), 읽기 정책은 구성원, 트리거 함수는 private security definer·실행 권한 없음, 문장 단위 트리거 둘", async () => {
+  const t = await rows<{ role: string; sel: boolean; ins: boolean; upd: boolean; del: boolean }>(
+    `select r.role, has_table_privilege(r.role, 'public.knowledge_rev', 'SELECT') as sel, has_table_privilege(r.role, 'public.knowledge_rev', 'INSERT') as ins,
+            has_table_privilege(r.role, 'public.knowledge_rev', 'UPDATE') as upd, has_table_privilege(r.role, 'public.knowledge_rev', 'DELETE') as del
+       from (values ('anon'), ('authenticated')) r(role) order by 1`,
+  );
+  assert.deepEqual(t.map((x) => [x.role, x.sel, x.ins, x.upd, x.del]), [["anon", false, false, false, false], ["authenticated", true, false, false, false]]);
+  const policies = (await clientPolicies()).filter((p) => p.tbl === "knowledge_rev").map((p) => `${p.name}:${p.cmd}:${p.qual}`);
+  assert.deepEqual(policies, ["knowledge_rev_read:r:private.is_member()"]);
+  const fn = await rows<{ definer: boolean; auth: boolean; anon: boolean }>(
+    "select p.prosecdef as definer, has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth, has_function_privilege('anon', p.oid, 'EXECUTE') as anon from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'bump_knowledge_rev'",
+  );
+  assert.deepEqual(fn, [{ definer: true, auth: false, anon: false }]);
+  // tgtype 비트 0 = 행 단위(ROW) — 둘 다 0이어야 문장 단위
+  const trg = await rows<{ t: string; row: boolean }>("select tgname as t, (tgtype & 1) = 1 as row from pg_trigger where tgrelid = 'public.knowledge_chunks'::regclass and not tgisinternal and tgname like 'knowledge_chunks_rev%' order by 1");
+  assert.deepEqual(trg.map((x) => [x.t, x.row]), [["knowledge_chunks_rev", false], ["knowledge_chunks_rev_truncate", false]]);
+});
+
 test("평가구분 표(20261123100000·20261123110000): 정책은 명령별 이름 그대로(설정 두 표는 읽기·고치기뿐 — 넣기·지우기 정책 없음), 판정 함수는 로그인 사용자가 실행하고 트리거 함수는 실행 권한 없음, 비로그인은 아무것도 못 함", async () => {
   const policies = (await clientPolicies()).filter((p) => /^eval_(managers|kind_settings|unit_settings|unit_cards)$/.test(p.tbl)).map((p) => `${p.tbl}.${p.name}:${p.cmd}`);
   assert.deepEqual(policies, [

@@ -19,6 +19,7 @@ import { PAGE_BUDGET } from "../../../../../lib/reports/outline.ts";
 import { REPORT_CSS, UNIT_PARTS_CSS } from "../../../../../lib/reports/section-css.ts";
 import { loadUnitLayout } from "../../../../../lib/reports/unit-layout-queries.ts";
 import { unitPartChapterHtml } from "../../../../../lib/reports/unit-parts-html.ts";
+import { pageTimer } from "../../../../../lib/ops/page-timing.ts";
 import { createClient } from "../../../../../lib/supabase/server.ts";
 import { loadUnitParts } from "./parts/actions";
 
@@ -40,10 +41,13 @@ const FIT_LABEL: Record<NonNullable<LaidSection["fit"]>, [string, Tone]> = { ove
  * 경영관리 지표(MG-N, 2026-10-10)도 같은 틀: 평가내용이 바뀌면 새 쪽, 쪽 수는 그 지표 본문 예산(작성분량 − 본문 아닌 내용 장, 카드가 맡은 평가내용 — 2026-10-12)과 견줌.
  */
 export default async function BusinessLayoutPage({ params, searchParams }: PageProps<"/reports/business/[unit]">) {
+  // 단계 시간 한 줄 로그(lib/ops/page-timing.ts — 경로 틀·ms만)
+  const timer = pageTimer("/reports/business/[unit]");
   const { unit } = await params;
   const sp = await searchParams;
   const me = await requireAtLeast("pmo", `/reports/business/${encodeURIComponent(unit)}`);
   if (!me) return <NoAccess title="경평 초안 · 사업 조판" need="성과관리팀" />;
+  timer.mark("gate");
   const year = Number(currentPeriod().slice(0, 4));
   const supabase = await createClient();
   // 평가단위의 트랙(주소가 정함 — 경영관리 지표면 같은 틀에 지표 규칙)
@@ -67,6 +71,7 @@ export default async function BusinessLayoutPage({ params, searchParams }: PageP
     supabase.from("cards").select("id").eq("eval_unit_id", unit).eq("status", "active"),
     mg ? loadUnitParts(unit) : Promise.resolve(null),
   ]);
+  timer.mark("unit");
   const units = [...(unitRows ?? [])].sort((a, b) => compareUnitId(a.id, b.id));
   // 과제별 초안·카드 원장으로 가는 링크가 돌아올 이 화면 주소
   const startQuery = Number(first(sp.start ?? null));
@@ -76,6 +81,7 @@ export default async function BusinessLayoutPage({ params, searchParams }: PageP
   // 조판은 HWPX 사본·변환 라우트와 같은 함수(loadUnitLayout — 같은 재료·같은 조판이어야 사본 판이 맞음)
   const copyQuery = { map: mapOn, start: mg && startQuery > 0 ? startQuery : null };
   const { items, layout, loaded } = await loadUnitLayout(supabase, unit, year, { mg, view, ...copyQuery, recount: true });
+  timer.mark("layout");
   const inOutline = new Set(items.map((it) => it.cardId));
   const notInOutline = (unitCards ?? []).filter((c) => !inOutline.has(c.id as string)).length;
   // 경영관리 쪽 수 기준: 그 지표 본문 예산(작성분량 기준) 중 카드가 맡은 평가내용(목차·쪽 배정 화면과 같은 값 — mgCardPages)
@@ -99,7 +105,8 @@ export default async function BusinessLayoutPage({ params, searchParams }: PageP
   const copy = businessCopy({ layout, view, remarks: loaded?.remarks ?? {}, mg });
   const copySearch = unitCopySearch(copyQuery);
 
-  return (
+  // 쪽 HTML(sheetHtml 등)은 아래 JSX를 만들 때 계산되므로 만든 뒤 render로 잼
+  const page = (
     <Screen
       header={
         <PageHeader title="경평 초안">
@@ -283,6 +290,9 @@ export default async function BusinessLayoutPage({ params, searchParams }: PageP
       </BusinessZoom>
     </Screen>
   );
+  timer.mark("render");
+  timer.done();
+  return page;
 }
 
 /** 요약 막대의 지표 하나(문제면 경고 색, 링크면 그 화면으로) */

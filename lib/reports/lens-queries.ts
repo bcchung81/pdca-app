@@ -2,7 +2,7 @@ import "server-only";
 
 // 경평 초안 「평가 기준·평가위원 관점」 근거 읽기 — 로그인 사용자 권한(공통 지식은 모두 읽음). 고르기 규칙은 lens.ts(순수)
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { loadBundleChunks, loadCardSelection } from "../ai/context.ts";
+import { type SelectKeys, loadBundleChunks, loadCardSelection } from "../ai/context.ts";
 import type { BundleChunk } from "../knowledge/bundle.ts";
 import { bonusDrop } from "../knowledge/bonus-scope.ts";
 import { layerOf } from "../knowledge/bundle.ts";
@@ -103,16 +103,18 @@ export interface LensPre {
   shared?: LensShared;
   /** 약속이면 다른 읽기(검색 등)와 겹쳐 기다림 */
   scope?: LensScope | Promise<LensScope>;
+  /** 선별 결과 키(loadSelectKeysFor — 여러 과제를 한 번에 읽은 것, 2026-12-08 속도 3단계 T3). 없으면 선별 방식일 때 과제마다 읽음 */
+  select?: SelectKeys | Promise<SelectKeys>;
 }
 
 /**
  * 공통 지식 선별 방식(실험, KNOWLEDGE_SELECT에 report)이 이 카드에 선별을 냈으면 고른 조각 중 지적·실사 조각(고른 순서) — 검색 순(searched)을 대신함.
  * 꺼져 있거나 선별이 없으면 null(검색 순 그대로). AI 가점 실사는 공통 지식 묶음과 같은 판정으로 관련 카드에만(bonusDrop — 대응표 키는 유형으로 거르지 않은 전부)
  */
-async function selectedLensRows(supabase: SupabaseClient, card: { id: string; evalUnitId: string; data: unknown }, scopeAll?: Promise<string[]>): Promise<LensRow[] | null> {
+async function selectedLensRows(supabase: SupabaseClient, card: { id: string; evalUnitId: string; data: unknown }, scopeAll?: Promise<string[]>, selectKeys?: SelectKeys | Promise<SelectKeys>): Promise<LensRow[] | null> {
   if (!selectPurposes(process.env.KNOWLEDGE_SELECT).has("report")) return null;
   const chunks = await trackChunks(supabase, card.evalUnitId);
-  const [sel, linked] = await Promise.all([loadCardSelection(supabase, card, "report", { chunks }), scopeAll ?? loadScopeKeys(supabase, card.id)]);
+  const [sel, linked] = await Promise.all([loadCardSelection(supabase, card, "report", { chunks, ...(selectKeys ? { selectKeys } : {}) }), scopeAll ?? loadScopeKeys(supabase, card.id)]);
   if (!sel) return null;
   const drop = bonusDrop(chunks, { unit: card.evalUnitId, data: card.data, linked });
   const byKey = new Map(chunks.filter((c) => LENS_TYPES.includes(c.unit_type) && layerOf(c, card.evalUnitId, "report") && !drop(c)).map((c) => [c.chunk_key, c]));
@@ -135,7 +137,7 @@ export async function loadLens(supabase: SupabaseClient, card: { id: string; eva
     sh ? sh.execution : executionQ(supabase, card.evalUnitId),
     sh ? sh.peers : peersQ(supabase),
     q ? supabase.rpc("search_knowledge", { query: q, businesses: [card.evalUnitId], unit_types: [...LENS_TYPES], max_rows: 12 }) : Promise.resolve({ data: [] }),
-    selectedLensRows(supabase, card, scope?.then((x) => x.all)),
+    selectedLensRows(supabase, card, scope?.then((x) => x.all), pre.select),
   ]);
   const foundKeys = ((found.data as Array<{ chunk_key: string }> | null) ?? []).map((r) => r.chunk_key);
   const extra = [...new Set([...linkedKeys, ...foundKeys])];
@@ -161,7 +163,7 @@ async function loadLensMg(supabase: SupabaseClient, card: { id: string; evalUnit
     sh ? sh.evaluator : evaluatorQ(supabase, unit),
     sh ? sh.mid : midQ(supabase, unit),
     q ? supabase.rpc("search_knowledge", { query: q, businesses: [unit], unit_types: [...LENS_TYPES], max_rows: 12 }) : Promise.resolve({ data: [] }),
-    selectedLensRows(supabase, card, scope?.then((x) => x.all)),
+    selectedLensRows(supabase, card, scope?.then((x) => x.all), pre.select),
   ]);
   const foundKeys = ((found.data as Array<{ chunk_key: string }> | null) ?? []).map((r) => r.chunk_key);
   const extra = [...new Set([...linkedKeys, ...foundKeys])];
