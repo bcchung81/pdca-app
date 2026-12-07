@@ -332,7 +332,7 @@ export interface DraftThreadData {
 export function threadStatus(i: { hasOutline: boolean; approved: boolean; hasDraft: boolean; stale: boolean; todo: number; locked: boolean }): string {
   if (i.locked) return "확정한 보고서 · 읽기만";
   const todo = i.todo ? `채울 자료 ${i.todo}` : "";
-  if (i.hasDraft) return [i.stale ? "원장이 바뀜 · 다시 쓰기 권장" : "초안 있음", i.hasOutline && !i.approved ? "새 구성안 확인 전" : "", todo].filter(Boolean).join(" · ");
+  if (i.hasDraft) return [i.stale ? "원장이 바뀜 · 다시 만들기 권장" : "초안 있음", i.hasOutline && !i.approved ? "새 구성안 확인 전" : "", todo].filter(Boolean).join(" · ");
   if (i.hasOutline) return [i.approved ? "구성안 승인 · 집필 전" : "구성안 확인 전", todo].filter(Boolean).join(" · ");
   return ["구성안부터", todo].filter(Boolean).join(" · ");
 }

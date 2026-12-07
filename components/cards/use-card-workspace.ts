@@ -1,7 +1,7 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useRef, useState, useTransition } from "react";
 import { confirmMyDraft, setDraftStatus } from "../../app/(app)/my/actions";
-import { withReturn } from "../../lib/nav/return-to.ts";
+import { cardReportHref } from "../../lib/cards/report-href.ts";
 import { usePaneWidth } from "../workspace/pane-resizer";
 import { paneClass, paneWidthStyle } from "../workspace/right-pane.ts";
 import type { CardEditorHandle } from "./card-editor";
@@ -64,9 +64,9 @@ export function useCardWorkspace(props: WorkspaceProps) {
   const draftMode = Boolean(draft) && !props.preview;
   const pageHref = props.pageHref ?? `/cards/${props.uid}`;
   const listLabel = props.returnLabel ?? "목록";
-  // 경평 초안 바로가기: 지금 화면 주소(옆 창이면 목록+peek 주소)를 돌아갈 곳으로 넘김
+  // 경평 초안 바로가기: 지금 화면 주소(옆 창이면 목록+peek 주소)를 돌아갈 곳으로 넘김. 부서 화면 보기(?team=)면 team도 이음(읽기 전용으로 열리게)
   const here = `${pathname}${searchParams.size ? `?${searchParams.toString()}` : ""}`;
-  const reportHref = withReturn(`/reports/cards/${props.uid}`, here);
+  const reportHref = cardReportHref(props.uid, here, searchParams.get("team"));
 
   const leave = useCallback(async () => {
     if (closing.current) return;

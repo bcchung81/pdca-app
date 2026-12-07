@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EvalLedgerRow } from "../../../../lib/evals/match.ts";
 import { evBuildWithout } from "../../../../lib/evals/known.ts";
 import { evalLens } from "../../../../lib/evals/lens.ts";
+import { readCardLedgers, readKindSettingsRow, readUnitSettingsRow } from "../../../../lib/evals/request-reads.ts";
 import type { UnitSettingsView } from "../../../../lib/evals/settings.ts";
 import type { LensRef } from "../../../../lib/reports/lens.ts";
 import { evSourceIds } from "../../../../lib/reports/draft-recount.ts";
@@ -34,11 +35,11 @@ export async function loadUnitEdits(supabase: SupabaseClient, unitId: string, ye
   return (data ?? []) as EditRow[];
 }
 
-/** 확정 매칭 과제의 원장(rpc eval_card_ledgers — 평가담당·성과관리팀·관리자만 받음, 금기 4: 원장 JSON만). 확정이 없거나 못 읽으면 빈 목록 */
+/** 확정 매칭 과제의 원장(rpc eval_card_ledgers — 평가담당·성과관리팀·관리자만 받음, 금기 4: 원장 JSON만, 한 렌더에 한 번 — lib/evals/request-reads.ts). 확정이 없거나 못 읽으면 빈 목록 */
 export async function loadMatchedLedgers(supabase: SupabaseClient, matches: readonly StoredMatch[]): Promise<EvalLedgerRow[]> {
   const ids = [...new Set(matches.filter((m) => m.status === "confirmed").map((m) => m.cardId))];
   if (!ids.length) return [];
-  const { data, error } = await supabase.rpc("eval_card_ledgers", { p_ids: ids });
+  const { data, error } = await readCardLedgers(supabase, ids);
   if (error || !Array.isArray(data)) {
     if (error) console.error("loadMatchedLedgers", error.code ?? "", error.message);
     return [];
@@ -46,15 +47,12 @@ export async function loadMatchedLedgers(supabase: SupabaseClient, matches: read
   return data as EvalLedgerRow[];
 }
 
-/** 평가 관점 조각(지표 평가 기준 + 전년 평가의견) — 준비 함수와 같은 입력(지표 findings + 평가구분 meta.findings). 못 읽으면 빈 목록 */
+/** 평가 관점 조각(지표 평가 기준 + 전년 평가의견) — 준비 함수와 같은 입력(지표 findings + 평가구분 meta.findings, 설정 줄은 한 렌더에 한 번). 못 읽으면 빈 목록 */
 export async function loadUnitLens(supabase: SupabaseClient, unit: UnitSettingsView, kind: string, year: number): Promise<LensRef[]> {
-  const [u, k] = await Promise.all([
-    supabase.from("eval_unit_settings").select("findings").eq("eval_unit_id", unit.id).eq("year", year).maybeSingle(),
-    supabase.from("eval_kind_settings").select("meta").eq("kind", kind).eq("year", year).maybeSingle(),
-  ]);
-  const meta = (k.data?.meta ?? {}) as { findings?: unknown };
+  const [u, k] = await Promise.all([readUnitSettingsRow(supabase, unit.id, year), readKindSettingsRow(supabase, kind, year)]);
+  const meta = ((k.data as { meta?: unknown } | null)?.meta ?? {}) as { findings?: unknown };
   try {
-    return evalLens({ id: unit.id, name: unit.name, definition: unit.definition, method: unit.method, scoreRaw: unit.scoreRaw, evals: unit.evals, findings: u.data?.findings ?? [] }, { findings: meta.findings ?? [] });
+    return evalLens({ id: unit.id, name: unit.name, definition: unit.definition, method: unit.method, scoreRaw: unit.scoreRaw, evals: unit.evals, findings: (u.data as { findings?: unknown } | null)?.findings ?? [] }, { findings: meta.findings ?? [] });
   } catch (e) {
     console.error("loadUnitLens", unit.id, e);
     return [];

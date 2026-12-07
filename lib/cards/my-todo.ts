@@ -48,6 +48,12 @@ export interface MyTodoInput {
   drafts: SubmitCard[];
 }
 
+/** 실적 반영 단계 상태 글(2026-12-07 — 「2개 중 1개」가 끝난 수인지 남은 수인지 안 읽혀 「1개 반영 · 1개 남음」 꼴로) */
+function reflectState(started: number, n: number): string {
+  if (!n) return "과제 없음";
+  return started === n ? `${n}개 모두 반영` : `${started}개 반영 · ${n - started}개 남음`;
+}
+
 export function myTodo(input: MyTodoInput): MyTodo {
   const month = monthLabel(input.period);
   const rows = [...input.rows].sort((a, b) => compareUnitId(a.evalUnitId, b.evalUnitId) || compareTaskNo(a.taskNo, b.taskNo));
@@ -81,7 +87,7 @@ export function myTodo(input: MyTodoInput): MyTodo {
   const progress = (left: number, total: number): StepTone => (left === 0 ? "done" : left === total ? "idle" : "doing");
   const steps: Array<Omit<TodoStep, "now">> = [];
   if (returned.length) steps.push({ key: "returned", tone: "alert", label: "돌려받은 작성본", state: `${returned.length}건 보완 필요` });
-  steps.push({ key: "reflect", tone: progress(n - started, n), label: `${month} 실적 반영`, state: `${n}개 중 ${started}개` });
+  steps.push({ key: "reflect", tone: progress(n - started, n), label: `${month} 실적 반영`, state: reflectState(started, n) });
   steps.push(
     submitted
       ? { key: "submit", tone: "handoff", label: "작성본 확정", state: `${submitted}건 · 성과관리팀 확인 대기` }

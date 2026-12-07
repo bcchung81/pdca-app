@@ -109,9 +109,10 @@ function HeaderTitle({ props }: { props: WorkspaceProps }) {
           <span className="max-md:hidden">{props.group} · </span>
           {props.taskNo}
         </span>
-        <h2 className="min-w-0 truncate font-serif text-title leading-8 font-bold tracking-[-0.3px] text-navy max-md:text-base max-md:leading-6" title={props.title}>
+        {/* 전체 페이지의 화면 제목(h1 — 모양은 예전 h2 그대로, 2026-12-07 #11). 옆 창은 목록 화면 위라 h2 */}
+        <h1 className="min-w-0 truncate font-serif text-title leading-8 font-bold tracking-[-0.3px] text-navy max-md:text-base max-md:leading-6" title={props.title}>
           {props.title}
-        </h2>
+        </h1>
       </div>
     );
   }

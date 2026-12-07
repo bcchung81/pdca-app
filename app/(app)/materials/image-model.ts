@@ -36,6 +36,25 @@ export function imageChipLabel(s: ImageStatus): string | null {
   return s.pending > 0 ? `그림 판독 ${s.total} · 확인 전 ${s.pending}` : `그림 판독 ${s.total} · 확인됨`;
 }
 
+/**
+ * 확인 페이지에 판독 구간이 없을 때의 빈 상태(2026-12-07 사용자 화면 검토 #8) — 아직 안 읽음·읽지 못함·그림 없음을 가름.
+ * state는 저장본 상태(lib/ai/material-text.ts materialState): stale = 판이 낮거나 그림 판독 보류(다음 AI 요청 때 다시 읽음)
+ */
+export function emptyImageNote(state: "ready" | "failed" | "stale", error: string | null): { title: string; body: string } {
+  if (state === "stale") return { title: "아직 읽지 않음", body: "다음 AI 요청 때 이 파일을 읽습니다 — 읽은 판이 낮거나 그림 판독이 보류된 파일입니다." };
+  if (state === "failed") return { title: "읽지 못함", body: `사유: ${error?.trim() || "남은 사유 없음"}` };
+  return { title: "판독할 그림 없음", body: "읽은 결과 그림이 없거나 그림에 글자·수치가 없어 확인할 것이 없습니다." };
+}
+
+/**
+ * 과제별 초안·지표 초안 도구줄의 「그림 판독 · 확인 전 N」 칩(2026-12-07 사용자 화면 검토 #13) — 확인 전 수치가 없으면 null(칩 없음, 예전 출력 그대로).
+ * href = 확인 전 파일의 첫 확인 페이지(없으면 링크 없이)
+ */
+export function imagePendingChip(p: { count: number; href: string | null } | undefined): { text: string; title: string; href: string | null } | null {
+  if (!p || p.count <= 0) return null;
+  return { text: `그림 판독 · 확인 전 ${p.count}`, title: "미리보기의 주황 점선: 그림에서 읽은 수치 — 원본 그림과 대조해 확인", href: p.href };
+}
+
 /** 확인 페이지 주소(돌아갈 주소는 쓰는 쪽이 withReturn으로 붙임) */
 export const imageCheckHref = (table: MaterialTable, id: string): string => `/materials/check?table=${table}&id=${id}`;
 

@@ -15,6 +15,10 @@ export function isPreviewUrl(url: string | null | undefined): boolean {
   } catch {
     return false;
   }
-  if (!u.searchParams.get("team")) return false;
+  if (!u.searchParams.get("team")) {
+    // 과제별 초안은 team 없이 와도 from이 부서 화면 보기 주소면 그 화면의 이어짐(페이지도 읽기 전용 — app/(app)/reports/cards/[uid]/page.tsx, 2026-12-07)
+    const from = u.searchParams.get("from");
+    return /^\/reports\/cards\/[^/]+$/.test(u.pathname) && Boolean(from) && from !== url && isPreviewUrl(from);
+  }
   return /^\/my(\/|$)/.test(u.pathname) || /^\/cards\/[^/]+$/.test(u.pathname) || /^\/reports\/cards\/[^/]+$/.test(u.pathname) || /^\/reports\/\d+$/.test(u.pathname);
 }

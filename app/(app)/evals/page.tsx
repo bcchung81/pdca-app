@@ -13,6 +13,7 @@ import { pageTotals } from "../../../lib/evals/overview.ts";
 import { inScope } from "../../../lib/evals/scope.ts";
 import { loadUnitSettings } from "../../../lib/evals/settings.ts";
 import { withReturn } from "../../../lib/nav/return-to.ts";
+import { pageTimer } from "../../../lib/ops/page-timing.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import { getView, visibleEvalKinds } from "../../../lib/tracks/current.ts";
 import { type DraftState, DRAFT_STATE_LABEL, draftStateOf } from "./[unit]/derive.ts";
@@ -32,6 +33,8 @@ const STATE_TONE: Record<DraftState, "muted" | "link" | "navy" | "solid"> = { no
  * 보기 게이트는 requireEvalReader(평가담당·성과관리팀·관리자) — 성과관리팀은 보기만. 읽기는 모두 사용자 권한(RLS).
  */
 export default async function EvalsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  // 단계 시간 한 줄 로그(lib/ops/page-timing.ts — 2026-12-07 속도 P0): gate·data, 늦게 그리는 재료 크기는 estimate(late 줄)
+  const timer = pageTimer("/evals");
   await requireUser("/evals");
   const [view, visible] = await Promise.all([getView(), visibleEvalKinds()]);
   if (!isEvalKind(view)) {
@@ -52,18 +55,23 @@ export default async function EvalsPage({ searchParams }: { searchParams: Promis
     );
   }
   const canManage = (await requireEvalManager(kind)) !== null;
+  timer.mark("gate");
   const supabase = await createClient();
   const units = await loadUnitSettings(kind);
   const ids = units.map((u) => u.id);
+  // 재료 크기(「재료 크기」 칸이 Suspense로 기다리는 같은 cache 약속)를 표 읽기와 겹쳐 시작하고 시간만 잼 — 값·그리기는 그대로
+  if (ids.length) void timer.wrap("estimate", loadEstimatesOnce(kind));
   const [{ data: drafts }, materials, stored, { data: metas }, { data: kindRow }] = await Promise.all([
     ids.length
       ? supabase.from("eval_unit_drafts").select("eval_unit_id, confirmed_at, outline_status, ver:spec->>version").eq("year", EVAL_YEAR).in("eval_unit_id", ids)
       : Promise.resolve({ data: [] as Array<{ eval_unit_id: string; confirmed_at: string | null; outline_status: string | null; ver: string | null }> }),
-    loadEvalMaterialItems(kind),
+    // 목록은 파일 개수만 씀 — 내려받기 서명 주소는 만들지 않음(2026-12-07 속도 P4)
+    loadEvalMaterialItems(kind, false),
     loadStoredMatches(ids),
     ids.length ? supabase.from("eval_unit_settings").select("eval_unit_id, meta").eq("year", EVAL_YEAR).in("eval_unit_id", ids) : Promise.resolve({ data: [] as Array<{ eval_unit_id: string; meta: unknown }> }),
     supabase.from("eval_kind_settings").select("meta").eq("kind", kind).eq("year", EVAL_YEAR).maybeSingle(),
   ]);
+  timer.mark("data");
   const stateOf = new Map<string, DraftState>((drafts ?? []).map((d) => [d.eval_unit_id, draftStateOf({ confirmed_at: d.confirmed_at, has_spec: d.ver !== null, outline_status: d.outline_status })]));
   const priority = new Set((metas ?? []).filter((m) => typeof m.meta === "object" && m.meta !== null && (m.meta as { priority?: unknown }).priority === true).map((m) => m.eval_unit_id));
   const common = materials.items.filter((m) => m.scope === null).length;
@@ -87,6 +95,7 @@ export default async function EvalsPage({ searchParams }: { searchParams: Promis
   // 쪽 배정 합·한도는 초안 없이 앎 — 초안 어림과 【확인】만 늦게
   const pageSum = pageTotals(units.map((u) => u.pages), [], kindRow?.meta);
   const matchBase = (id: string) => `${here}?match=${encodeURIComponent(id)}`;
+  timer.done();
 
   return (
     <Screen

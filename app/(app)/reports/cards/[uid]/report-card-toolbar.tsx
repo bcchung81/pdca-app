@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { imagePendingChip } from "../../../materials/image-model.ts";
 import { BpToggle } from "../../../../../components/reports/section-draft-button";
 import { Tag } from "../../../../../components/ui/kit";
 import { FIT_TAG } from "../../../../../components/ui/status-tone.ts";
@@ -26,6 +28,7 @@ export function ReportToolbar({
   recountFail,
   broken,
   unit = false,
+  imagePending,
 }: {
   spec: ReportSectionSpec | null;
   draft: DraftRow | null;
@@ -41,6 +44,8 @@ export function ReportToolbar({
   broken?: boolean;
   /** 평가구분 지표 초안(「반영」 칩은 지표 파일·평가 기준 — components/reports/unit-words.ts). 글이면 범위 칩에 적을 공식 번호(예: 「2-5-1」) — 지표 이름은 머리에 있어 칩에 안 씀(좁은 폭 겹침) */
   unit?: boolean | string;
+  /** 확인 전 그림 판독 수치 수와 확인 전 파일의 첫 확인 페이지(2026-12-07 #13) — count가 0보다 크면 「그림 판독 · 확인 전 N」 칩, 없으면 예전 출력 그대로 */
+  imagePending?: { count: number; href: string | null };
 }) {
   const failTag = recountFail ? (
     <Tag tone="warnSolid" title={recountFailWarning(recountFail)}>
@@ -72,6 +77,16 @@ export function ReportToolbar({
     .filter(Boolean)
     .join("\n");
   const unitChip = unit ? unitUsedChip(spec.sources) : null;
+  const imgChip = imagePendingChip(imagePending);
+  // 주황 점선 견본(미리보기 k-img와 같은 점선 모양 — 색은 하드코딩 대신 warn 토큰) + 글
+  const imgTag = imgChip ? (
+    <Tag tone="warn" title={imgChip.title}>
+      <span aria-hidden className="mr-1 underline decoration-warn decoration-dashed decoration-[length:1.5px] underline-offset-2">
+        12
+      </span>
+      {imgChip.text}
+    </Tag>
+  ) : null;
   return (
     <>
       {/* 막힘 경고 칩은 맨 앞 — 칩이 많아 줄이 바뀌어도 첫 줄에 */}
@@ -91,6 +106,13 @@ export function ReportToolbar({
         <Tag tone="warn" title={`미리보기의 붉은 점선: ${unknown.join(", ")}`}>
           근거에 없는 숫자 {unknown.length}
         </Tag>
+      )}
+      {imgChip?.href ? (
+        <Link href={imgChip.href} className="no-underline">
+          {imgTag}
+        </Link>
+      ) : (
+        imgTag
       )}
       {/* 평가구분 지표는 지표 이름 대신 번호만(이름은 머리 h1) — 감싸기에 넘침 보호(min-w-0·truncate, 전체는 title). kit Tag는 다른 화면이 같이 써서 고치지 않음 */}
       {spec.mg && unit ? (

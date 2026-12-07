@@ -6,6 +6,7 @@
 import { compareUnitId } from "../cards/view.ts";
 import { EVAL_YEAR, type EvalKind } from "./kinds.ts";
 import { type PageFormat, PageFormatSchema, readPageFormat, volumeScale } from "./page-format.ts";
+import { readKindSettingsRow, readUnitSettingsRows } from "./request-reads.ts";
 
 /** 화면 입력 상한(DB는 1 MiB — 화면 maxLength는 이보다 작아야 함) */
 export const PAGES_MAX = 30;
@@ -495,33 +496,28 @@ export function mergeKindMeta(current: unknown, get: (name: string) => string): 
   return { ok: true, value: next };
 }
 
-// ── 읽기(사용자 권한, RLS가 거름) ────────────────────────────────────────────────────────────────
+// ── 읽기(사용자 권한, RLS가 거름 — 한 렌더 안에서는 같은 줄을 한 번만 읽음, lib/evals/request-reads.ts) ──────────────────
 
 /** 평가구분 설정 한 줄. 표가 없거나 읽을 수 없으면 null */
 export async function loadKindSettings(kind: EvalKind): Promise<KindSettingsView | null> {
   const { createClient } = await import("../supabase/server.ts");
   const supabase = await createClient();
-  const { data, error } = await supabase.from("eval_kind_settings").select("guide, page_format, meta, updated_by, updated_at").eq("kind", kind).eq("year", EVAL_YEAR).maybeSingle();
+  const { data, error } = await readKindSettingsRow(supabase, kind, EVAL_YEAR);
   if (error) {
     console.error("loadKindSettings", error.code ?? "", error.message);
     return null;
   }
-  return data ? toKindView(kind, data) : null;
+  return data ? toKindView(kind, data as KindSettingsDbRow) : null;
 }
 
 /** 그 평가구분의 쓰는 지표(active) 목록 — 순서는 sort, 같으면 지표 id */
 export async function loadUnitSettings(kind: EvalKind): Promise<UnitSettingsView[]> {
   const { createClient } = await import("../supabase/server.ts");
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("eval_unit_settings")
-    .select("eval_unit_id, pages, guide, evals, item_notes, meta, sort, updated_by, updated_at, unit:eval_units!inner(name, track)")
-    .eq("year", EVAL_YEAR)
-    .eq("active", true)
-    .eq("unit.track", kind);
+  const { data, error } = await readUnitSettingsRows(supabase, kind, EVAL_YEAR);
   if (error) {
     console.error("loadUnitSettings", error.code ?? "", error.message);
     return [];
   }
-  return (data ?? []).map((r) => toUnitView(r as UnitSettingsDbRow)).sort((a, b) => a.sort - b.sort || compareUnitId(a.id, b.id));
+  return ((data ?? []) as UnitSettingsDbRow[]).map((r) => toUnitView(r)).sort((a, b) => a.sort - b.sort || compareUnitId(a.id, b.id));
 }

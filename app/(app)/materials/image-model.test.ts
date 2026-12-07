@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readTextHash } from "../../../lib/ai/image-reads.ts";
-import { imageChipLabel, imagePendingText, isImageCheckAction, isImageKey, isImageTable, isMaterialId, numberParts, parseMaterialIds, wholeFileMime } from "./image-model.ts";
+import { emptyImageNote, imageChipLabel, imagePendingChip, imagePendingText, isImageCheckAction, isImageKey, isImageTable, isMaterialId, numberParts, parseMaterialIds, wholeFileMime } from "./image-model.ts";
 import { imageStatus, segmentState } from "./image-status.ts";
 
 const K1 = "0123456789abcdef";
@@ -61,4 +61,18 @@ test("상태 라우트 ids: 꼴이 맞는 것만·중복 없이·50개까지", (
   assert.deepEqual(parseMaterialIds(`${id(1)},x,${id(1)},${id(2)}`), [id(1), id(2)]);
   assert.equal(parseMaterialIds(Array.from({ length: 60 }, (_, i) => id(i)).join(",")).length, 50);
   assert.deepEqual(parseMaterialIds(null), []);
+});
+
+test("확인 페이지 빈 상태: 아직 안 읽음(판 낮음·보류)·읽지 못함(사유)·판독할 그림 없음을 가름", () => {
+  assert.equal(emptyImageNote("stale", null).title, "아직 읽지 않음");
+  assert.deepEqual(emptyImageNote("failed", " 암호 걸린 파일 "), { title: "읽지 못함", body: "사유: 암호 걸린 파일" });
+  assert.equal(emptyImageNote("failed", null).body, "사유: 남은 사유 없음");
+  assert.equal(emptyImageNote("ready", null).title, "판독할 그림 없음");
+});
+
+test("도구줄 확인 전 칩: 값이 없거나 0이면 null(예전 출력 그대로), 있으면 글·title·링크", () => {
+  assert.equal(imagePendingChip(undefined), null);
+  assert.equal(imagePendingChip({ count: 0, href: "/materials/check?x" }), null);
+  assert.deepEqual(imagePendingChip({ count: 3, href: null }), { text: "그림 판독 · 확인 전 3", title: "미리보기의 주황 점선: 그림에서 읽은 수치 — 원본 그림과 대조해 확인", href: null });
+  assert.equal(imagePendingChip({ count: 1, href: "/materials/check?table=card_materials&id=a" })?.href, "/materials/check?table=card_materials&id=a");
 });

@@ -14,14 +14,13 @@ import { type EstChange, type UnitEstimate, estimateUnit } from "../../../lib/ev
 import { type EvalKind, evalKindOfUnit } from "../../../lib/evals/kinds.ts";
 import type { EvFile } from "../../../lib/evals/known.ts";
 import type { EvalLedgerRow } from "../../../lib/evals/match.ts";
+import { readCardLedgers, readKindSettingsRow, readUnitSettingsRows } from "../../../lib/evals/request-reads.ts";
 import { type EvScope, inScope, scopeOfRow, unitIdFor } from "../../../lib/evals/scope.ts";
 import { type KindSettingsDbRow, type KindSettingsView, type UnitSettingsDbRow, type UnitSettingsView, toKindView, toUnitView } from "../../../lib/evals/settings.ts";
 import { type EvalMatchRow, confirmedLedgers } from "../../../lib/evals/unit-card.ts";
 import { isoDay } from "../../../lib/format.ts";
 import { type Composition, readComposition } from "../../../lib/reports/composition.ts";
 
-const UNIT_COLS = "eval_unit_id, pages, guide, evals, item_notes, findings, meta, sort, active, updated_by, updated_at, unit:eval_units!inner(name, track)";
-const KIND_COLS = "guide, page_format, meta, updated_by, updated_at";
 const FILE_COLS = "id, file_name, parse_status, parsed_chars, eval_unit_id, unit_ids, eval_no, doc_type, is_evidence, scanned, ai_excluded";
 /** 가정 변경 add의 자료 id(실제 id는 uuid라 겹치지 않음) */
 const NEW_ID = "__new__";
@@ -81,9 +80,10 @@ const isRead = (r: FileRow) => r.parse_status === "parsed" && r.parsed_chars != 
  * also = 범위와 관계없이 글을 읽을 파일 id(가정 변경 set의 파일 — 범위를 옮겨 셀 지표에 새로 들어올 수 있음). 같은 평가구분 지표 설정은 늘 전부(절 나누기 대조)
  */
 export async function readKindInputs(supabase: SupabaseClient, kind: EvalKind, year: number, target?: (active: readonly string[], mats: readonly EstMat[]) => readonly string[], also: readonly string[] = []): Promise<KindInputs | null> {
+  // 설정 줄·원장은 화면 한 렌더에 한 번(lib/evals/request-reads.ts — 지표 설정은 그 평가구분 것만 읽고 아래에서도 거름)
   const [units, kindRes, files] = await Promise.all([
-    supabase.from("eval_unit_settings").select(UNIT_COLS).eq("year", year).eq("active", true),
-    supabase.from("eval_kind_settings").select(KIND_COLS).eq("kind", kind).eq("year", year).maybeSingle(),
+    readUnitSettingsRows(supabase, kind, year),
+    readKindSettingsRow(supabase, kind, year),
     supabase.from("eval_materials").select(FILE_COLS).eq("kind", kind).eq("year", year).order("created_at"),
   ]);
   const failed = units.error ?? kindRes.error ?? files.error;
@@ -116,7 +116,7 @@ export async function readKindInputs(supabase: SupabaseClient, kind: EvalKind, y
   const matches = new Map<string, EvalMatchRow[]>();
   for (const m of (matchRes.data ?? []) as Array<EvalMatchRow & { eval_unit_id: string }>) matches.set(m.eval_unit_id, [...(matches.get(m.eval_unit_id) ?? []), m]);
   const confirmed = [...new Set([...matches.values()].flat().filter((m) => m.status === "confirmed").map((m) => m.card_id))];
-  const led = confirmed.length ? await supabase.rpc("eval_card_ledgers", { p_ids: confirmed }) : { data: [], error: null };
+  const led = confirmed.length ? await readCardLedgers(supabase, confirmed) : { data: [], error: null };
   if (led.error) {
     console.error("readKindInputs eval_card_ledgers", led.error.message);
     return null;
@@ -132,7 +132,7 @@ export async function readKindInputs(supabase: SupabaseClient, kind: EvalKind, y
     today: isoDay(),
     units: rows.map((r) => ({ view: toUnitView(r), findings: r.findings })),
     kindView: kindRes.data ? toKindView(kind, kindRes.data as KindSettingsDbRow) : null,
-    kindFindings: (kindRes.data?.meta as { findings?: unknown } | null)?.findings,
+    kindFindings: ((kindRes.data as KindSettingsDbRow | null)?.meta as { findings?: unknown } | null)?.findings,
     mats: fileRows.map((r) => toMat(r, isRead(r) ? (texts.get(String(r.id)) ?? null) : null)),
     matches,
     ledgerRows: (led.data ?? []) as EvalLedgerRow[],

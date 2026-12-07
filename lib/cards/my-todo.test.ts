@@ -41,7 +41,7 @@ test("모두 시작 전: 과제번호 순 첫 과제 「실적 반영하기」, 
   assert.deepEqual(
     t.steps.map((s) => [s.key, s.tone, s.label, s.state]),
     [
-      ["reflect", "idle", "10월 실적 반영", "3개 중 0개"],
+      ["reflect", "idle", "10월 실적 반영", "0개 반영 · 3개 남음"],
       ["submit", "idle", "작성본 확정", "반영한 뒤 · 확정(원장 반영)"],
     ],
   );
@@ -90,7 +90,7 @@ test("할 일 없음: 주 행동 없음(모두 시작함·점검 모두 확인·
   assert.deepEqual(
     t.steps.map((s) => [s.key, s.tone, s.state]),
     [
-      ["reflect", "done", "3개 중 3개"],
+      ["reflect", "done", "3개 모두 반영"],
       ["submit", "done", "모두 확정"],
       ["inspect", "done", "모두 확인함"],
       ["draft", "done", "과제별 초안 모두 있음"],
@@ -112,7 +112,7 @@ test("숫자: 작성 중·돌려받음·제출·확정이 섞이면 반영 m은 
       ]),
     }),
   );
-  assert.equal(stepOf(t, "reflect")?.state, "5개 중 4개");
+  assert.equal(stepOf(t, "reflect")?.state, "4개 반영 · 1개 남음");
   assert.equal(stepOf(t, "reflect")?.tone, "doing");
   assert.deepEqual(stepOf(t, "submit"), { key: "submit", tone: "handoff", label: "작성본 확정", state: "1건 · 성과관리팀 확인 대기", now: false });
   assert.equal(stepOf(t, "returned")?.state, "1건 보완 필요");
@@ -141,10 +141,10 @@ test("받은 점검이 없으면 점검 단계 없음, 다른 트랙 과제의 �
   assert.equal(stepOf(mg, "inspect")?.state, "받은 1건 중 1건 확인 필요");
 });
 
-test("과제가 없으면 반영 단계는 0개 중 0개이고 주 행동 없음", () => {
+test("과제가 없으면 반영 단계는 「과제 없음」이고 주 행동 없음", () => {
   const t = myTodo(input({ rows: [] }));
   assert.equal(t.action, null);
-  assert.equal(stepOf(t, "reflect")?.state, "0개 중 0개");
+  assert.equal(stepOf(t, "reflect")?.state, "과제 없음");
 });
 
 test("우선순위 5: 모두 시작했고 작성 중(아직 확정 안 함)만 남으면 첫 과제 「이어서 작성」, 작성본 확정 단계가 지금", () => {

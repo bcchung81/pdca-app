@@ -11,3 +11,12 @@ test("isPreviewUrl: /my·/my/…·/cards/<uid>·/reports/cards/<uid>·/reports/<
     assert.equal(isPreviewUrl(u), false, String(u));
   }
 });
+
+test("과제별 초안: team 없이 와도 from이 부서 화면 보기 주소면 부서 화면 보기(2026-12-07 — 옆 창 링크 방어와 같은 규칙)", () => {
+  assert.equal(isPreviewUrl("/reports/cards/abc?from=%2Fmy%3Fteam%3D5"), true);
+  assert.equal(isPreviewUrl("/reports/cards/abc?from=%2Fmy%2Freport%3Fteam%3D5%26peek%3Dx"), true);
+  assert.equal(isPreviewUrl("/reports/cards/abc?from=%2Fmy"), false, "team 없는 from은 아님");
+  assert.equal(isPreviewUrl("/reports/cards/abc?from=%2Freports%2Fcards"), false);
+  assert.equal(isPreviewUrl("/cards/abc?from=%2Fmy%3Fteam%3D5"), false, "과제별 초안 밖은 예전 규칙 그대로");
+  assert.equal(isPreviewUrl("/reports/cards/abc"), false);
+});

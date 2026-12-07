@@ -21,8 +21,10 @@ function tableTail(rest: string[]): string {
   const out: string[] = [];
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === "table" && rest[i + 1] === "rows") {
-      out.push(`표 ${Number(rest[i + 2]) + 1}행 ${Number(rest[i + 3]) + 1}칸`);
-      i += 3;
+      // 행 단위 경로(…table.rows.3 — 칸 번호 없음)는 「표 4행」만(예전에는 「NaN칸」)
+      const col = /^\d+$/.test(rest[i + 3] ?? "") ? ` ${Number(rest[i + 3]) + 1}칸` : "";
+      out.push(`표 ${Number(rest[i + 2]) + 1}행${col}`);
+      i += col ? 3 : 2;
     } else if (rest[i] === "lines" && /^\d+$/.test(rest[i + 1] ?? "")) {
       if (i + 2 >= rest.length) out.push(nth(Number(rest[i + 1])));
       i += 1;

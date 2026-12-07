@@ -679,3 +679,13 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `lib/reports/draft-thread.test.ts`(덧붙임)·`app/(app)/reports/cards/[uid]/derive-thread.test.ts` | 평가내용별 「실적 자료 올리기」·「그림 수치 확인」 묶음(값이 없으면 예전 출력 그대로), 집필 뒤에도 구성안 자료 필요가 남음 |
 | `lib/evals/changed.test.ts`(덧붙임) | 「집필 뒤 올린 파일」 줄 |
 | `lib/evals/overview.test.ts`(덧붙임)·`lib/evals/match.test.ts`·`app/(app)/evals/settings/match-model.test.ts` | 목록 지표별 분량 칸 = 작업대 분량 칩 판정, 목록 쪽수 한 줄, 사업명 빈 슬롯은 평가내용 제목으로 추천 |
+
+## 사용자 화면 최적화(2026-12-07 밤)가 더한 시험
+
+| 시험 | 막는 회귀 |
+|---|---|
+| `lib/ops/page-timing.test.ts` | 큰 화면 단계 시간 로그가 한 줄 JSON(`kind: page_timing`)이고 경로의 식별자(uid·지표 id)·쿼리를 남기지 않음, done 뒤 끝난 단계는 late 줄 |
+| `lib/evals/request-reads.test.ts` | 작업대 한 렌더에 원장 rpc 1·평가구분 설정 1·지표 설정 2회(예전 4·5·5), 요청 저장소 유무와 관계없이 같은 결과, 렌더 밖(서버 액션)은 부를 때마다 읽음 |
+| `lib/cards/report-href.test.ts`·`lib/auth/preview-url.test.ts`(덧붙임) | 부서 화면 보기의 카드 옆 창 「경평 초안」 링크가 team을 이음, 과제별 초안은 team 없이도 from이 부서 화면 보기 주소면 부서 화면 보기(서버 쓰기 거절) |
+| `lib/cards/path-label.test.ts` | 칸 번호 없는 행 경로가 「표 N행 NaN칸」으로 깨지지 않음 |
+| `app/(app)/materials/image-model.test.ts`(덧붙임)·`lib/cards/my-todo.test.ts`(바뀐 기대) | 확인 페이지 빈 상태 셋(아직 읽지 않음·읽지 못함·판독할 그림 없음)·확인 전 칩 판정, 「M개 반영 · K개 남음」 |

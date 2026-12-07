@@ -46,6 +46,8 @@ const CARD_PAD_PHONE_PX = 16;
 const CARD_NOTES_PX = 300 + 20;
 const CARD_ZOOM_KEY = "card-zoom";
 const CARD_FIT_ZOOM = { min: 0.6, max: 1.1 } as const;
+/** 휴대폰 폭(md 미만) 맞춤 범위 — 아래 한도를 낮춰 늘 남는 폭에 맞춤(2026-12-07 #10, 0.6배로는 390px에서 원본 폭이 넘쳐 오른쪽이 잘렸음). 위 한도는 같음 */
+const CARD_FIT_ZOOM_PHONE = { min: 0.3, max: 1.1 } as const;
 const CARD_HAND_ZOOM = { min: 0.6, max: 1.1, step: 0.1 } as const;
 
 const BULLET = /^([∙•▪◦●■\-–－※*→⇒☞▶▷➜➛⇨✔✓·‧･・]\s*)/;
@@ -361,14 +363,14 @@ export function CardEditor(props: {
   // 카드 배율 한도 1.1(2026-09-28 실측): 1.2배부터 크롬의 소수 픽셀 반올림으로 흘려 그린 문단(AX 붙임 등)의 줄이 원본보다 한 줄 늘어남
   // (카드 1-가 193문단 — 0.8~1.1배 0개, 1.2배 2개, 1.25배 12개). 원본 줄 배치가 그대로여야 하므로 맞춤·손 조정 모두 1.1까지만
   // 좁은 폭(64rem 미만 — 오른쪽 패널이 시트라 카드가 전체 폭)은 손으로 고른 배율을 따로 기억(데스크톱 배율이 휴대폰에 넘어가지 않게).
-  // 배율 한도(0.6~1.1)는 그대로 — 휴대폰(390px)에서는 0.6배로도 원본 폭(약 680px)이 조금 넘쳐 상자 안 가로 스크롤(원본 배치는 다시 그리지 않음)
+  // 배율 한도(0.6~1.1)는 그대로, 휴대폰(md 미만)만 맞춤 아래 한도를 0.3으로(CARD_FIT_ZOOM_PHONE — 390px에서 원본 폭 약 680px도 폭에 맞음, 2026-12-07)
   const narrow = useMedia(NARROW_QUERY);
   const { scrollRef, zoom, hand, setZoom, handRange } = useFitZoom({
     // 휴대폰 폭은 확대 단추가 없어 늘 폭 맞춤(아무도 쓰지 않는 열쇠 — 태블릿에서 고른 배율이 넘어오지 않게)
     storageKey: phone ? `${CARD_ZOOM_KEY}-phone` : narrow ? `${CARD_ZOOM_KEY}-narrow` : CARD_ZOOM_KEY,
     measureRef: docRef,
     reservePx: (phone ? CARD_PAD_PHONE_PX : CARD_PAD_PX) + (wide ? CARD_NOTES_PX : 0),
-    fitRange: CARD_FIT_ZOOM,
+    fitRange: phone ? CARD_FIT_ZOOM_PHONE : CARD_FIT_ZOOM,
     handRange: CARD_HAND_ZOOM,
     paused: props.zoomPaused,
   });

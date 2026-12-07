@@ -159,7 +159,7 @@ test("threadStatus: 머리 한 줄", () => {
   assert.equal(threadStatus({ ...base, hasOutline: true, approved: true }), "구성안 승인 · 집필 전");
   assert.equal(threadStatus({ ...base, hasOutline: true, approved: true, hasDraft: true, todo: 4 }), "초안 있음 · 채울 자료 4");
   assert.equal(threadStatus({ ...base, hasOutline: true, hasDraft: true }), "초안 있음 · 새 구성안 확인 전");
-  assert.equal(threadStatus({ ...base, hasDraft: true, stale: true }), "원장이 바뀜 · 다시 쓰기 권장");
+  assert.equal(threadStatus({ ...base, hasDraft: true, stale: true }), "원장이 바뀜 · 다시 만들기 권장");
   assert.equal(threadStatus({ ...base, hasDraft: true, locked: true }), "확정한 보고서 · 읽기만");
 });
 

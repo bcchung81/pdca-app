@@ -15,6 +15,7 @@ import { withImageChecks } from "../ai/material-text.ts";
 import { runPool } from "../ai/pool.ts";
 import { isMgmtCard } from "../cards/mgmt-card.ts";
 import { type EvalKind, evalKindOfUnit } from "../evals/kinds.ts";
+import { readCardLedgers, readKindSettingsRow, readUnitSettingsRow } from "../evals/request-reads.ts";
 import { scopeOfRow, unitIdFor } from "../evals/scope.ts";
 import { type KindSettingsDbRow, type KindSettingsView, type UnitSettingsDbRow, type UnitSettingsView, toKindView, toUnitView } from "../evals/settings.ts";
 import { isoDay } from "../format.ts";
@@ -298,8 +299,6 @@ export interface UnitRecountInputs {
 /** 만들 때와 같은 순수 조립: 재료 → 숫자 근거 글(known — 집필 점검에 넘긴 것과 같은 글)·엔진이 받은 카드 JSON */
 export type UnitKnownBuild = (x: UnitRecountInputs) => { known: string; card: unknown };
 
-const UNIT_SETTINGS_COLS = "eval_unit_id, pages, guide, evals, item_notes, meta, sort, updated_by, updated_at, unit:eval_units!inner(name, track)";
-
 interface EvalFileRow {
   id: string;
   file_name: string;
@@ -330,18 +329,18 @@ function must<T>(r: { data: T | null; error: { message: string } | null }, what:
   return r.data;
 }
 
-/** 지표 초안 근거 목록이 가리키는 재료 읽기(사용자 권한 — RLS·DB 함수가 거름). 오류면 던짐 */
+/** 지표 초안 근거 목록이 가리키는 재료 읽기(사용자 권한 — RLS·DB 함수가 거름, 설정 줄·원장은 화면 한 렌더에 한 번 — lib/evals/request-reads.ts). 오류면 던짐 */
 export async function loadUnitRecountInputs(supabase: SupabaseClient, unitId: string, spec: ReportSectionSpec, year: number): Promise<UnitRecountInputs> {
   const evalKind = evalKindOfUnit(unitId);
   if (!evalKind) throw new Error("평가구분 지표가 아님");
   const src = evSourceIds(spec);
   const [unitRow, kindRow, fileRows, ledgerRows] = await Promise.all([
-    supabase.from("eval_unit_settings").select(UNIT_SETTINGS_COLS).eq("eval_unit_id", unitId).eq("year", year).maybeSingle().then((r) => must(r, "지표 설정")),
-    supabase.from("eval_kind_settings").select("guide, page_format, meta, updated_by, updated_at").eq("kind", evalKind).eq("year", year).maybeSingle().then((r) => must(r, "평가구분 설정")),
+    readUnitSettingsRow(supabase, unitId, year).then((r) => must(r, "지표 설정")),
+    readKindSettingsRow(supabase, evalKind, year).then((r) => must(r, "평가구분 설정")),
     src.files.length
       ? supabase.from("eval_materials").select("id, file_name, parsed_text, parse_status, image_reads, doc_type, is_evidence, scanned, eval_unit_id, unit_ids").eq("kind", evalKind).eq("year", year).in("id", src.files).then((r) => must(r, "자료 파일"))
       : Promise.resolve([]),
-    src.cards.length ? supabase.rpc("eval_card_ledgers", { p_ids: src.cards.map((c) => c.id) }).then((r) => must(r, "매칭 원장")) : Promise.resolve([]),
+    src.cards.length ? readCardLedgers(supabase, src.cards.map((c) => c.id)).then((r) => must(r, "매칭 원장")) : Promise.resolve([]),
   ]);
   const fileOf = new Map(((fileRows ?? []) as EvalFileRow[]).map((r) => [String(r.id), r]));
   const files = src.files.flatMap((id): UnitRecountFile[] => {

@@ -29,6 +29,7 @@ import { type EvFile, type EvKnown, evYearSources } from "../../../lib/evals/kno
 import { evAssemble, fileStamp } from "../../../lib/evals/assemble.ts";
 import type { EvalLedgerRow } from "../../../lib/evals/match.ts";
 import type { PageFormat } from "../../../lib/evals/page-format.ts";
+import { readCardLedgers, readKindSettingsRow, readUnitSettingsRow } from "../../../lib/evals/request-reads.ts";
 import { ledgerTargetDoneWarnings, otherItemNumberWarnings, planDoneWarnings } from "../../../lib/evals/plan-check.ts";
 import { type KindSettingsDbRow, type UnitSettingsDbRow, type UnitSettingsView, readEvalItems, toKindView, toUnitView } from "../../../lib/evals/settings.ts";
 import { subjectOf, unitModePattern, unitMode } from "../../../lib/evals/subject.ts";
@@ -162,11 +163,11 @@ export async function loadEvSiblings(supabase: SupabaseClient, kind: EvalKind, y
   return ((data ?? []) as UnitRow[]).filter((r) => evalKindOfUnit(r.eval_unit_id) === kind).map(toUnitView);
 }
 
-/** 확정 매칭 원장(rpc eval_card_ledgers — 확정 id만 넘김) + 읽지 못한 확정 과제 id */
+/** 확정 매칭 원장(rpc eval_card_ledgers — 확정 id만 넘김, 화면 한 렌더에서는 한 번 — lib/evals/request-reads.ts) + 읽지 못한 확정 과제 id */
 async function confirmedOf(supabase: SupabaseClient, matches: EvalMatchRow[]): Promise<{ ok: true; ledgers: EvLedger[]; missing: string[] } | { ok: false }> {
   const ids = [...new Set(matches.filter((m) => m.status === "confirmed").map((m) => m.card_id))];
   if (!ids.length) return { ok: true, ledgers: [], missing: [] };
-  const { data, error } = await supabase.rpc("eval_card_ledgers", { p_ids: ids });
+  const { data, error } = await readCardLedgers(supabase, ids);
   if (error) {
     console.error("eval_card_ledgers", error.message);
     return { ok: false };
@@ -476,8 +477,9 @@ export async function loadUnitChanges(supabase: SupabaseClient, unitId: string, 
     const [{ data: fileRows }, { data: matchRows }, { data: unitRow }, { data: kindRow }] = await Promise.all([
       files.length ? supabase.from("eval_materials").select("id, file_name, parser_version, parsed_chars, ai_excluded, eval_unit_id, unit_ids").in("id", files) : Promise.resolve({ data: [] }),
       supabase.from("eval_unit_cards").select("card_id, eval_no, status").eq("eval_unit_id", unitId).eq("year", year),
-      supabase.from("eval_unit_settings").select("pages, guide, evals").eq("eval_unit_id", unitId).eq("year", year).maybeSingle(),
-      supabase.from("eval_kind_settings").select("guide").eq("kind", evalKind).eq("year", year).maybeSingle(),
+      // 설정 줄은 화면 한 렌더에 한 번(lib/evals/request-reads.ts — 칸은 pages·guide·evals·평가구분 guide만 씀)
+      readUnitSettingsRow(supabase, unitId, year).then((r) => ({ data: r.data as { pages?: number | string | null; guide?: string | null; evals?: unknown } | null })),
+      readKindSettingsRow(supabase, evalKind, year).then((r) => ({ data: r.data as { guide?: string | null } | null })),
     ]);
     const conf = await confirmedOf(supabase, (matchRows ?? []) as EvalMatchRow[]);
     if (!conf.ok) return [];

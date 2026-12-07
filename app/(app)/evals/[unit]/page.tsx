@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 import { FilesPeek } from "../../../../components/evals/files-peek";
 import { GuideView } from "../../../../components/evals/guide-view";
 import { MatchPeek } from "../../../../components/evals/match-peek";
@@ -21,6 +22,7 @@ import { confirmedLedgers, evCardJson } from "../../../../lib/evals/unit-card.ts
 import { GUIDE_MAX, PAGES_MAX, TITLE_MAX, loadKindSettings, loadUnitSettings } from "../../../../lib/evals/settings.ts";
 import { unitKey } from "../../../../lib/evals/subject.ts";
 import { fmtDateTime } from "../../../../lib/format.ts";
+import { pageTimer } from "../../../../lib/ops/page-timing.ts";
 import { returnTarget, safeReturn, withReturn } from "../../../../lib/nav/return-to.ts";
 import { blockShapeCode, shapeMenu, shapeRules } from "../../../../lib/reports/block-shape.ts";
 import { planMatch, readComposition } from "../../../../lib/reports/composition.ts";
@@ -62,6 +64,8 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const kind = evalKindOfUnit(unitId);
   if (!kind) notFound();
   const from = safeReturn(sp.from);
+  // 단계 시간 한 줄 로그(lib/ops/page-timing.ts — 2026-12-07 속도 P0): gate·data·ledgers·recount·lens·changed·image, 재료 크기는 estimate(늦으면 late 줄)
+  const timer = pageTimer("/evals/[unit]");
   const me = await requireUser(`/evals/${unitId}`);
   if (!(await requireEvalReader(kind))) {
     return (
@@ -71,11 +75,17 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
     );
   }
   const canManage = (await requireEvalManager(kind)) !== null;
+  timer.mark("gate");
   const supabase = await createClient();
+  const peek = unitPeekOf(sp);
+  // 재료 크기·재료 목록의 글자 수 = 실제 요청을 만드는 함수로 센 값(확정 과제 원장·절 나누기·표 평탄화 포함). 못 읽으면 estimate null(저장된 글자 수)
+  // 첫 그림은 기다리지 않음(2026-12-07 속도 P5): 처음부터 겹쳐 시작하고, 이 값을 그리는 옆 창(자료·과제 매칭)이 열렸을 때만 기다림 — 도구줄 「재료 크기」 칩은 Suspense로 늦게
+  const estimates = timer.wrap("estimate", loadKindEstimates(supabase, kind, EVAL_YEAR, undefined, [unitId]));
   const [units, kindView, materials, draft, edits, storedAll] = await Promise.all([
     loadUnitSettings(kind),
     loadKindSettings(kind),
-    loadEvalMaterialItems(kind),
+    // 서명 주소(내려받기 링크)는 근거 자료 창이 쓰는 이 지표 범위·공통 파일만 — 자료 창(모든 지표 파일 목록)이 열렸을 때만 전부(2026-12-07 속도 P4)
+    loadEvalMaterialItems(kind, peek === "files" ? true : (s) => inScope(s, unitId)),
     loadUnitDraft(supabase, unitId, EVAL_YEAR),
     loadUnitEdits(supabase, unitId, EVAL_YEAR),
     loadStoredMatches([unitId]),
@@ -83,6 +93,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const unit = units.find((u) => u.id === unitId);
   if (!unit) notFound();
   const fmt = kindView?.pageFormat ?? null;
+  timer.mark("data");
 
   // 확정 매칭 원장(금기 4 — 원장 JSON만): 머리 「과제 매칭 N」·재료 크기·PDCA 뼈대·올해 실적 결손에 씀
   const matches = storedAll[unitId] ?? [];
@@ -90,6 +101,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const ledgerRows = await loadMatchedLedgers(supabase, matches);
   const ledgers = confirmedLedgers(matchRows, ledgerRows);
   const cardJson = evCardJson(unit, ledgers);
+  timer.mark("ledgers");
 
   const { spec, issue: brokenSpec } = readDraftSpec(draft?.spec);
   const confirmed = Boolean(draft?.confirmed_at);
@@ -101,14 +113,15 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const uploads = inScopeItems.map((m) => ({ id: m.id, name: m.fileName, createdAt: m.createdAt, evidence: m.evidenceEffective }));
   // 없는 숫자 다시 세기: 저장 경로와 같은 근거(근거 목록이 가리키는 자료·원장 + 만들 때와 같은 조립) — 던지지 않고 실패하면 막힘
   // 집필 뒤 재료가 바뀜 알림은 lib/evals/changed.ts(참고 등급 — 글은 안 바꿈, 못 읽으면 빈 목록)
-  const [recount, lens, changed, estimates] = await Promise.all([
-    spec ? loadUnitBuild(supabase, spec).then((build) => recountUnitStored(supabase, unitId, spec, EVAL_YEAR, stored, build)) : Promise.resolve(brokenSpec ? recountFailed(stored, brokenSpec) : null),
-    loadUnitLens(supabase, unit, kind, EVAL_YEAR),
-    loadUnitChanges(supabase, unitId, spec, EVAL_YEAR, { uploads, draftAt }),
-    // 재료 크기·재료 목록의 글자 수 = 실제 요청을 만드는 함수로 센 값(확정 과제 원장·절 나누기·표 평탄화 포함). 못 읽으면 estimate null(저장된 글자 수)
-    loadKindEstimates(supabase, kind, EVAL_YEAR, undefined, [unitId]),
+  // 그림 수치 확인(2026-12-07 그림 판독): 이 초안 근거 자료 중 판독 확인 전이 있는 파일 — spec만 있으면 되므로 같은 묶음에서 병렬(속도 P1)
+  const [recount, lens, changed, imageFiles] = await Promise.all([
+    timer.wrap("recount", spec ? loadUnitBuild(supabase, spec).then((build) => recountUnitStored(supabase, unitId, spec, EVAL_YEAR, stored, build)) : Promise.resolve(brokenSpec ? recountFailed(stored, brokenSpec) : null)),
+    timer.wrap("lens", loadUnitLens(supabase, unit, kind, EVAL_YEAR)),
+    timer.wrap("changed", loadUnitChanges(supabase, unitId, spec, EVAL_YEAR, { uploads, draftAt })),
+    timer.wrap("image", spec ? loadImagePending(supabase, [{ table: "eval_materials", ids: evSourceIds(spec).files }]) : Promise.resolve([])),
   ]);
-  const est = estimates.before.find((e) => e.unitId === unitId) ?? null;
+  // 재료 크기를 그리는 옆 창이 열렸을 때만 기다림(닫혀 있으면 근거 자료 글자 수는 저장된 글자 수 — sourceFilesOfUnit의 est null 대체)
+  const est = peek === "files" || peek === "match" ? ((await estimates).before.find((e) => e.unitId === unitId) ?? null) : null;
   const warnings: string[] = recount?.warnings ?? stored.warnings;
   const unknown: string[] = recount?.unknown ?? [];
 
@@ -118,7 +131,6 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const outline = outlineDataOf(composition, draft, spec, outlineModule, cardJson);
   const key = unitKey(unitId);
   const hrefs = unitPeekHrefs(unitId, from);
-  const peek = unitPeekOf(sp);
   // 올릴 자료(2026-12-07 결정 3 — lib/evals/upload-needs.ts): 구성안 자료 필요(coverage·구성안 경고 원문)·【확인】·범위 안 파일·실적 기간·확정 매칭
   const period = kindView?.fields.find((f) => f.key === "period");
   const need = uploadNeeds({
@@ -133,12 +145,11 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
     matched: ledgers.length,
     draftAt,
   });
-  // 그림 수치 확인(2026-12-07 그림 판독): 이 초안 근거 자료 중 판독 확인 전이 있는 파일
-  const imageFiles = spec ? await loadImagePending(supabase, [{ table: "eval_materials", ids: evSourceIds(spec).files }]) : [];
+  const imageChecks = imageCheckTodos(imageFiles, withReturn(`/evals/${encodeURIComponent(unitId)}`, from));
   const baseThread = threadOf({
     uid: key, composition, outline, draft, spec, stale: false, edits, needs, warnings, comments: [], year: EVAL_YEAR, locked: false, staff: true, deptView: false, teamQs: "", report: null,
     unitNeeds: unitNeedsOf(need, (n) => `${hrefs.files}#${needAnchor(n)}`),
-    imageChecks: imageCheckTodos(imageFiles, withReturn(`/evals/${encodeURIComponent(unitId)}`, from)),
+    imageChecks,
   });
   const thread = confirmed ? { ...baseThread, status: CONFIRMED_NOTE } : baseThread;
 
@@ -148,13 +159,13 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const fileUnits = units.map(fileAreaUnitOf);
   const fileUnit = fileAreaUnitOf(unit);
   const heads = unitHeadButtons({ hrefs, peek, matched: ledgers.length, files: inScopeItems.length });
-  const meterPct = est ? Math.round(est.ratio * 100) : 0;
 
   // 앞뒤 지표(‹ ›): 같은 평가구분 안 설정 순서
   const at = units.findIndex((u) => u.id === unitId);
   const sib = (u: (typeof units)[number] | undefined) => (u ? { href: withReturn(`/evals/${encodeURIComponent(u.id)}`, from), taskNo: u.officialNo ?? u.id, title: u.name } : null);
   const back = returnTarget(sp.from, "/evals");
   const version = spec && spec.version === 3 && spec.blocks?.length && draft?.updated_at ? String(draft.updated_at) : null;
+  timer.done();
 
   return (
     <div className="flex min-h-0 min-w-0 grow">
@@ -180,7 +191,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
         toolbar={
           <>
             <ReportFontNotice />
-            <ReportToolbar spec={spec} draft={draft} composition={composition} stale={false} unknown={unknown} bizStale={null} recountFail={recount?.failed ?? null} broken={Boolean(brokenSpec)} unit={label} />
+            <ReportToolbar spec={spec} draft={draft} composition={composition} stale={false} unknown={unknown} bizStale={null} recountFail={recount?.failed ?? null} imagePending={{ count: recount?.imagePending?.length ?? 0, href: imageChecks[0]?.href ?? null }} broken={Boolean(brokenSpec)} unit={label} />
             {volume && (
               <Tag tone={volume.off ? "warn" : "muted"} title={volume.title}>
                 {volume.text}
@@ -191,11 +202,9 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
                 집필 뒤 재료가 바뀜 {changed.length}
               </PeekChip>
             )}
-            {est && est.level !== "ok" && (
-              <PeekChip href={hrefs.files} title={est.level === "over" ? "재료가 요청 입력 상한을 넘어 이대로는 구성안·집필을 멈춥니다 — 눌러서 자료 창에서 범위를 줄이거나 큰 파일을 빼고, 확정 과제를 줄여 주세요" : "재료 크기가 상한의 80%를 넘었습니다 — 눌러서 자료 창 열기"}>
-                재료 크기 {meterPct}%
-              </PeekChip>
-            )}
+            <Suspense fallback={null}>
+              <SizeChip estimates={estimates} unitId={unitId} href={hrefs.files} />
+            </Suspense>
             {confirmed && (
               <Tag tone="solid" title={draft?.confirmed_at ? `확정 ${fmtDateTime(draft.confirmed_at)}` : undefined}>
                 확정
@@ -248,5 +257,16 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
       )}
       {peek === "files" && <FilesPeek kind={kind} label={label} unit={fileUnit} units={fileUnits} items={materials.items} estimate={est} changed={changed} canEdit={ui.canWrite} note={ui.note} closeHref={hrefs.close} needs={need} filesHref={hrefs.files} preset={readNeedPreset(sp.need)} />}
     </div>
+  );
+}
+
+/** 도구줄 「재료 크기 N%」 칩(80% 넘을 때만) — 재료 크기 약속을 Suspense 안에서 기다려 늦게 그림(2026-12-07 속도 P5, 문구·값은 예전 그대로) */
+async function SizeChip({ estimates, unitId, href }: { estimates: ReturnType<typeof loadKindEstimates>; unitId: string; href: string }) {
+  const est = (await estimates).before.find((e) => e.unitId === unitId) ?? null;
+  if (!est || est.level === "ok") return null;
+  return (
+    <PeekChip href={href} title={est.level === "over" ? "재료가 요청 입력 상한을 넘어 이대로는 구성안·집필을 멈춥니다 — 눌러서 자료 창에서 범위를 줄이거나 큰 파일을 빼고, 확정 과제를 줄여 주세요" : "재료 크기가 상한의 80%를 넘었습니다 — 눌러서 자료 창 열기"}>
+      재료 크기 {Math.round(est.ratio * 100)}%
+    </PeekChip>
   );
 }

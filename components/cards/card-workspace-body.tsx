@@ -5,7 +5,7 @@ import { saveDraft } from "../../app/(app)/my/actions";
 import { fixedLabelOf } from "../../lib/cards/fixed.ts";
 import { NarrowSheet, SheetButton } from "../workspace/narrow-sheet";
 import { PaneResizer } from "../workspace/pane-resizer";
-import { NARROW_QUERY, useMedia } from "../workspace/use-narrow.ts";
+import { NARROW_QUERY, PHONE_QUERY, useMedia } from "../workspace/use-narrow.ts";
 import { type PaneTabItem, PaneTabs } from "../workspace/pane-tabs";
 import { AiAssist } from "./ai-assist";
 import { CardEditor } from "./card-editor";
@@ -33,6 +33,10 @@ export function WorkspaceBody({ props, ws }: { props: WorkspaceProps; ws: CardWo
   const { editor, side, aiOpen, inspOpen, assistPane, sidePane, sidePaneStyle } = ws;
   // 좁은 폭에서 시트가 닫혀 있으면 AI 작성지원은 안 보이는 것으로(시트를 열 때 마지막 답 자리로 옮김 — ai-assist active)
   const narrow = useMedia(NARROW_QUERY);
+  // 휴대폰 폭의 부서 화면 보기(성과관리팀·관리자가 부서 화면을 읽기 전용으로 봄)에서는 떠 있는 「AI」 단추를 그리지 않음(카드 아래쪽을 가림 — 2026-12-07 #10).
+  // 부서 담당자 본인의 읽기 전용 작성본은 그대로(점검 결과 탭으로 가는 길). 자료·수정 이력 등 머리 아이콘으로 연 패널의 단추도 그대로
+  const phone = useMedia(PHONE_QUERY);
+  const hideAiButton = phone && props.preview && side === "ai";
   // 오른쪽 패널의 탭: AI 작성지원 | 점검 결과(같은 패널·같은 폭에서 바꿔 봄)
   const assistTabs = <PaneTabs id={ws.paneId} ariaLabel="AI 작성지원·점검 결과" tabs={PANE_TABS} active={side === "inspection" ? "inspection" : "ai"} onChange={ws.setTab} />;
   return (
@@ -68,7 +72,7 @@ export function WorkspaceBody({ props, ws }: { props: WorkspaceProps; ws: CardWo
       </div>
       <PaneResizer width={ws.paneW} onWidth={ws.setPaneLive} onDragging={ws.setPaneDragging} onCommit={ws.setPaneW} label="오른쪽 패널 폭 조절" />
       {/* 좁은 폭: 아래 패널들을 시트로(처음엔 닫힘 — 떠 있는 단추로 엶). 넓은 폭: 감싼 상자가 display:contents라 예전처럼 옆에 붙음 */}
-      <SheetButton open={ws.sheet} onOpen={() => ws.setSheet(true)} label={SIDE_LABEL[side]} short={SIDE_SHORT[side]} icon={<Sparkles size={16} aria-hidden />} />
+      {!hideAiButton && <SheetButton open={ws.sheet} onOpen={() => ws.setSheet(true)} label={SIDE_LABEL[side]} short={SIDE_SHORT[side]} icon={<Sparkles size={16} aria-hidden />} />}
       <NarrowSheet open={ws.sheet} onClose={() => ws.setSheet(false)} label={SIDE_LABEL[side]}>
         {assistPane && (
           <div className={`${sidePane} ${aiOpen ? "" : "hidden"}`} style={sidePaneStyle}>

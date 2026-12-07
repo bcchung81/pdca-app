@@ -12,8 +12,12 @@ import { scopeOfRow } from "../../../../lib/evals/scope.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { type LedgerCardInfo, type SearchCard, type StoredMatch, isCardUid, ledgerChars } from "./match-model.ts";
 
-/** 이 평가구분의 자료 파일 목록(최신순). 읽은 글 전문은 읽지 않음(글자 수만) */
-export async function loadEvalMaterialItems(kind: EvalKind): Promise<{ items: EvalMaterialItem[] }> {
+/**
+ * 이 평가구분의 자료 파일 목록(최신순). 읽은 글 전문은 읽지 않음(글자 수만).
+ * sign = 내려받기 서명 주소(item.url)를 만들 파일 — 기본은 전부(설정 화면·자료 창). false면 하나도(목록은 개수만 씀),
+ * 함수면 범위(scope — null은 평가구분 공통)가 맞는 파일만(작업대 근거 자료 창은 이 지표 범위·공통 파일 링크만 씀, 2026-12-07 속도 P4). 안 만든 파일은 url null
+ */
+export async function loadEvalMaterialItems(kind: EvalKind, sign: boolean | ((scope: readonly string[] | null) => boolean) = true): Promise<{ items: EvalMaterialItem[] }> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("eval_materials")
@@ -26,8 +30,9 @@ export async function loadEvalMaterialItems(kind: EvalKind): Promise<{ items: Ev
     return { items: [] };
   }
   const rows = data ?? [];
-  const { data: signed } = rows.length
-    ? await supabase.storage.from(EVAL_MATERIALS_BUCKET).createSignedUrls(rows.map((r) => r.storage_path), 600)
+  const toSign = sign === true ? rows : sign === false ? [] : rows.filter((r) => sign(scopeOfRow(r) ?? null));
+  const { data: signed } = toSign.length
+    ? await supabase.storage.from(EVAL_MATERIALS_BUCKET).createSignedUrls(toSign.map((r) => r.storage_path), 600)
     : { data: [] as Array<{ path: string | null; signedUrl: string }> };
   const urlOf = new Map((signed ?? []).map((s) => [s.path, s.signedUrl]));
   const items = rows.map(

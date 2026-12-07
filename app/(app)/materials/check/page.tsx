@@ -4,25 +4,25 @@ import { ImageCheckRow } from "../../../../components/materials/image-check-row"
 import { Empty, PageHeader, Panel, Screen, Tag } from "../../../../components/ui/kit";
 import { ListIconButton } from "../../../../components/workspace/list-icon-button";
 import { type ImageReadSegment, imageReadSegments, readImageChecks } from "../../../../lib/ai/image-reads.ts";
-import type { MaterialTable } from "../../../../lib/ai/material-text.ts";
+import { type MaterialRow, type MaterialTable, materialState } from "../../../../lib/ai/material-text.ts";
 import { requireUser } from "../../../../lib/auth/dal.ts";
 import { isPreviewUrl } from "../../../../lib/auth/preview-url.ts";
 import { canManageEval, myEvalKinds } from "../../../../lib/evals/access.ts";
 import { isEvalKind } from "../../../../lib/evals/kinds.ts";
 import { returnTarget } from "../../../../lib/nav/return-to.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
-import { imageViewHref, isImageTable, isMaterialId } from "../image-model.ts";
+import { emptyImageNote, imageViewHref, isImageTable, isMaterialId } from "../image-model.ts";
 import { imageStatus, segmentState } from "../image-status.ts";
 
 export const metadata: Metadata = { title: "그림 판독 확인 · 경평AI비서" };
 
 const COLS: Record<MaterialTable, string> = {
-  card_materials: "id, file_name, parsed_text, image_segments, image_reads, card_id",
-  report_materials: "id, file_name, parsed_text, image_segments, image_reads, report_id",
-  eval_materials: "id, file_name, parsed_text, image_segments, image_reads, kind, eval_unit_id",
+  card_materials: "id, file_name, parsed_text, parse_status, parser_version, parse_error, image_segments, image_reads, card_id",
+  report_materials: "id, file_name, parsed_text, parse_status, parser_version, parse_error, image_segments, image_reads, report_id",
+  eval_materials: "id, file_name, parsed_text, parse_status, parser_version, parse_error, image_segments, image_reads, kind, eval_unit_id",
 };
 
-type Row = { id: string; file_name: string; parsed_text: string | null; image_segments: unknown; image_reads: unknown; card_id?: string; report_id?: number; kind?: string; eval_unit_id?: string | null };
+type Row = { id: string; file_name: string; parsed_text: string | null; parse_status: MaterialRow["parse_status"]; parser_version: string | null; parse_error: string | null; image_segments: unknown; image_reads: unknown; card_id?: string; report_id?: number; kind?: string; eval_unit_id?: string | null };
 type Supabase = Awaited<ReturnType<typeof createClient>>;
 type Me = Awaited<ReturnType<typeof requireUser>>;
 
@@ -79,15 +79,19 @@ export default async function ImageCheckPage({ searchParams }: { searchParams: P
     else segs.set(s.key, { seg: s, repeats: 1 });
   }
   const status = imageStatus(row.image_segments, row.image_reads);
+  // 구간이 없을 때 빈 상태: 아직 안 읽음(판이 낮음·보류)·읽지 못함·그림 없음을 가름(materialState는 판·상태·글만 봄)
+  const empty = segs.size === 0 ? emptyImageNote(materialState(row as Pick<MaterialRow, "parse_status" | "parser_version" | "parsed_text"> as MaterialRow), row.parse_error) : null;
 
   return (
     <Screen
       header={
         <PageHeader title={`그림 판독 확인 — ${row.file_name}`}>
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <Tag tone={status.pending > 0 ? "warn" : "link"} title="확인 전 그림의 수치는 초안에서 「그림 판독·확인 전」으로 보입니다(숫자 근거 아님)">
-              {status.pending > 0 ? `확인 전 ${status.pending} / ${status.total}` : `모두 확인 ${status.total}`}
-            </Tag>
+            {status.total > 0 && (
+              <Tag tone={status.pending > 0 ? "warn" : "link"} title="확인 전 그림의 수치는 초안에서 「그림 판독·확인 전」으로 보입니다(숫자 근거 아님)">
+                {status.pending > 0 ? `확인 전 ${status.pending} / ${status.total}` : `모두 확인 ${status.total}`}
+              </Tag>
+            )}
             {!canWrite && <Tag title={preview ? "부서 화면 보기에서는 읽기만 합니다" : "이 자료를 고칠 수 있는 사람만 확인합니다"}>읽기 전용</Tag>}
           </div>
           <ListIconButton href={back.href} label={back.label} />
@@ -95,8 +99,8 @@ export default async function ImageCheckPage({ searchParams }: { searchParams: P
       }
     >
       <Panel>
-        {segs.size === 0 ? (
-          <Empty title="이 파일에는 그림 판독 구간이 없습니다">문서 속 그림·그림 파일·스캔 PDF를 AI가 읽은 파일에만 확인할 것이 생깁니다.</Empty>
+        {empty ? (
+          <Empty title={empty.title}>{empty.body}</Empty>
         ) : (
           <ul className="flex min-w-0 flex-col">
             {[...segs.values()].map(({ seg, repeats }) => {

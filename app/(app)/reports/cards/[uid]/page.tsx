@@ -8,6 +8,8 @@ import { deptScope } from "../../../../../lib/auth/scope.ts";
 import { currentPeriod } from "../../../../../lib/cards/view.ts";
 import { isMgmtCard } from "../../../../../lib/cards/mgmt-card.ts";
 import { returnTarget, safeReturn, withReturn } from "../../../../../lib/nav/return-to.ts";
+import { isPreviewUrl } from "../../../../../lib/auth/preview-url.ts";
+import { pageTimer } from "../../../../../lib/ops/page-timing.ts";
 import { blockShapeCode, shapeMenu, shapeRules } from "../../../../../lib/reports/block-shape.ts";
 import { planMatch, readComposition } from "../../../../../lib/reports/composition.ts";
 import { draftFileChangeLabel, draftFileChanges } from "../../../../../lib/reports/draft-changed.ts";
@@ -42,11 +44,15 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   const { uid } = await params;
   const sp = await searchParams;
   const from = safeReturn(sp.from);
+  // 단계 시간 한 줄 로그(lib/ops/page-timing.ts — 2026-12-07 속도 P0): gate·card·data·recount·biz·image
+  const timer = pageTimer("/reports/cards/[uid]");
   const me = await requireUser(`/reports/cards/${uid}`);
   const staff = me.role !== "dept_user";
   // 부서 화면 보기(deptView — 아래 preview는 초안 미리보기 노드라 이름을 달리 둠): ?team=이 있으면 팀을 못 찾아도 읽기 전용(fail-closed)
-  const teamParam = (Array.isArray(sp.team) ? sp.team[0] : sp.team) ?? "";
-  const scope = staff && teamParam ? await deptScope(me, sp) : null;
+  // ?team=이 없어도 돌아갈 주소(from)가 부서 화면 보기 주소면 그 team으로 부서 화면 보기(2026-12-07 UXR #1 방어 — team을 떨어뜨린 링크로 와도 쓰기 화면이 열리지 않게)
+  const fromTeam = from && isPreviewUrl(from) ? (new URL(from, "http://local").searchParams.get("team") ?? "") : "";
+  const teamParam = (Array.isArray(sp.team) ? sp.team[0] : sp.team) || fromTeam;
+  const scope = staff && teamParam ? await deptScope(me, { ...sp, team: teamParam }) : null;
   const deptView = Boolean(scope);
   const viewTeam = scope?.team ?? null;
   // 부서 화면 보기에서 이어지는 링크에 붙일 쿼리(카드·과제별 초안·보고서 검토도 읽기 전용으로 열림)
@@ -54,13 +60,16 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   const teamQs = teamQ ? `?${teamQ}` : "";
   // 성과관리팀 화면 그대로(부서 화면 보기면 부서 담당자처럼 — 앞뒤 과제는 그 부서 안에서 과제번호 순)
   const staffView = staff && !deptView;
+  timer.mark("gate");
   const supabase = await createClient();
   const card = await loadCard(supabase, uid);
   if (!card) notFound();
+  timer.mark("card");
   // 경영관리 카드(2026-10-09 R3): 평가내용 → 대주제 → 절 — 구성안부터(바로 만들기 없음), 판면 어림·사업 조판 없음, 전년 절은 구성안이 평가내용으로 고름
   const mg = isMgmtCard(card.data);
   const year = Number(currentPeriod().slice(0, 4));
   const { draft, report, matRows, sibs, outlineSort, locked, priorSections, lens, inspectionLabel, signed, reportMats, comments, edits, described } = await loadReportCardData(supabase, card, { year, staff, staffView });
+  timer.mark("data");
   const prior = priorChoices(card.data, priorSections);
   const { cardFiles, reportFiles } = sourceFilesOf({ matRows, signed, report, reportMats, described }, card.id);
 
@@ -70,9 +79,12 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   const stored = { unknown: draft?.unknown_numbers, warnings: Array.isArray(draft?.warnings) ? draft.warnings.map(String) : [] };
   // 경영관리 카드만: 참고할 주요사업 경평 초안 후보(그 카드를 읽을 수 있는 사람에게만 DB 함수가 돌려줌 — 없거나 오류면 빈 목록이라 주요사업 화면·권한 없는 사람은 그대로)
   // 없는 숫자 다시 세기(2026-11-16): 저장된 unknown_numbers·warnings는 앱 밖에서 비울 수 있어 저장 경로와 같은 근거로 다시 셈(lib/reports/draft-recount*.ts) — 근거 읽기·다시 세기가 실패하면 막힘(던지지 않음)
-  const [bizRows, recount] = await Promise.all([
-    mg ? loadBizRefs(supabase, card.id, year) : Promise.resolve([]),
-    spec ? recountStored(supabase, card, spec, year, stored, { lens, priorSections, reportId: report?.id ?? null }) : Promise.resolve(brokenSpec ? recountFailed(stored, brokenSpec) : null),
+  // 그림 수치 확인(2026-12-07 그림 판독): 이 초안 근거 자료(카드 전용 자료·추가자료) 중 판독 확인 전이 있는 파일 — spec만 있으면 되므로 같은 묶음에서 병렬(속도 P1)
+  const srcIds = (k: "card" | "report") => (spec?.sources ?? []).filter((s) => s.kind === k).map((s) => s.id);
+  const [bizRows, recount, imageFiles] = await Promise.all([
+    timer.wrap("biz", mg ? loadBizRefs(supabase, card.id, year) : Promise.resolve([])),
+    timer.wrap("recount", spec ? recountStored(supabase, card, spec, year, stored, { lens, priorSections, reportId: report?.id ?? null }) : Promise.resolve(brokenSpec ? recountFailed(stored, brokenSpec) : null)),
+    timer.wrap("image", spec ? loadImagePending(supabase, [{ table: "card_materials", ids: srcIds("card") }, { table: "report_materials", ids: srcIds("report") }]) : Promise.resolve([])),
   ]);
   const biz = bizChoicesOf(bizRows, { spec, cardText: mg ? cardOutline(card.data as Record<string, unknown>) : "", unitId: card.eval_unit_id, linkIndex: mg ? mgLinkIndex() : [] });
   const bizStale = bizStaleLabel(bizStaleOf(spec, bizRows));
@@ -104,12 +116,11 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   // 오른쪽 「AI 초안」 대화: 저장된 구성안·초안·블록 고치기 이력으로 차례, 예전 점검 결과(채울 자료·확인할 것)는 마지막 답의 할 일 하나로(2026-11-04)
   const needs = checkNeedsOf(spec, card.data);
   const outline = outlineDataOf(composition, draft, spec, outlineModule, card.data);
-  // 그림 수치 확인(2026-12-07 그림 판독): 이 초안 근거 자료(카드 전용 자료·추가자료) 중 판독 확인 전이 있는 파일
-  const srcIds = (k: "card" | "report") => (spec?.sources ?? []).filter((s) => s.kind === k).map((s) => s.id);
-  const imageFiles = spec ? await loadImagePending(supabase, [{ table: "card_materials", ids: srcIds("card") }, { table: "report_materials", ids: srcIds("report") }]) : [];
-  const thread = threadOf({ uid, composition, outline, draft, spec, stale, edits, needs, warnings, comments: cardCommentsOf(comments, uid), year, locked, staff, deptView, teamQs, report, imageChecks: imageCheckTodos(imageFiles, `/reports/cards/${uid}${teamQs}`) });
+  const imageChecks = imageCheckTodos(imageFiles, `/reports/cards/${uid}${teamQs}`);
+  const thread = threadOf({ uid, composition, outline, draft, spec, stale, edits, needs, warnings, comments: cardCommentsOf(comments, uid), year, locked, staff, deptView, teamQs, report, imageChecks });
   // 올해 계량 실적은 카드 원장에서 읽음 — 결손 지표는 카드 화면(AI 작성지원 「실적 반영」)으로 보냄(2026-11-02)
   const cardHref = withReturn(`/cards/${uid}${teamQs}`, `/reports/cards/${uid}${teamQs}`);
+  timer.done();
 
   // 과제원장 전체 페이지처럼 늘 전체 보기(좌측 메뉴·화면 탭 없음 — lib/full-view.ts). 화면 상태(탭·근거 선택·요청)는 작업 공간 부품이 들고 있음
   return (
@@ -134,7 +145,7 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
       toolbar={
         <>
           <ReportFontNotice />
-          <ReportToolbar spec={spec} draft={draft} composition={composition} stale={stale} unknown={unknown} bizStale={bizStale} changed={changed} recountFail={recountFail} broken={Boolean(brokenSpec)} />
+          <ReportToolbar spec={spec} draft={draft} composition={composition} stale={stale} unknown={unknown} bizStale={bizStale} changed={changed} recountFail={recountFail} broken={Boolean(brokenSpec)} imagePending={{ count: recount?.imagePending?.length ?? 0, href: imageChecks[0]?.href ?? null }} />
         </>
       }
       toolbarEnd={<ReportToolbarEnd uid={uid} spec={spec} canWrite={canWrite} />}

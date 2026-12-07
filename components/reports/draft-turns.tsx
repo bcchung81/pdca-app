@@ -34,7 +34,7 @@ export function TurnView(props: { turn: ThreadTurn; state?: ReactNode; onGotoBlo
             )}
             {t.stale && (
               <Tag tone="warnSolid" title="초안을 만든 뒤 원장 카드가 바뀌었습니다">
-                원장이 바뀜 — 다시 쓰기 권장
+                원장이 바뀜 — 다시 만들기 권장
               </Tag>
             )}
             {props.bizStale && (
@@ -226,7 +226,8 @@ function TodoRow({ x, cardHref, unit }: { x: TodoItem; cardHref: string; unit: b
         {x.card && (
           <>
             {" "}
-            <Link href={cardHref} className="text-xs text-link no-underline hover:underline">
+            {/* 이름을 글과 같이 aria-label에도(접힌 목록 안에서 글이 읽히지 않을 때 이름 없는 링크로 잡힘 — 2026-12-07 #15) */}
+            <Link href={cardHref} aria-label={`${unit ? UNIT_WORDS.todoLink : "카드에서 실적 반영"} — ${x.text}`} className="text-xs text-link no-underline hover:underline">
               {unit ? UNIT_WORDS.todoLink : "카드에서 실적 반영"}
             </Link>
           </>
