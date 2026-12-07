@@ -8,8 +8,10 @@ import {
   DESCRIBE_MARK,
   DESCRIBE_PDF_MAX_BYTES,
   DESCRIBE_TEXT_MAX_CHARS,
+  NO_FIGURE_TEXT,
   SCANNED_TEXT_MIN_CHARS,
   cleanDescription,
+  describeKindLabel,
   describeKindFor,
   describeLimitError,
   describeResultSchema,
@@ -17,6 +19,7 @@ import {
   imageMime,
   isDescribedText,
   isImageName,
+  isNoFigureText,
   isRetryableDescribeError,
 } from "./describe.ts";
 
@@ -90,4 +93,15 @@ test("다시 해 볼 오류(보류)와 굳힐 오류(실패): 크레딧 부족·
   assert.ok(!isRetryableDescribeError({ status: 400, message: "image exceeds 5 MB maximum" }), "첨부가 잘못된 400은 다시 해도 같음");
   assert.ok(!isRetryableDescribeError({ status: 413, message: "request_too_large" }));
   assert.ok(!isRetryableDescribeError({ message: "Error: 알 수 없는 오류" }), "상태 코드가 없고 연결 오류도 아니면 굳힘");
+});
+
+test("문서 속 그림(2026-12-07 그림 판독): 요청 종류 「문서 속 그림」, 글자·수치 없는 그림은 시스템 프롬프트의 정해진 한 줄(NO_FIGURE_TEXT)만 — 그 답을 알아봄", () => {
+  assert.equal(describeKindLabel({ kind: "image", inDoc: true }), "문서 속 그림");
+  assert.equal(describeKindLabel({ kind: "image" }), "이미지");
+  assert.equal(describeKindLabel({ kind: "pdf" }), "스캔 PDF");
+  const sys = fillFrom(describePrompts().prompts, "system", "system");
+  assert.ok(sys.includes(`\`${NO_FIGURE_TEXT}\` 한 줄만`), "프롬프트의 한 줄과 코드 상수가 같은 글");
+  assert.match(sys, /「문서 속 그림」/);
+  for (const ok of [NO_FIGURE_TEXT, `  ${NO_FIGURE_TEXT}.\n`]) assert.ok(isNoFigureText(ok), ok);
+  for (const no of [`${NO_FIGURE_TEXT} 다만 표 1개`, "도표: 120건", ""]) assert.ok(!isNoFigureText(no), no);
 });

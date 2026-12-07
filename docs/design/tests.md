@@ -664,3 +664,18 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `app/(app)/reports/cards/[uid]/derive-menu.test.ts`·`app/(app)/evals/[unit]/derive.test.ts`(분량 보강 다시) | 더보기 「분량 보강 다시」(화면 동작 `act: "fill"`)가 fill이 아닐 때 보임(예전 메뉴가 바뀜), 카드는 링크 항목 뒤·HWPX 앞, 지표는 맨 앞 |
 | `app/(app)/evals/settings/legacy.test.ts` 「설정 양식 key」(2026-12-07) | 설정 양식(지침·판형·원문 칸·지표 설정) 전체에 `updatedAt` key를 주면 저장 뒤 다시 마운트돼 「저장했습니다」가 사라짐(운영에서 발견) — key는 칸 묶음(`GuideField`·`GroupFields`·`UnitSettingsFields`)에만, 놓는 쪽(설정 화면·지표 설정 창·작업대 지침 창)은 `version` |
 | `lib/xlsx/write.test.ts`·`lib/admin/log-export.test.ts`(로그 통합 엑셀, 2026-12-07) | 최소 엑셀 쓰기: 압축을 풀어 구조(워크북·시트·스타일)·머리 고정·자동 필터·글은 inlineStr뿐이라 `=`·`+`·`-`·`@` 시작 글이 수식(`<f>`)이 되지 않음·XML 특수문자·제어 문자·짝 없는 서로게이트 제거·글 상한·빈 칸·시트 이름(금지 문자·31자·중복). 로그 엑셀: 기간 풀이(`YYYY-MM`·`all`·그 밖은 거절)·서울 달 경계, 쪽 나눠 읽기(상한을 넘으면 잘라 담지 않고 `over`로 멈춤)·읽기 오류 알림, 세 시트의 열이 화면과 같고(AI 호출 금액은 성공만·CLI는 API 환산·모르는 모델은 비움) 시각은 KST, 안내 시트(건수·상한·금액 어림) · `access-log-view.test.ts`에 내려받기 종류 `logs_xlsx` |
+
+## 그림 판독·올릴 자료·평가구분 화면 고침(2026-12-07 저녁)이 더한 시험
+
+| 시험 | 막는 회귀 |
+|---|---|
+| `lib/ai/image-reads.test.ts` | 판독 구간 글 형식(머리·꼬리 열쇠, 이름 정리)·풀기·확인 판정(confirmed는 글 해시가 같을 때만, edited는 늘)·나누기(확인 전 구간은 근거 글에서 빠짐)·구간 요약·확인 전 셈 |
+| `lib/ai/read-attachment.test.ts`(덧붙임) | 문서 속 그림 제자리 치환(본문·표 칸)·고르기(작음·형식·중복)·상한 12·보류 뒤 다시 읽기(부른 그림만·같은 글·판 꼬리)·글자 없음 한 줄·파이프 표·그림 파일/스캔 PDF = 구간 하나 |
+| `lib/ai/material-text.test.ts`(덧붙임) | `image_segments` 저장·보류 꼬리·`withImageChecks`(맞음·고침·무효 = `splitImageReads`와 같음) |
+| `lib/reports/image-pending.test.ts`·`image-read-text.test.ts` | 숫자 세 상태(근거 제외·계산값·두 트랙 다시 점검·확인 전 → 맞음 → 고침 다시 세기·옛 저장값 이동·`k-img`·관계 문구), 화면용 구간 찾기 사본이 약속 모듈과 같음 |
+| `lib/db/migrations.test.ts` 「첨부 그림 판독 확인」 | rpc `material_image_check` 역할별(카드·보고서·평가구분, 잠긴 근거 ×)·by·at·없는 열쇠·값 틀림·직접 쓰기 거절, 평가구분 스캔본 숫자 근거 허용 |
+| `app/(app)/materials/image-model.test.ts` | 값 검사·칩 글·주소·수치 조각·통째 형식·확정 창 알림 글 |
+| `lib/evals/upload-needs.test.ts` | 올릴 자료 빈칸 줄·평가내용 붙이기·「올림」·주소·미리 채움 |
+| `lib/reports/draft-thread.test.ts`(덧붙임)·`app/(app)/reports/cards/[uid]/derive-thread.test.ts` | 평가내용별 「실적 자료 올리기」·「그림 수치 확인」 묶음(값이 없으면 예전 출력 그대로), 집필 뒤에도 구성안 자료 필요가 남음 |
+| `lib/evals/changed.test.ts`(덧붙임) | 「집필 뒤 올린 파일」 줄 |
+| `lib/evals/overview.test.ts`(덧붙임)·`lib/evals/match.test.ts`·`app/(app)/evals/settings/match-model.test.ts` | 목록 지표별 분량 칸 = 작업대 분량 칩 판정, 목록 쪽수 한 줄, 사업명 빈 슬롯은 평가내용 제목으로 추천 |

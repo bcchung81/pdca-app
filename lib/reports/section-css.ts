@@ -483,6 +483,8 @@ ${fontSpacingCss()}
 .kca-dg-doc .k-need::before{content:"확인 ";font:700 .78em var(--k-f-dotum);color:${N.label}}
 .kca-dg-doc .k-weak{text-decoration:underline dotted #8a8b8a;text-underline-offset:2px;text-decoration-thickness:1px}
 .kca-dg-doc .k-unv{text-decoration:underline dashed #c62828;text-underline-offset:2px;text-decoration-thickness:1.5px}
+/* 확인 전 그림 판독 수치(2026-12-07 — section-html.ts k-img): AI가 그림에서 읽고 사람이 아직 대조하지 않은 수치. 근거 없는 숫자(k-unv)와 갈리게 주황 점선 */
+.kca-dg-doc .k-img{text-decoration:underline dashed #d97706;text-underline-offset:2px;text-decoration-thickness:1.5px}
 /* 되풀이 표시(2026-10-29 — section-html.ts k-rep): 형광펜 노란 바탕만(글자색·자리 그대로, 이유는 title). 문장은 옅게, 그 안 반복 수치는 짙게. 인쇄에는 안 나감 */
 .kca-dg-doc .k-rep{background:#ffe680}
 .kca-dg-doc .k-rep--line{background:#fff7cc}

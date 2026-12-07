@@ -33,6 +33,7 @@ import type { LooseJson } from "../loose-json.ts";
 import { textShapeWarnings } from "./text-shape.ts";
 import { type StoryHint, storyHints } from "./story-hints.ts";
 import { calcExplained } from "./number-calc.ts";
+import { hasImageReadSpans, imageReadText, withoutImageReads } from "./image-read-text.ts";
 import { arrowTitleWarnings, bareBoxWarnings, subTitleIssues } from "./title-checks.ts";
 import { outlineName } from "./outline.ts";
 
@@ -189,6 +190,15 @@ export function fileRelationKey(f: Pick<ReportFile, "relation" | "text">): "card
   return f.relation === "biz" ? "biz-described" : "described";
 }
 
+/**
+ * 요청 글의 첨부 관계 문구(두 트랙 공용 — r = 그 트랙 요청 절 채우기): 관계 절(fileRelationKey) + 확인 전 그림 판독 구간이 남은 자료면 「구간 수치는 AI가 그림을 보고 읽은 값 —
+ * 써도 되며 앱이 확인 전으로 표시」 절(files.relation.imageRead — 2026-12-07 그림 판독, 그림만인 자료도 같음). 「그림 설명이라 수치를 쓰지 않음」(described)은 옛 글에만
+ */
+export function fileRelationText(r: (key: string) => string, f: Pick<ReportFile, "relation" | "text">): string {
+  const base = r(`files.relation.${fileRelationKey(f)}`);
+  return f.relation !== "same-report" && f.relation !== "biz-draft" && hasImageReadSpans(f.text) ? `${base} — ${r("files.relation.imageRead")}` : base;
+}
+
 export interface SectionContext {
   business: { no: number; name: string };
   task: { no: string; title: string };
@@ -333,6 +343,7 @@ export const REQUEST_SECTIONS = [
   "files.relation.matched",
   "files.relation.same",
   "files.relation.described",
+  "files.relation.imageRead",
   "plan.head",
   "plan.block",
   "plan.human",
@@ -499,7 +510,7 @@ export function sectionPrompt(
     // 자료마다 전체 글(자르지 않음 — 넘치면 lib/ai/budget.ts가 멈춤)
     lines.push("", r("files.head", { count: files.length }));
     files.forEach((f, i) => {
-      lines.push("", r("files.item", { n: i + 1, name: dataText(f.name), relation: r(`files.relation.${fileRelationKey(f)}` as (typeof REQUEST_SECTIONS)[number]) }));
+      lines.push("", r("files.item", { n: i + 1, name: dataText(f.name), relation: fileRelationText((k) => r(k as (typeof REQUEST_SECTIONS)[number]), f) }));
       // 첨부 글은 HTML 표를 편 글(flattenHtmlTables — 작성지원 filesBlock과 같게, 2026-11-26)로 봉투에 넣음(봉투 이름의 여닫는 태그만 무력화, lib/ai/envelope.ts).
       // 숫자 대조(knownNumbers)는 원문 그대로, 인용 대조 열쇠(evidenceKey)는 원문 + 편 글이라 모델이 편 글을 인용해도 찾음
       lines.push(dataEnvelope("attachment", flattenHtmlTables(f.text)));
@@ -749,9 +760,35 @@ export function cardNumbers(card: Json): Set<string> {
   return addKnownNumbers(new Set<string>(), `${cardOutline(card)}\n${inspectionCardText(card)}`);
 }
 
-/** 아는 숫자 = 카드 글 + 근거 글(extraText — 첨부·전년 절·실사 답변 등)의 숫자. 주요사업·경영관리 검증과 다시 점검이 함께 씀 */
+/**
+ * 아는 숫자 = 카드 글 + 근거 글(extraText — 첨부·전년 절·실사 답변 등)의 숫자. 주요사업·경영관리 검증과 다시 점검이 함께 씀.
+ * 근거 글에 남은 그림 판독 구간(확인 전 — 확인한 구간은 부르는 쪽이 lib/ai/material-text.ts withImageChecks로 풀어 둠)의 숫자는 넣지 않음(2026-12-07 그림 판독 — numberStates가 「확인 전」으로 셈)
+ */
 export function knownNumbers(card: Json, extraText = ""): Set<string> {
-  return addKnownNumbers(cardNumbers(card), extraText);
+  return addKnownNumbers(cardNumbers(card), withoutImageReads(extraText));
+}
+
+/** 그림 판독 수치 경고 앞머리(막힘 — warning-levels.ts WARNING_HEADS) */
+export const IMAGE_PENDING_HEAD = "그림 판독 수치";
+
+/** 확인 전 그림 판독 수치 경고(막힘 — 붉은 점선이 아니라 확인 전 표시, unknown_numbers에는 넣지 않음) */
+export function imagePendingWarning(nums: readonly string[]): string {
+  return `그림 판독 수치: ${nums.length}개(확인 전) — 원본 그림과 대조해 맞음·고침을 해 주세요: ${nums.slice(0, 8).join(", ")}`;
+}
+
+/**
+ * 초안 숫자의 상태 가르기(2026-12-07 그림 판독 — 근거 있음 / 그림 판독·확인 전 / 근거 없음): unknown = 근거에 없는 숫자(붉은 점선, 저장 unknown_numbers),
+ * imagePending = 근거에는 없지만 근거 글(extraText)에 남은 확인 전 판독 구간에 있는 숫자(그 수치로 셈이 맞는 합·차·증감률 등도 — number-calc.ts).
+ * 판독 구간이 없으면 unknown은 unknownNumbersIn 그대로·imagePending은 빈 목록(예전과 같음)
+ */
+export function numberStates(text: string, isKnown: (tok: string) => boolean, extraText: string): { unknown: string[]; imagePending: string[] } {
+  const all = unknownNumbersIn(text, isKnown);
+  const pendingText = all.length ? imageReadText(extraText) : "";
+  if (!pendingText) return { unknown: all, imagePending: [] };
+  const inPending = numberFinder(pendingText);
+  const unknown = unknownNumbersIn(text, (t) => isKnown(t) || inPending(t));
+  const still = new Set(unknown);
+  return { unknown, imagePending: all.filter((t) => !still.has(t)) };
 }
 
 /** 글에 그 숫자 조각이 있는지 보는 함수(초안 숫자 대조와 같은 열쇠 — 쉼표·빈칸·단위 표기 무시). 없는 숫자가 어느 첨부 글에 있는지 찾을 때 씀(draft-recount.ts) */
@@ -823,6 +860,8 @@ export interface SectionCheck {
   spec: ReportSectionSpec;
   /** 카드에 없는 숫자(경고) */
   unknownNumbers: string[];
+  /** 근거에는 없지만 확인 전 그림 판독 구간에 있는 숫자(「그림 판독·확인 전」 — 막힘 경고, 저장·자동 고치기 사유 아님) */
+  imagePending: string[];
   warnings: string[];
   /** 올해 실적 문제(lib/reports/actuals.ts yearIssues — 교정 요청에 그대로 넣음). year를 주지 않으면 빈 배열 */
   yearIssues: string[];
@@ -883,8 +922,8 @@ export function verifySection(out: SectionOutput, card: Json, ctx: SectionContex
     ...(extras.chart ? { resultChart: extras.chart } : {}),
     ...(extras.band ? { resultBand: extras.band } : {}),
   };
-  // 【확인: …】 자리표시 안의 시점·기간은 사실이 아니므로 대조에서 뺌
-  const unknownNumbers = unknownNumbersIn(stripNeeds(sectionText(spec, true)), isKnown);
+  // 【확인: …】 자리표시 안의 시점·기간은 사실이 아니므로 대조에서 뺌. 확인 전 그림 판독 수치는 붉은 점선이 아니라 따로(numberStates)
+  const { unknown: unknownNumbers, imagePending } = numberStates(stripNeeds(sectionText(spec, true)), isKnown, extraText);
   const warnings: string[] = [...extras.warnings];
   if (visualCount(blocks) < 2) warnings.push("도식 블록이 2개보다 적습니다 — 2025 최종본은 1쪽에 5~8개입니다.");
   // 그림 자리표시: 쪽 모듈 상한(0.5쪽 2·1쪽 4)을 넘으면 뒤 블록 것부터 뺌
@@ -938,6 +977,7 @@ export function verifySection(out: SectionOutput, card: Json, ctx: SectionContex
   warnings.push(...issues.map((x) => `올해 실적: ${x}`));
   const where = extraText.trim() ? "카드·첨부 자료" : "카드";
   if (unknownNumbers.length) warnings.push(`${where}에 없는 숫자 ${unknownNumbers.length}개 — 원자료로 확인하거나 지워 주세요: ${unknownNumbers.slice(0, 8).join(", ")}`);
+  if (imagePending.length) warnings.push(imagePendingWarning(imagePending));
   // 그림 자리 쏠림(상한·폭 지킴이 뒤에 봄) — 짜임 문제와 같이 고치기 요청에
   const place = figurePlaceIssues(blocks, ctx.module);
   warnings.push(...place);
@@ -964,7 +1004,7 @@ export function verifySection(out: SectionOutput, card: Json, ctx: SectionContex
   // 제목(2026-10-28): 소항목 제목 한 줄 폭(자동 고치기 사유)·블록 제목 화살표·표기 없는 상자(참고)
   const title = subTitleIssues(spec.sub);
   warnings.push(...title, ...arrowTitleWarnings(blocks), ...bareBoxWarnings(blocks), ...textShapeWarnings(blocks));
-  return { spec, unknownNumbers, warnings, yearIssues: issues, composeIssues: [...ownIssues, ...priorQuote, ...place], proseIssues: prose, titleIssues: title, droppedShapes };
+  return { spec, unknownNumbers, imagePending, warnings, yearIssues: issues, composeIssues: [...ownIssues, ...priorQuote, ...place], proseIssues: prose, titleIssues: title, droppedShapes };
 }
 
 /**
@@ -1063,7 +1103,7 @@ export function resultExtras(out: Pick<SectionOutput, "resultChart" | "resultBan
  * 사람이 고친 초안 다시 점검(결정론 — 블록 고치기 뒤): verifySection의 결정론 부분만 다시 셈 — 판면 어림(spec.fit), 근거에 없는 숫자, 판면·문체·올해 실적·
  * 문장 점검·근거 약함 경고. AI 답 정리 단계의 경고(뺀 인용 등)는 그때의 것이라 다시 만들지 않음. extraText는 verifySection과 같은 숫자·근거 글
  */
-export function recheckSection(spec: ReportSectionSpec, card: Json, extraText = "", year?: number, today?: string): { spec: ReportSectionSpec; unknownNumbers: string[]; warnings: string[] } {
+export function recheckSection(spec: ReportSectionSpec, card: Json, extraText = "", year?: number, today?: string): { spec: ReportSectionSpec; unknownNumbers: string[]; imagePending: string[]; warnings: string[] } {
   const known = knownNumbers(card, extraText);
   const next: ReportSectionSpec = { ...spec };
   // 모양 바꾸기·블록 고치기로 새로 생긴 로드맵 표에도 보고서 연도(올해 열 판정)를 넣음 — 로드맵이 없으면 spec 그대로
@@ -1071,7 +1111,7 @@ export function recheckSection(spec: ReportSectionSpec, card: Json, extraText = 
     next.blocks = spec.blocks.map((b) => ({ ...b }));
     stampRoadmapYear(next.blocks, year);
   }
-  const unknownNumbers = unknownNumbersIn(stripNeeds(sectionText(next, true)), (t) => known.has(numKey(t)) || known.has(numKey(t).replace(/(%|배)$/, "")));
+  const { unknown: unknownNumbers, imagePending } = numberStates(stripNeeds(sectionText(next, true)), (t) => known.has(numKey(t)) || known.has(numKey(t).replace(/(%|배)$/, "")), extraText);
   const warnings: string[] = [];
   const fit = fitReport(next);
   next.fit = { total: fit.total, budget: fit.budget, passes: spec.fit?.passes };
@@ -1083,6 +1123,7 @@ export function recheckSection(spec: ReportSectionSpec, card: Json, extraText = 
   if (year) warnings.push(...yearIssues(next.blocks ?? [], [...next.results, ...(next.resultChart?.series ?? []).map((x) => `${x.label} ${x.value}`)], sectionText(next), year, NEEDS_MAX, { biz: true }).map((x) => `올해 실적: ${x}`));
   const where = extraText.trim() ? "카드·첨부 자료" : "카드";
   if (unknownNumbers.length) warnings.push(`${where}에 없는 숫자 ${unknownNumbers.length}개 — 원자료로 확인하거나 지워 주세요: ${unknownNumbers.slice(0, 8).join(", ")}`);
+  if (imagePending.length) warnings.push(imagePendingWarning(imagePending));
   warnings.push(...proseIssues(next).map((x) => `문장: ${x}`));
   warnings.push(...subTitleIssues(next.sub), ...arrowTitleWarnings(next.blocks ?? []), ...bareBoxWarnings(next.blocks ?? []), ...textShapeWarnings(next.blocks ?? []));
   const repeat = resultRepeatOf(next);
@@ -1100,7 +1141,7 @@ export function recheckSection(spec: ReportSectionSpec, card: Json, extraText = 
     warnings.push(`근거 약함: 근거 글과 겹치는 말이 적은 문장 ${weak.length}개(판단 ${scores.length}개 중) — 원자료로 확인해 주세요: ${[...weak].sort((a, b) => a.overlap - b.overlap).slice(0, 5).map((x) => `「${x.text.slice(0, 30)}…」`).join(" / ")}`);
   } else delete next.ground;
   if (next.humanEdits?.length) warnings.push(`사람이 고친 블록 ${next.humanEdits.length}개(${next.humanEdits.map((i) => i + 1).join("·")}번) — 다시 만들면 사라집니다(수정 이력에는 남음).`);
-  return { spec: next, unknownNumbers, warnings };
+  return { spec: next, unknownNumbers, imagePending, warnings };
 }
 
 /** 형제 초안의 짜임(요청·경고용) */

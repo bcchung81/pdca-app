@@ -411,7 +411,7 @@ export function DraftCompose(props: {
       steps.push({
         title: "분량 보강을 다시 돌릴까요?",
         body: [
-          "AI가 분량이 모자라거나 빈 칸·안 쓴 원장 성과·되풀이가 있는 블록을 골라 다시 써서 보탭니다. 보탤 것이 없으면 AI를 부르지 않고 끝납니다.",
+          `AI가 분량이 모자라거나 빈 칸·${isUnit ? "안 쓴 매칭 원장 성과" : "안 쓴 원장 성과"}·되풀이가 있는 블록을 골라 다시 써서 보탭니다. 보탤 것이 없으면 AI를 부르지 않고 끝납니다.`,
           `직접 고친 블록도 다시 쓰일 수 있습니다${props.humanEdits.length ? `(사람이 고친 블록 ${props.humanEdits.length}개)` : ""}. 지금 초안은 「수정 이력」의 「판 기록」에 남아 되돌릴 수 있습니다.`,
         ],
         confirmLabel: FILL_LABEL,

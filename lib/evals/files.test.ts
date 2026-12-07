@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DESCRIBE_MARK } from "../ai/describe.ts";
 import { MATERIAL_MAX_BYTES, materialNameProblem } from "../cards/limits.ts";
+import { changedLines } from "./changed.ts";
 import {
   AI_EXCLUDED_REASON,
   EVAL_DOC_TYPES,
@@ -27,6 +28,8 @@ import {
   materialIsEvidence,
   materialSizes,
   splitAiExcluded,
+  stampChars,
+  withStampChars,
 } from "./files.ts";
 import { warningLevel } from "../reports/warning-levels.ts";
 import { EV_REQUEST_SECTIONS } from "./prompt-spec.ts";
@@ -38,10 +41,12 @@ test("자료 종류 7개 · 화면 이름은 번호 기호로 시작", () => {
   EVAL_DOC_TYPES.forEach((t, i) => assert.ok(EVAL_DOC_TYPE_LABEL[t].startsWith("①②③④⑤⑥⑦"[i])));
 });
 
-test("근거 규칙: ①④⑥만 켤 수 있고(기본 켬) ②③⑤⑦은 거절, 스캔이면 종류와 관계없이 거절", () => {
+// 2026-12-07 그림 판독(사용자 결정 1): 스캔본·그림 파일도 숫자 근거를 켤 수 있음 — 판독 수치는 사람이 확인하기 전까지 「확인 전」(예전 시험: 스캔이면 종류와 관계없이 거절)
+test("근거 규칙: ①④⑥만 켤 수 있고(기본 켬 — 스캔본·그림 파일도) ②③⑤⑦은 거절, 「AI에 보내지 않음」이면 거절", () => {
   const allowed = EVAL_DOC_TYPES.filter((t) => evidenceAllowed(t, false));
   assert.deepEqual(allowed, [1, 4, 6]);
-  assert.deepEqual(EVAL_DOC_TYPES.filter((t) => evidenceAllowed(t, true)), []);
+  assert.deepEqual(EVAL_DOC_TYPES.filter((t) => evidenceAllowed(t, true)), [1, 4, 6], "스캔본도 종류대로");
+  assert.deepEqual(EVAL_DOC_TYPES.filter((t) => evidenceAllowed(t, true, true)), [], "AI에 보내지 않음은 종류와 관계없이 거절");
   assert.deepEqual(EVAL_DOC_TYPES.filter((t) => defaultEvidence(t, false)), [1, 4, 6]);
   for (const t of EVAL_DOC_TYPES) {
     for (const scanned of [false, true]) {
@@ -52,7 +57,8 @@ test("근거 규칙: ①④⑥만 켤 수 있고(기본 켬) ②③⑤⑦은 거
       assert.ok(checkEvalMaterialFields({ docType: t, isEvidence: false, evalNo: 0, edition: "", asOf: null }, { scanned, target: null }).ok);
     }
   }
-  assert.match(evidenceLockReason(1, true)!, /스캔본/);
+  assert.equal(evidenceLockReason(1, true), null, "스캔본은 막지 않음");
+  assert.match(evidenceLockReason(1, true, true)!, /AI에 보내지 않는/);
   assert.match(evidenceLockReason(7, false)!, /「⑦/);
 });
 
@@ -62,15 +68,17 @@ test("스캔 판정: 사람이 스캔이라 했거나 이미지 파일", () => {
   assert.equal(isScannedFile("사진.PNG", false), true);
 });
 
-test("요청 때 근거: 칸·종류·스캔이 막거나 읽은 글이 그림 설명이면 근거 아님", () => {
+test("요청 때 근거: 칸·종류·AI 제외가 막거나 읽은 글이 옛 그림 설명이면 근거 아님 — 스캔본·판독 구간 글은 근거(구간 수치는 확인 전)", () => {
   const row = { doc_type: 1, is_evidence: true, scanned: false, parsed_text: "실적 120건" };
   assert.equal(materialIsEvidence(row), true);
   assert.equal(materialIsEvidence({ ...row, parsed_text: null }), true, "아직 안 읽은 글은 칸대로(읽은 뒤 다시 판정)");
   assert.equal(materialIsEvidence({ ...row, is_evidence: false }), false);
-  assert.equal(materialIsEvidence({ ...row, scanned: true }), false);
+  assert.equal(materialIsEvidence({ ...row, scanned: true }), true, "스캔본(2026-12-07 그림 판독 — 예전엔 거짓)");
+  assert.equal(materialIsEvidence({ ...row, ai_excluded: true }), false);
+  assert.equal(materialIsEvidence({ ...row, scanned: true, parsed_text: "[그림 판독 0123456789abcdef · 스캔 문서 — AI가 그림을 보고 적은 글입니다. 사람이 확인하기 전 수치는 「확인 전」입니다]\n120건\n[/그림 판독 0123456789abcdef]" }), true, "판독 구간 글");
   assert.equal(materialIsEvidence({ ...row, doc_type: 3 }), false, "DB 값이 어긋나도 ③은 근거 아님");
   assert.equal(materialIsEvidence({ ...row, doc_type: 9 }), false, "모르는 종류");
-  assert.equal(materialIsEvidence({ ...row, parsed_text: `${DESCRIBE_MARK} — AI가 스캔한 문서 쪽을 보고 적은 글입니다]\n120건` }), false, "원본으로 올린 스캔 PDF");
+  assert.equal(materialIsEvidence({ ...row, parsed_text: `${DESCRIBE_MARK} — AI가 스캔한 문서 쪽을 보고 적은 글입니다]\n120건` }), false, "옛 그림 설명 글(describe-1 — 다시 읽힐 때까지)");
 });
 
 test("표지 표: 종류 × planSubject 전 조합(근거 여부와 따로)", () => {
@@ -213,4 +221,14 @@ test("AI에 보내지 않음: 가르기(순서 그대로 · 켠 파일이 없으
   assert.equal(warningLevel(w), "info");
   assert.match(AI_EXCLUDED_REASON, /숫자 근거에 넣지 않고/);
   assert.match(SENSITIVE_MEANING, /표시만/);
+});
+
+test("읽은 판 대조(2026-12-07 그림 판독): 글자 수만 견줌 — 파서 판을 올렸거나 판독 보류 꼬리가 붙어도 같은 글이면 「다시 읽음」 없음, 글자 수가 다르면 있음", () => {
+  assert.equal(stampChars("kordoc-4.15.3/att-2+describe-1#1234"), "1234");
+  assert.equal(stampChars("#"), "");
+  const spec = { sources: [{ kind: "eval", id: "f1", name: "a.pdf", stamp: "kordoc-4.15.3/att-2+describe-1#1234" }, { kind: "card", id: "c", name: "b" }], ev: { cards: [] } } as unknown as Parameters<typeof changedLines>[0];
+  const now = (stamp: string) => ({ files: [{ id: "f1", name: "a.pdf", stamp: stampChars(stamp) }], ledgers: [], pages: null, guides: { kind: "", unit: "" } });
+  assert.deepEqual(changedLines(withStampChars(spec), now("kordoc-4.15.3/att-3+describe-2+pending-images#1234")), [], "판만 바뀜");
+  assert.match(changedLines(withStampChars(spec), now("kordoc-4.15.3/att-3+describe-2#1500")).join("\n"), /다시 읽었습니다/, "글이 바뀜(그림 판독 구간을 끼움)");
+  assert.deepEqual(withStampChars(spec).sources?.map((s) => (s as { stamp?: string }).stamp), ["1234", undefined], "카드 근거는 그대로");
 });

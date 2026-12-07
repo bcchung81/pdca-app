@@ -19,6 +19,8 @@ import { COMMENT_KINDS, type ReportStatus, UNAPPROVE_TO, canMove } from "../../l
 import { REVIEW_NOTE_MAX } from "../../lib/reports/submission.ts";
 import { ConfirmDialog, plain, primary, useAsk } from "../ui/confirm-dialog";
 import { FileDrop, type FileItem } from "../ui/file-drop";
+import { ImageReadChip } from "../materials/image-read-chip";
+import { ImagePendingNote } from "../materials/image-pending-note";
 import { ATTACH_ACCEPT, ATTACH_LABEL } from "../../lib/ai/writer.ts";
 import { materialNameProblem } from "../../lib/cards/limits.ts";
 
@@ -93,7 +95,7 @@ export interface ReportReadiness {
  * 성과관리팀(승인 풀기 — 메모 필수 · 남은 제출 행의 돌려보내기(메모 필수)·승인(메모 선택)).
  * readiness는 부서 확정 버튼에만 씀(확정 조건 재확인은 서버가 다시 함 — setReportStatus).
  */
-export function ReportStatusButtons({ id, status, staff, readiness }: { id: number; status: ReportStatus; staff: boolean; readiness?: ReportReadiness }) {
+export function ReportStatusButtons({ id, status, staff, readiness, imagePending }: { id: number; status: ReportStatus; staff: boolean; readiness?: ReportReadiness; /** 확인 안 한 그림 장 수(그림 판독 — 이 보고서 과제들의 카드 전용 자료·추가자료) — 있으면 부서 확정 확인 창에 알림(막지 않음) */ imagePending?: number }) {
   const { pending, run, note } = useAction();
   const go = (to: ReportStatus, ok: string, memo?: string) => run(() => setReportStatus(id, to, memo), ok);
   const [submitOpen, setSubmitOpen] = useState(false);
@@ -119,6 +121,7 @@ export function ReportStatusButtons({ id, status, staff, readiness }: { id: numb
                 과제별 초안 <b>{readiness.drafted}/{readiness.total}</b>건
               </p>
               <p className="text-ui leading-6 text-muted-2">확정하면 바로 승인 상태가 되고 내용·과제별 초안이 잠깁니다. 고치려면 「확정 취소」를 누릅니다. 성과관리팀은 필요하면 메모와 함께 승인을 풉니다.</p>
+              <ImagePendingNote n={imagePending} per="그림" />
               {readiness.checks.length > 0 && (
                 <div className="flex flex-col gap-1">
                   <p className="text-xs font-semibold text-muted">확인할 것(확정을 막지 않음)</p>
@@ -278,6 +281,7 @@ function MaterialRow({ reportId, item, cards, canEdit }: { reportId: number; ite
               AI가 못 읽음
             </span>
           )}
+          <ImageReadChip table="report_materials" id={item.id} />
           <span className="max-w-[30%] shrink-0 truncate text-xs text-muted" title={`올린 사람 · 올린 때: ${[item.uploadedBy, fmtDateTime(item.createdAt)].filter(Boolean).join(" · ")}`}>
             {[item.uploadedBy, fmtDateTime(item.createdAt)].filter(Boolean).join(" · ")}
           </span>

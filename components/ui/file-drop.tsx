@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { type ReactNode, useRef, useState, useTransition } from "react";
 import { fmtDateTime } from "../../lib/format.ts";
 import { createBrowserSupabase } from "../../lib/supabase/browser.ts";
 import { useAsk } from "./confirm-dialog";
@@ -65,6 +65,8 @@ export function FileDrop(props: {
   compact?: boolean;
   /** false면 올리기 칸만(목록은 쓰는 쪽이 따로 그림) */
   list?: boolean;
+  /** 목록 줄의 파일 이름 뒤에 덧붙일 것(예: 그림 판독 칩) */
+  rowExtra?: (m: FileItem) => ReactNode;
 }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
@@ -180,6 +182,7 @@ export function FileDrop(props: {
                   ) : (
                     m.chars != null && <span className="shrink-0 font-mono text-xs text-muted-2">{charsLabel(m.chars)}</span>
                   )}
+                  {props.rowExtra?.(m)}
                   <span className="ml-auto shrink-0 font-mono text-xs text-muted">{size(m.bytes)}</span>
                   {!props.compact && <span className="shrink-0 text-xs text-muted">{uploadedLabel(m)}</span>}
                 </span>

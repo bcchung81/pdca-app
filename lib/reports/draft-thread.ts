@@ -221,13 +221,15 @@ export interface TodoItem {
   jump?: { kind: "need" | "fig" | "weak" | "comment"; text?: string; nth?: number; block?: number };
   /** 카드 화면으로(원장에 올해 실적 넣기 — AI 작성지원 「실적 반영」) */
   card?: boolean;
+  /** 줄 끝 링크(평가구분 지표의 「실적 자료 올리기」 → 자료 창 그 항목 · 「그림 수치 확인」 → 확인 페이지) — 글자는 label 그대로 */
+  link?: { href: string; label: string };
   /** 경고 등급(문장 고치기 — 막힘이면 앞) */
   level?: "block" | "info";
   /** 성과관리팀 코멘트가 미해결 */
   open?: boolean;
 }
 
-export type TodoKey = "comment" | "card" | "upload" | "text";
+export type TodoKey = "comment" | "card" | "upload" | "image" | "text";
 export interface TodoGroup {
   key: TodoKey;
   title: string;
@@ -247,18 +249,26 @@ export interface TodoInput {
   warnings: string[];
   /** 근거 약한 문장 */
   weak: string[];
-  /** 아직 집필하지 않은 구성안의 자료 필요 재료 */
+  /** 구성안의 자료 필요 재료(집필 뒤에도 — 2026-12-07) */
   outlineNeeds: string[];
   /** 성과관리팀 코멘트(이 과제) — meta = 「종류 · 쓴 사람 · 때」 */
   comments: Array<{ body: string; meta: string; blockIndex: number | null; open: boolean }>;
   /** 평가구분 지표 초안(주체 열쇠 unit: — 부르는 쪽 threadOf가 uid로 정함): 「채울 자료」 묶음·원장 실적 줄을 지표 말로(UNIT_GROUP). 없으면 카드 글 그대로 */
   unit?: boolean;
+  /**
+   * 평가구분 지표의 올릴 자료(lib/evals/upload-needs.ts unitNeedsOf — 2026-12-07 결정 3 B): 있으면 「실적 자료 올리기」의 【확인】 줄을 평가내용별 한 줄로 묶고
+   * (막힌 자리 수·필요한 자료·자료 창 링크), 구성안 자료 필요는 이 줄에 들어 있어 「자료 올리기」에 따로 싣지 않음. 없으면 예전 그대로
+   */
+  unitNeeds?: Array<{ evalNo: number | null; title: string; blocked: number; need: string; href: string }>;
+  /** 그림 판독·확인 전 수치가 있는 파일(파일마다 한 줄, 링크 = 확인 페이지 — lib/ai/image-reads.ts). 없으면 묶음 없음 */
+  imageChecks?: Array<{ name: string; pending: number; total: number; href: string }>;
 }
 
 const GROUP: Record<TodoKey, { title: string; hint: string }> = {
   comment: { title: "성과관리팀 코멘트", hint: "블록 번호를 누르면 왼쪽 종이의 그 블록으로" },
   card: { title: "카드에 실적 넣기", hint: "원장 카드에 올해 실적을 넣고 다시 쓰면 노란 칸이 채워집니다" },
   upload: { title: "자료 올리기", hint: "근거 자료(📎)나 사진을 넣을 자리입니다" },
+  image: { title: "그림 수치 확인", hint: "AI가 그림에서 읽은 수치 — 그림 한 장씩 맞음·고침을 확인하면 근거가 됩니다" },
   text: { title: "문장 고치기", hint: "누르면 왼쪽 종이의 그 자리로 — 글을 두 번 눌러 고치거나 끌어 골라 AI에 고쳐 달라고 합니다" },
 };
 
@@ -268,7 +278,7 @@ const UNIT_GROUP: Partial<Record<TodoKey, { title: string; hint: string }>> = {
 };
 
 /** 경고 앞머리 → 행동 묶음(나머지는 문장 고치기) */
-const HEAD_GROUP: Record<string, TodoKey> = { "올해 실적": "card", 첨부: "upload", 그림: "upload", "그림 자리": "upload" };
+const HEAD_GROUP: Record<string, TodoKey> = { "올해 실적": "card", 첨부: "upload", 그림: "upload", "그림 자리": "upload", "그림 판독 수치": "image" };
 
 /** 판면 경고는 mm 대신 뜻으로(원문은 title) */
 function plainWarning(w: string): { text: string; title?: string } {
@@ -278,15 +288,18 @@ function plainWarning(w: string): { text: string; title?: string } {
 }
 
 /**
- * 할 일 묶음(빈 묶음은 뺌): 성과관리팀 코멘트 → 카드에 실적 넣기(원장 실적 없음·【확인】·올해 실적 경고) → 자료 올리기(구성안 자료 필요·그림 자리·첨부·그림 경고)
- * → 문장 고치기(막힘 경고 → 근거 약한 문장 → 참고 경고). count는 코멘트 중 미해결만 셈.
+ * 할 일 묶음(빈 묶음은 뺌): 성과관리팀 코멘트 → 카드에 실적 넣기(원장 실적 없음·【확인】(unitNeeds가 있으면 평가내용별 한 줄)·올해 실적 경고) → 자료 올리기(구성안 자료 필요·그림 자리·첨부·그림 경고)
+ * → 그림 수치 확인(imageChecks) → 문장 고치기(막힘 경고 → 근거 약한 문장 → 참고 경고). count는 코멘트 중 미해결만 셈.
  */
 export function draftTodo(i: TodoInput): { groups: TodoGroup[]; count: number } {
-  const g: Record<TodoKey, TodoItem[]> = { comment: [], card: [], upload: [], text: [] };
+  const g: Record<TodoKey, TodoItem[]> = { comment: [], card: [], upload: [], image: [], text: [] };
   for (const c of i.comments) g.comment.push({ text: c.body, note: c.meta, open: c.open, ...(c.blockIndex !== null ? { jump: { kind: "comment", block: c.blockIndex } } : {}) });
   for (const k of i.kpi) g.card.push({ text: `${k.name}${k.unit ? `(${k.unit})` : ""} ${i.year}년 실적이 ${i.unit ? "매칭 과제 원장에 없습니다" : "원장에 없음"}`, note: `목표 ${k.target || "—"} · 전년 ${k.prev || "—"}`, card: true });
-  for (const n of i.needs) g.card.push({ text: n, note: "초안의 노란 칸", jump: { kind: "need", text: n } });
-  for (const n of i.outlineNeeds) g.upload.push({ text: n, note: "구성안이 근거에서 찾지 못한 재료" });
+  if (i.unitNeeds)
+    for (const u of i.unitNeeds)
+      g.card.push({ text: `${u.evalNo === null ? "" : `평가내용 ${u.evalNo} `}${u.title}`.trim(), note: [u.blocked ? `막힌 자리 ${u.blocked}곳` : "", u.need].filter(Boolean).join(" · "), link: { href: u.href, label: "자료 창에서 올리기" } });
+  else for (const n of i.needs) g.card.push({ text: n, note: "초안의 노란 칸", jump: { kind: "need", text: n } });
+  if (!i.unitNeeds) for (const n of i.outlineNeeds) g.upload.push({ text: n, note: "구성안이 근거에서 찾지 못한 재료" });
   for (const f of i.figures) g.upload.push({ text: `${f.label} — ${f.desc}`, note: "초안의 빗금 칸(사진·그림 자리)", jump: { kind: "fig", text: f.desc, nth: f.nth } });
   const textBlock: TodoItem[] = [];
   const textInfo: TodoItem[] = [];
@@ -297,10 +310,11 @@ export function draftTodo(i: TodoInput): { groups: TodoGroup[]; count: number } 
     if (key !== "text") g[key].push(item);
     else (level === "block" ? textBlock : textInfo).push(item);
   }
+  for (const c of i.imageChecks ?? []) g.image.push({ text: c.name, note: `확인 전 ${c.pending} / 그림 ${c.total}장`, link: { href: c.href, label: "확인하기" }, level: "block" });
   const weak = i.weak.map((w): TodoItem => ({ text: w.replace(/\*\*/g, ""), note: "근거와 겹치는 말이 적은 문장 — 원자료로 확인", jump: { kind: "weak", text: w } }));
   g.text.push(...textBlock, ...weak, ...textInfo);
   const groups = (Object.keys(GROUP) as TodoKey[]).filter((k) => g[k].length).map((k) => ({ key: k, ...GROUP[k], ...(i.unit ? UNIT_GROUP[k] : {}), items: g[k] }));
-  const count = g.card.length + g.upload.length + g.text.length + g.comment.filter((x) => x.open).length;
+  const count = g.card.length + g.upload.length + g.image.length + g.text.length + g.comment.filter((x) => x.open).length;
   return { groups, count };
 }
 

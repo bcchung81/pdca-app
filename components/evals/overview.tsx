@@ -1,9 +1,9 @@
 import Link from "next/link";
-import { Suspense } from "react";
+import { type ReactNode, Suspense } from "react";
 import { loadKindDraftsOnce } from "../../app/(app)/evals/overview-load.ts";
-import { pageTotals } from "../../lib/evals/overview.ts";
+import { pageNote, pageTotals, unitVolume } from "../../lib/evals/overview.ts";
 import { withReturn } from "../../lib/nav/return-to.ts";
-import { Peek } from "../ui/kit";
+import { Peek, Tag } from "../ui/kit";
 
 // 지표 목록의 모아 보기 부품(async 서버 부품 — 부른 쪽이 Suspense로 감쌈): 초안 어림 합·【확인】 수·쪽수 한 줄·【확인】 옆 창
 
@@ -27,22 +27,47 @@ export async function TodoCount({ kind }: { kind: string }) {
   const d = await loadKindDraftsOnce(kind);
   if (!d.ok) return <>—</>;
   const n = d.units.reduce((s, u) => s + (u.todos?.count ?? 0), 0);
-  return <span className={n ? "text-warn" : undefined}>{n}</span>;
+  // 남은 일이라 기본 글자색(갈색은 막힘에만)
+  return <span className={n ? "text-ink" : undefined}>{n}</span>;
 }
 
-/** 한도 한 줄 — 넘으면 경고, 아니면 한도 원문(합이 세지 않는 장이 있을 때) */
+/** 한도 한 줄 — 넘으면 경고, 아니면 「본문 배정/한도쪽 · 초안 어림 N쪽」 한 마디(원문은 title — lib/evals/overview.ts pageNote) */
 export async function PageNote({ kind }: { kind: string }) {
   const t = await totalsOf(kind);
-  if (!t) return null;
-  const over = [t.overAssigned && `쪽 배정 합 ${t.assigned}쪽`, t.overDraft && `초안 어림 합 ${t.draft}쪽`].filter(Boolean).join(" · ");
-  if (!over && !(t.limitRaw && t.outside)) return null;
-  const text = over
-    ? `${over}이 전체 쪽수 한도 ${t.limit}쪽을 넘습니다${t.limitRaw ? ` — 한도 원문: ${t.limitRaw}` : ""}`
-    : `합은 지표 본문만 셉니다(앱이 쓰지 않는 장 ${t.outside}개 제외) — 한도 원문: ${t.limitRaw}`;
+  const note = t ? pageNote(t) : null;
+  if (!note) return null;
   return (
-    <p title={text} className={`min-w-0 truncate text-xs ${over ? "font-semibold text-warn" : "text-muted"}`}>
-      {text}
+    <p title={note.title} className={`min-w-0 truncate text-xs ${note.over ? "font-semibold text-warn" : "text-muted"}`}>
+      {note.text}
     </p>
+  );
+}
+
+/**
+ * 목록 「초안」 칸(지표 한 줄, td 안 Suspense — 기다리는 동안은 상태 표지 tag): 초안이 있으면 「어림/배정쪽」(작업대 분량 칩과 같은 판정·톤) + 【확인】 N,
+ * 확정이면 상태 표지 + 어림, 구성안·없음은 상태 표지 그대로. 값은 통계 「초안 어림 합」·「【확인】」과 같은 셈(loadKindDraftsOnce 한 번)
+ */
+export async function DraftCell({ kind, unitId, state, tag }: { kind: string; unitId: string; state: "none" | "outline" | "draft" | "confirmed"; tag: ReactNode }) {
+  if (state === "none" || state === "outline") return <>{tag}</>;
+  const d = await loadKindDraftsOnce(kind);
+  const u = d.ok ? d.units.find((x) => x.id === unitId) : undefined;
+  if (!u || u.state !== "draft") return <>{tag}</>;
+  const v = unitVolume(u.pages, u.assigned);
+  const n = u.todos?.count ?? 0;
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      {state === "confirmed" && tag}
+      {v && (
+        <Tag tone={v.off ? "warn" : "muted"} title={v.title}>
+          {v.text}
+        </Tag>
+      )}
+      {n > 0 && (
+        <span className="shrink-0 font-mono text-xs text-ink" title={`이 초안의 【확인: …】 자리표시 ${n}곳(같은 문구는 한 번)`}>
+          【확인】 {n}
+        </span>
+      )}
+    </span>
   );
 }
 

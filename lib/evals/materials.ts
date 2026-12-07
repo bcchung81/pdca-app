@@ -16,6 +16,7 @@ import type { YearActuals } from "../reports/actuals.ts";
 import type { LensRef } from "../reports/lens.ts";
 import { type MgDraftContext, mgMaterialsPrompt } from "../reports/mg-draft.ts";
 import type { MgPart } from "../reports/mg-types.ts";
+import { hasImageReadSpans } from "../reports/image-read-text.ts";
 import type { ReportFile, ReportSource } from "../reports/section.ts";
 import type { EvFileView } from "./file-sections.ts";
 import { fileNoteOf, isEvalDocType } from "./files.ts";
@@ -78,10 +79,14 @@ export function evSources(ordered: readonly EvFile[]): ReportSource[] {
 /** 구성안 근거 자리(Composition.sources.eval) — evSources와 같은 파일 id */
 export const evSourceIds = (ordered: readonly EvFile[]) => ordered.map((f) => f.id);
 
-/** 파일 하나의 표지 글(files.note.* — 없으면 「이 지표 자료(수치를 근거로 씀)」) */
+/**
+ * 파일 하나의 표지 글(files.note.* — 없으면 「이 지표 자료(수치를 근거로 씀)」). 숫자 근거 파일에 확인 전 그림 판독 구간이 남았으면 「구간 수치는 AI가 그림을 보고 읽은 값 —
+ * 써도 되며 확인 전으로 표시」(files.relation.imageRead — 카드 갈래 section.ts fileRelationText와 같은 절, 2026-12-07)
+ */
 function relationOf(p: PromptSet, f: EvFile, planSubject: boolean): string {
   const note = isEvalDocType(f.docType) ? fileNoteOf(f.docType, { planSubject, evidence: evNumberEvidence(f) }) : null;
-  return fillFrom(p, "request", note ? `files.note.${note}` : "files.relation.card");
+  const base = fillFrom(p, "request", note ? `files.note.${note}` : "files.relation.card");
+  return evNumberEvidence(f) && hasImageReadSpans(f.text) ? `${base} — ${fillFrom(p, "request", "files.relation.imageRead")}` : base;
 }
 
 /**

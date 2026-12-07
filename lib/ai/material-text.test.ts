@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { MATERIAL_TABLES, type MaterialRow, PARSER_VERSION, type ParseOutcome, fileRefs, materialState, parseColumns, saveParsed } from "./material-text.ts";
+import { imageReadBlock, imageReadSegments, readImageChecks, readTextHash, splitImageReads } from "./image-reads.ts";
+import { MATERIAL_TABLES, type MaterialRow, PARSER_VERSION, PENDING_IMAGES_SUFFIX, type ParseOutcome, fileRefs, materialState, parseColumns, priorImageReads, saveParsed, withImageChecks } from "./material-text.ts";
+import { withoutImageReads } from "../reports/image-read-text.ts";
 
 const row = (over: Partial<MaterialRow> = {}): MaterialRow => ({
   id: "m1",
@@ -40,6 +42,7 @@ test("저장 칸: 읽은 글·글자 수·판·시각, 실패는 글 없이 사�
     parsed_at: at.toISOString(),
     parse_error: null,
     parsed_chars: 3,
+    image_segments: [],
   });
   const failed = parseColumns({ status: "failed", text: "", error: "글자를 읽지 못함", sha256: "h" }, at);
   assert.equal(failed.parsed_text, null);
@@ -123,4 +126,47 @@ test("읽은 글 저장: 세 번째 표(eval_materials)도 같은 칸·같은 �
   const calls: Array<{ table: string; patch: unknown; eq: Array<[string, unknown]> }> = [];
   assert.equal(await saveParsed(fakeDb([{ id: "e1", storage_path: path }], calls), "eval_materials", "e1", path, o, now), true);
   assert.deepEqual(calls, [{ table: "eval_materials", patch: parseColumns(o, now), eq: [["id", "e1"], ["storage_path", path]] }]);
+});
+
+// ---------------------------------------------------------------------------
+// 그림 판독(2026-12-07)
+
+const K1 = "0123456789abcdef";
+const K2 = "fedcba9876543210";
+const doc = `머리 12건\n${imageReadBlock({ key: K1, label: "문서 속 그림 1(image_001.png)", text: "가상 성과 321건" })}\n가운데\n${imageReadBlock({ key: K2, label: "문서 속 그림 2(image_002.png)", text: "가상 표 12,345회" })}\n끝`;
+
+test("저장 칸(그림 판독): 판독 구간 요약을 읽은 글과 함께 쓰고, 문서 속 그림 보류가 있으면 판에 보류 꼬리(materialState stale — 다시 읽음), 실패는 빈 요약", () => {
+  const ok = parseColumns({ status: "parsed", text: doc, error: null, sha256: "h" });
+  assert.deepEqual(ok.image_segments.map((s) => [s.key, s.label]), [[K1, "문서 속 그림 1(image_001.png)"], [K2, "문서 속 그림 2(image_002.png)"]]);
+  assert.equal(ok.parser_version, PARSER_VERSION);
+  const pend = parseColumns({ status: "parsed", text: doc, error: null, sha256: "h", pendingImages: 2 });
+  assert.equal(pend.parser_version, `${PARSER_VERSION}${PENDING_IMAGES_SUFFIX}`);
+  assert.equal(materialState(row({ parsed_text: doc, parser_version: pend.parser_version })), "stale");
+  assert.deepEqual(parseColumns({ status: "failed", text: "", error: "x", sha256: "h", pendingImages: 1 }).image_segments, []);
+  assert.equal(parseColumns({ status: "failed", text: "", error: "x", sha256: "h", pendingImages: 1 }).parser_version, PARSER_VERSION, "보류 꼬리는 읽은 글이 있을 때만");
+});
+
+test("앞선 판독(다시 읽기): 같은 그림설명 판으로 만든 저장본의 구간만 열쇠별로, 판이 다르거나 글이 없으면 빈 표", () => {
+  const prior = priorImageReads({ parsed_text: doc, parser_version: `${PARSER_VERSION}${PENDING_IMAGES_SUFFIX}` });
+  assert.deepEqual([...prior.values()].map((p) => [p.key, p.text]), [[K1, "가상 성과 321건"], [K2, "가상 표 12,345회"]]);
+  assert.equal(priorImageReads({ parsed_text: doc, parser_version: "kordoc-4.15.3/att-2+describe-1" }).size, 0);
+  assert.equal(priorImageReads({ parsed_text: null, parser_version: PARSER_VERSION }).size, 0);
+});
+
+test("확인 반영 글(withImageChecks): 맞음은 표지를 걷고 글만, 고침은 사람 글, 확인 전은 표지째 — 남은 구간을 빼면 splitImageReads의 확인된 글과 같음", () => {
+  const checks = readImageChecks({
+    [K1]: { status: "confirmed", textHash: readTextHash("가상 성과 321건"), by: "u", at: "t" },
+  });
+  const one = withImageChecks(doc, checks);
+  assert.equal(imageReadSegments(one).length, 1, "확인 전 구간(K2)만 남음");
+  assert.ok(one.startsWith("머리 12건\n가상 성과 321건\n가운데\n[그림 판독 fedcba9876543210"));
+  assert.equal(withoutImageReads(one), splitImageReads(doc, checks).confirmed);
+  const edited = readImageChecks({ [K2]: { status: "edited", textHash: "0000000000000000", text: "사람 표 59,865회", by: "u", at: "t" } });
+  const two = withImageChecks(doc, edited);
+  assert.ok(two.endsWith("\n가운데\n사람 표 59,865회\n끝"));
+  assert.equal(withoutImageReads(two), splitImageReads(doc, edited).confirmed);
+  const stale = readImageChecks({ [K1]: { status: "confirmed", textHash: "0000000000000000", by: "u", at: "t" } });
+  assert.equal(withImageChecks(doc, stale), doc, "글이 바뀐 구간의 맞음은 무효(확인 전 그대로)");
+  assert.equal(withImageChecks(doc, undefined), doc);
+  assert.equal(withImageChecks("구간 없는 글", checks), "구간 없는 글");
 });

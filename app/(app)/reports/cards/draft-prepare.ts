@@ -2,7 +2,7 @@ import "server-only";
 
 import { revalidatePath } from "next/cache";
 import { AttachmentError, loadMaterialTexts } from "../../../../lib/ai/attachments.ts";
-import { MATERIAL_COLS, type MaterialDoc, type MaterialRow } from "../../../../lib/ai/material-text.ts";
+import { MATERIAL_COLS, type MaterialDoc, type MaterialRow, withImageChecks } from "../../../../lib/ai/material-text.ts";
 import { fileRelation } from "../../../../lib/reports/material-match.ts";
 import { missingSources } from "../../../../lib/reports/draft-sources.ts";
 import { CliFailedError } from "../../../../lib/ai/cli-result.ts";
@@ -199,7 +199,8 @@ export async function prepareDraft(uid: string, sources?: DraftSources, opts: { 
   // 이 과제에 사람이 확정한 보고서 추가자료 연결(참고자료 3단계) — 확정한 자료의 수치만 숫자 근거로 인정. 연결 없음은 「같은 보고서 자료」(넣되 숫자 근거 아님)
   const { data: links } = reportRows.length ? await supabase.from("report_material_cards").select("material_id").eq("card_id", card.id).eq("status", "confirmed").in("material_id", reportRows.map((m) => m.id)) : { data: [] };
   const confirmed = new Set((links ?? []).map((l) => String(l.material_id)));
-  const files: DraftFile[] = [...cardText.docs, ...reportText.docs].map((d) => ({ ...d, ...fileRelation(d, confirmed) }));
+  // 글 = 그림 판독 사람 확인을 반영한 글(확인한 구간은 표지를 걷고 고친 구간은 사람 글, 확인 전 구간은 표지째 — 숫자 셈이 「확인 전」으로 가름, lib/ai/material-text.ts withImageChecks)
+  const files: DraftFile[] = [...cardText.docs, ...reportText.docs].map((d) => ({ ...d, text: withImageChecks(d.text, d.imageChecks), ...fileRelation(d, confirmed) }));
   const skipped = [...cardText.failed, ...reportText.failed].map((f) => `「${f.name}」(${f.error})`);
 
   // 경영관리 카드: 대상사업·실행과제·목차·형제 짜임·주요사업 전년 절(rpt25-biz) 대신 지표의 전년 보고서 골격(rpt25-mg)으로 — 평가 근거·공통 지식 묶음은 같은 함수가 트랙으로 가름

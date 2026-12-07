@@ -35,7 +35,7 @@ import { type SplitSibling, splitHeadPrompt, splitSiblingsPrompt } from "../repo
 import type { FollowupBasis } from "./followup.ts";
 import { type ChatRequest, type ChatResult, chatPrompt } from "./chat.ts";
 import { dataText } from "./envelope.ts";
-import type { DescribeInput } from "./describe.ts";
+import { type DescribeInput, describeKindLabel } from "./describe.ts";
 import { type MatchResult, matchPrompt, matchShared } from "./match.ts";
 import { streamClock } from "./stream-timing.ts";
 import { API_TOTAL_MS, apiErrorKind, apiErrorMessage, deadlinePassed, remainingMs, shouldRetryApi, switchesKey } from "./api-errors.ts";
@@ -366,7 +366,7 @@ export interface DescribeCall {
 }
 
 /**
- * 첨부 그림 설명 한 번(참고자료 4단계, light 등급): 이미지 한 장 또는 글이 없는 스캔 PDF → 보이는 글자·수치·장면을 적은 글.
+ * 첨부 그림 설명 한 번(참고자료 4단계, light 등급): 이미지 한 장(첨부 그림 파일·문서 속 그림 — 2026-12-07 그림 판독) 또는 글이 없는 스캔 PDF → 보이는 글자·수치·장면을 적은 글.
  * **API 경로에서만** — Claude Code CLI(`--tools ""`)는 그림을 받지 못한다. 그래서 CLI로 돌면 AiUnavailableError(호출자가 「나중에 읽음」으로 미룸).
  * 본문은 저장하지 않고 호출 기록(토큰)만 ai_requests(feature material_describe)에 남김(호출자가)
  */
@@ -374,7 +374,7 @@ export async function callDescribe(input: DescribeInput): Promise<DescribeCall> 
   if (aiProvider() !== "api") throw new AiUnavailableError("그림 설명은 API 경로에서만 만들 수 있습니다(AI_PROVIDER=api — Claude Code CLI는 그림을 받지 못함). 나중에 API로 돌 때 읽습니다.");
   const { prompts, schema } = describePrompts();
   const system = fillFrom(prompts, "system", "system");
-  const prompt = fillFrom(prompts, "request", "prompt", { name: input.name, kind: input.kind === "pdf" ? "스캔 PDF" : "이미지" });
+  const prompt = fillFrom(prompts, "request", "prompt", { name: input.name, kind: describeKindLabel(input) });
   const r = await structuredApi({ feature: "material_describe", system, prompt, schema, maxTokens: FEATURE_MAX_TOKENS.material_describe, media: { kind: input.kind, mime: input.mime, data: Buffer.from(input.bytes).toString("base64") } });
   return { description: r.output.description, model: r.model, usage: r.usage };
 }

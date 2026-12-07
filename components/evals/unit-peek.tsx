@@ -20,7 +20,7 @@ export function UnitPeek({ unit, kindName, canManage, closeHref }: { unit: UnitS
     unit.pagesAssigned,
   );
   return (
-    <Peek label="지표 설정" title={unit.name} eyebrow={`${kindName} · ${unit.officialNo ?? unit.id}`} closeHref={closeHref} width={760}>
+    <Peek label="지표 설정" title="지표 설정" eyebrow={`${kindName} · ${unit.officialNo ?? unit.id} ${unit.name}`} closeHref={closeHref} width={760}>
       <div className="flex flex-col gap-5 p-6 max-md:p-4">
         <Facts
           rows={[

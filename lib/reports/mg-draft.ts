@@ -33,7 +33,7 @@ import { PDCA_REQUEST_SECTIONS, mgPdcaPrompt, mgPdcaSkeleton } from "./mg-pdca.t
 import { conflictWarnings, titleDoneWarning } from "./mg-consistency.ts";
 import { proseIssues } from "./prose.ts";
 import { resultPlanWarning } from "./result-plan.ts";
-import { type Marker, type ReportFile, type ReportSectionSpec, cleanLine, evidenceKey, fileRelationKey, knownNumbers, quoteFoundIn, resultRepeatIssue, sectionText, signalWarnings, styleWarnings, unknownNumbersIn } from "./section.ts";
+import { type Marker, type ReportFile, type ReportSectionSpec, cleanLine, evidenceKey, fileRelationText, imagePendingWarning, knownNumbers, numberStates, quoteFoundIn, resultRepeatIssue, sectionText, signalWarnings, styleWarnings } from "./section.ts";
 import { textShapeWarnings } from "./text-shape.ts";
 import { arrowTitleWarnings, bareBoxWarnings } from "./title-checks.ts";
 import type { LooseJson } from "../loose-json.ts";
@@ -188,6 +188,7 @@ export const MG_REQUEST_SECTIONS = [
   "files.relation.biz-draft",
   "files.relation.described",
   "files.relation.biz-described",
+  "files.relation.imageRead",
   "plan.head",
   "plan.conflict.head",
   "plan.conflict.item",
@@ -285,7 +286,7 @@ export function mgMaterialsPrompt(p: PromptSet, card: Json, ctx: MgDraftContext,
   if (files.length) {
     lines.push("", r("files.head", { count: files.length }));
     files.forEach((f, i) => {
-      lines.push("", r("files.item", { n: i + 1, name: dataText(f.name), relation: r(`files.relation.${fileRelationKey(f)}` as RequestKey) }));
+      lines.push("", r("files.item", { n: i + 1, name: dataText(f.name), relation: fileRelationText((k) => r(k as RequestKey), f) }));
       // 첨부 글은 HTML 표를 편 글(flattenHtmlTables — 주요사업 sectionPrompt·작성지원과 같게, 2026-11-26)로 봉투에 넣음(봉투 이름의 여닫는 태그만 무력화, lib/ai/envelope.ts).
       // 숫자 대조는 원문 그대로, 인용 대조 열쇠(evidenceKey)는 원문 + 편 글
       lines.push(dataEnvelope("attachment", flattenHtmlTables(f.text)));
@@ -561,6 +562,8 @@ function mgShapeWarnings(spec: ReportSectionSpec, volume?: MgDraftContext["volum
 export interface MgDraftCheck {
   spec: ReportSectionSpec;
   unknownNumbers: string[];
+  /** 근거에는 없지만 확인 전 그림 판독 구간에 있는 숫자(section.ts numberStates — 막힘 경고, 저장하지 않음) */
+  imagePending: string[];
   warnings: string[];
   /** 앱이 정리하며 뺀 블록의 종류·모양(cleanBlocks) — 구성안 지킴 셈에서 덜어냄 */
   droppedShapes: Array<{ kind: string; variant: string }>;
@@ -643,7 +646,7 @@ export function verifyMgDraft(out: MgDraftOutput, card: Json, plan: Composition,
   const known = knownNumbers(card, extraText);
   const isKnown = (t: string) => known.has(numKey(t)) || known.has(numKey(t).replace(/(%|배)$/, ""));
   const text = mgSpecText(spec);
-  const unknownNumbers = unknownNumbersIn(stripNeeds(mgSpecText(spec, true)), isKnown);
+  const { unknown: unknownNumbers, imagePending } = numberStates(stripNeeds(mgSpecText(spec, true)), isKnown, extraText);
   const warnings: string[] = [];
   const missingPart = missingPartsWarning(parts, used);
   if (missingPart) warnings.push(missingPart);
@@ -655,6 +658,7 @@ export function verifyMgDraft(out: MgDraftOutput, card: Json, plan: Composition,
   if (year) warnings.push(...yearIssues(blocks, [], text, year, needsCap(used.length), unit ? { unit } : {}).map((x) => `올해 실적: ${x}`));
   const where = unit ? "근거 자료" : extraText.trim() ? "카드·근거 자료" : "카드";
   if (unknownNumbers.length) warnings.push(`${where}에 없는 숫자 ${unknownNumbers.length}개 — 원자료로 확인하거나 지워 주세요: ${unknownNumbers.slice(0, 8).join(", ")}`);
+  if (imagePending.length) warnings.push(imagePendingWarning(imagePending));
   warnings.push(...consistencyWarnings(spec, today));
   const scores = groundScores(spec, `${cardOutline(card)}\n${inspectionCardText(card)}\n${extraText}`);
   const weak = scores.filter((x) => x.overlap < GROUND_WEAK);
@@ -666,7 +670,7 @@ export function verifyMgDraft(out: MgDraftOutput, card: Json, plan: Composition,
   const planned = resultPlanWarning(spec, today);
   if (planned) warnings.push(planned);
   warnings.push(...signalWarnings(spec, card));
-  return { spec, unknownNumbers, warnings, droppedShapes, closed: closed.keys };
+  return { spec, unknownNumbers, imagePending, warnings, droppedShapes, closed: closed.keys };
 }
 
 /** 값 충돌(막힘 — spec.mg.conflicts의 버린 값이 남은 블록)·제목 완료형(참고) — 집필 점검·다시 점검이 같은 spec에서 같은 글을 냄(mg-consistency.ts, 2026-10-30) */
@@ -676,7 +680,7 @@ function consistencyWarnings(spec: ReportSectionSpec, today?: string): string[] 
 }
 
 /** 사람이 고친 경영관리 초안 다시 점검(블록 고치기·직접 고치기·되돌리기 뒤): 숫자 대조·값 충돌·제목 완료형(spec.mg.conflicts — 구성안 없이)·문체·올해 실적·문장·근거 약함·추진성과로 닫기·빈 칸·그림 자리·도식 반복·분량(spec.mg.pages — 평가구분 지표는 opts.volume, verifyMgDraft ctx.volume과 같은 셈). 판면 맞추기 없음 */
-export function recheckMgSection(spec: ReportSectionSpec, card: Json, extraText = "", year?: number, today?: string, opts: { volume?: MgDraftContext["volume"]; subject?: MgDraftContext["subject"] } = {}): { spec: ReportSectionSpec; unknownNumbers: string[]; warnings: string[] } {
+export function recheckMgSection(spec: ReportSectionSpec, card: Json, extraText = "", year?: number, today?: string, opts: { volume?: MgDraftContext["volume"]; subject?: MgDraftContext["subject"] } = {}): { spec: ReportSectionSpec; unknownNumbers: string[]; imagePending: string[]; warnings: string[] } {
   const known = knownNumbers(card, extraText);
   const next: ReportSectionSpec = { ...spec };
   // 평가구분 지표: 부르는 쪽 표지 또는 지표 초안에만 있는 spec.ev(분량 채움 보강 mg-fill.ts mgFillPatch의 다시 점검도 집필 점검과 같은 글을 내게)
@@ -685,7 +689,7 @@ export function recheckMgSection(spec: ReportSectionSpec, card: Json, extraText 
   // 지적개선 표지 자리도 고친 블록 글로 다시 정함(필드가 없던 초안도 이때 정해짐)
   withFinding(next, card);
   const text = mgSpecText(next);
-  const unknownNumbers = unknownNumbersIn(stripNeeds(mgSpecText(next, true)), (t) => known.has(numKey(t)) || known.has(numKey(t).replace(/(%|배)$/, "")));
+  const { unknown: unknownNumbers, imagePending } = numberStates(stripNeeds(mgSpecText(next, true)), (t) => known.has(numKey(t)) || known.has(numKey(t).replace(/(%|배)$/, "")), extraText);
   const warnings: string[] = [];
   const strict = Boolean(next.mg?.strictClose);
   const open = next.mg ? unclosedParts(next.mg.parts, next.blocks ?? [], next.mg.at, strict, next.mg.closeThemes) : [];
@@ -694,6 +698,7 @@ export function recheckMgSection(spec: ReportSectionSpec, card: Json, extraText 
   if (year) warnings.push(...yearIssues(next.blocks ?? [], [], text, year, needsCap(next.mg?.parts.length ?? 1), unit ? { unit } : {}).map((x) => `올해 실적: ${x}`));
   const where = unit ? "근거 자료" : extraText.trim() ? "카드·근거 자료" : "카드";
   if (unknownNumbers.length) warnings.push(`${where}에 없는 숫자 ${unknownNumbers.length}개 — 원자료로 확인하거나 지워 주세요: ${unknownNumbers.slice(0, 8).join(", ")}`);
+  if (imagePending.length) warnings.push(imagePendingWarning(imagePending));
   warnings.push(...consistencyWarnings(next, today));
   warnings.push(...proseIssues(next).map((x) => `문장: ${x}`), ...mgResultRepeats(next));
   const planned = resultPlanWarning(next, today);
@@ -706,5 +711,5 @@ export function recheckMgSection(spec: ReportSectionSpec, card: Json, extraText 
     warnings.push(`근거 약함: 근거 글과 겹치는 말이 적은 문장 ${weak.length}개(판단 ${scores.length}개 중) — 원자료로 확인해 주세요: ${[...weak].sort((a, b) => a.overlap - b.overlap).slice(0, 5).map((x) => `「${x.text.slice(0, 30)}…」`).join(" / ")}`);
   } else delete next.ground;
   if (next.humanEdits?.length) warnings.push(`사람이 고친 블록 ${next.humanEdits.length}개(${next.humanEdits.map((i) => i + 1).join("·")}번) — 다시 만들면 사라집니다(수정 이력에는 남음).`);
-  return { spec: next, unknownNumbers, warnings };
+  return { spec: next, unknownNumbers, imagePending, warnings };
 }

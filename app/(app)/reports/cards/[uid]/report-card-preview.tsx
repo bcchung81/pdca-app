@@ -10,7 +10,7 @@ import { UNIT_WORDS } from "../../../../../components/reports/unit-words.ts";
  * 왼쪽 미리보기: 회색 바탕에 종이(작업 공간이 가운데에 두고 남는 폭에 맞춰 확대, 좁으면 가로 스크롤).
  * 블록마다 data-block(여백 메모 자리), 추진성과 상자는 data-result(블록 고치기 대상 -1)
  */
-export function ReportCardPreview({ spec, unknown, weak, canWrite, hasOutline, broken, unit = false }: { spec: ReportSectionSpec | null; unknown: string[]; weak: string[]; canWrite: boolean; hasOutline: boolean; /** 저장된 초안이 모양 검사에 걸린 까닭(lib/reports/draft-recount.ts readDraftSpec) — 있으면 그리지 않고 안내 */ broken?: string | null; /** 평가구분 지표 초안(보기 전용 안내만 지표 말로) */ unit?: boolean }) {
+export function ReportCardPreview({ spec, unknown, imagePending = [], weak, canWrite, hasOutline, broken, unit = false }: { spec: ReportSectionSpec | null; unknown: string[]; /** 확인 전 그림 판독 수치(주황 점선 — lib/reports/draft-recount.ts RecountView.imagePending) */ imagePending?: string[]; weak: string[]; canWrite: boolean; hasOutline: boolean; /** 저장된 초안이 모양 검사에 걸린 까닭(lib/reports/draft-recount.ts readDraftSpec) — 있으면 그리지 않고 안내 */ broken?: string | null; /** 평가구분 지표 초안(보기 전용 안내만 지표 말로) */ unit?: boolean }) {
   if (!spec && broken) return <BrokenDraft reason={broken} canWrite={canWrite} unit={unit} />;
   if (!spec) {
     return (
@@ -35,7 +35,7 @@ export function ReportCardPreview({ spec, unknown, weak, canWrite, hasOutline, b
   let html: string;
   try {
     // 두 번 눌러 고치기 표지(editMarks)는 고칠 수 있을 때만(canWrite는 보관·부서 잠금·권한을 이미 반영)
-    html = sectionHtml(spec, unknown, { weak, repeats: true, blockMarks: true, resultMark: true, editMarks: canWrite && spec.version === 3 });
+    html = sectionHtml(spec, unknown, { weak, imagePending, repeats: true, blockMarks: true, resultMark: true, editMarks: canWrite && spec.version === 3 });
   } catch (e) {
     console.error("ReportCardPreview", spec.card?.id, e);
     return <BrokenDraft reason="초안을 그리지 못함" canWrite={canWrite} unit={unit} />;

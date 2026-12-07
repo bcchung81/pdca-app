@@ -8,6 +8,7 @@ import { fmtDateTime } from "../../lib/format.ts";
 import { AI_EXCLUDED_REASON, EVAL_DOC_TYPES, EVAL_DOC_TYPE_LABEL, EVAL_EDITION_MAX, type EvalDocType, SENSITIVE_MEANING, evidenceAllowed, evidenceLockReason, isEvalDocType, isScannedFile } from "../../lib/evals/files.ts";
 import { type EvScope, scopeColumn, scopeLabel } from "../../lib/evals/scope.ts";
 import { EVAL_NO_LOCK, NARROW_NOTE, PEER_NOTE, PEER_TAG_TITLE, type PickMode, editChange, isPeerDoc, narrows, overMessage, rangeProblem, sameScope, scopeOfPick } from "../../lib/evals/scope-view.ts";
+import { ImageReadChip } from "../materials/image-read-chip";
 import { Tag, T } from "../ui/kit";
 import { useAsk } from "../ui/confirm-dialog";
 import { type PickUnit, ScopePick } from "./scope-pick";
@@ -169,6 +170,7 @@ export function FileRow({ kind, item, units, canEdit, evalNos }: { kind: string;
             </span>
           )
         )}
+        <ImageReadChip table="eval_materials" id={item.id} />
         {canEdit && !editing && (
           // 줄에 마우스를 올리거나 키보드 초점이 들어오면 보임(터치 화면·좁은 폭은 늘 보임)
           <span className="ml-auto flex shrink-0 items-center gap-2 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100">

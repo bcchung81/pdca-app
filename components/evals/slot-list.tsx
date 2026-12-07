@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { type ReactNode, useState, useTransition } from "react";
 import { type MatchDecision, setEvalMatch } from "../../app/(app)/evals/match-actions";
 import { type Candidate, type SearchCard, type SlotView, matchCardHref, searchCards, shownTerms } from "../../app/(app)/evals/settings/match-model.ts";
 import { Tag, T } from "../ui/kit";
@@ -47,7 +47,6 @@ function CandidateRow({ unitId, base, c, canEdit, busy, onDecide, openUid }: { u
         </span>
         {c.status === "confirmed" && <Tag tone="solid">확정</Tag>}
         {c.status === "rejected" && <Tag>제외</Tag>}
-        {c.origin === "recommended" && <Tag tone="link" title="글자 겹침으로 낸 추천입니다 — 눌러서 확정하기 전에는 재료가 아닙니다">추천</Tag>}
         {c.status === "auto" && c.fromAuto && <Tag tone="handoff" title="회신·규칙으로 들어온 초기 후보입니다 — 확정하기 전에는 재료가 아닙니다">회신 후보</Tag>}
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           {canEdit &&
@@ -57,7 +56,7 @@ function CandidateRow({ unitId, base, c, canEdit, busy, onDecide, openUid }: { u
               </button>
             ) : (
               <>
-                <button type="button" disabled={busy} onClick={() => onDecide(c, "confirm")} className={T.btnPrimarySm} aria-label={`${c.title} 확정`}>
+                <button type="button" disabled={busy} onClick={() => onDecide(c, "confirm")} className={T.btnSm} aria-label={`${c.title} 확정`}>
                   확정
                 </button>
                 <button type="button" disabled={busy} onClick={() => onDecide(c, "reject")} className={T.btnSm} aria-label={`${c.title} 제외`}>
@@ -89,6 +88,39 @@ function List({ unitId, base, rows, canEdit, busy, onDecide, empty, openUid }: {
 
 const SEARCH_LIMIT = 20;
 
+/** 겹친 낱말이 1개뿐인 추천(저장 전) — 먼 후보가 섞이기 쉬워 접어 둠. 회신·규칙 후보와 저장된 행은 접지 않음 */
+const weak = (c: Candidate) => {
+  if (c.origin !== "recommended") return false;
+  const { words, rest } = shownTerms(c);
+  return words.length + rest === 1;
+};
+
+/** 추천 후보 묶음: 머리에 「추천」 한 번(행마다 딱지 없음), 겹침 1개 후보는 접어서 */
+function Pending({ list, rows, empty }: { list: (rows: Candidate[], empty?: string) => ReactNode; rows: Candidate[]; empty?: string }) {
+  const strong = rows.filter((c) => !weak(c));
+  const thin = rows.filter(weak);
+  const recs = rows.filter((c) => c.origin === "recommended").length;
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      {recs > 0 && (
+        <p className="flex min-w-0 items-center gap-2 text-xs text-muted-2">
+          <Tag tone="link" title="글자 겹침으로 낸 추천입니다 — 확정하기 전에는 재료가 아닙니다">
+            추천
+          </Tag>
+          <span className="min-w-0 truncate">글자 겹침 순 {recs}건 — 확정하기 전에는 재료가 아닙니다</span>
+        </p>
+      )}
+      {list(strong, thin.length ? undefined : empty)}
+      {thin.length > 0 && (
+        <details className="min-w-0">
+          <summary className="cursor-pointer text-xs text-muted-2">겹침 1개 후보 {thin.length}개 더 보기</summary>
+          <div className="mt-2">{list(thin)}</div>
+        </details>
+      )}
+    </div>
+  );
+}
+
 /** 과제 찾아 추가: 두 트랙 활성 과제 전체에서 골라 확정(추천에 안 뜬 과제용). 추천은 도움일 뿐 */
 function SlotSearch({ base, slot, cards, busy, onPick, openUid }: { base: string; slot: SlotView; cards: SearchCard[]; busy: boolean; onPick: (c: SearchCard, evalNo: number) => void; openUid: string | null }) {
   const [q, setQ] = useState("");
@@ -114,7 +146,7 @@ function SlotSearch({ base, slot, cards, busy, onPick, openUid }: { base: string
                 {cur?.status === "rejected" && <Tag>제외</Tag>}
                 {cur && cur.status !== "confirmed" && cur.status !== "rejected" && <Tag tone="link">추천</Tag>}
                 {cur?.status !== "confirmed" && (
-                  <button type="button" disabled={busy} onClick={() => onPick(c, slot.evalNo)} className={`${T.btnPrimarySm} ml-auto shrink-0`} aria-label={`${c.title} 확정`}>
+                  <button type="button" disabled={busy} onClick={() => onPick(c, slot.evalNo)} className={`${T.btnSm} ml-auto shrink-0`} aria-label={`${c.title} 확정`}>
                     확정
                   </button>
                 )}
@@ -170,8 +202,8 @@ export function SlotList({ unitId, slots, searchable, project, canEdit, base, se
             <span className="ml-auto shrink-0 font-mono text-xs text-muted-2">확정 {s.confirmed.length}</span>
           </div>
           {s.needsTitle && (
-            <p className="text-xs leading-5 break-keep text-warn">
-              사업명이 없어 추천이 없습니다.{" "}
+            <p className="text-xs leading-5 break-keep text-muted-2">
+              사업명이 없어 평가내용 제목으로 추천합니다.{" "}
               <Link href={settingsHref} className="text-link">
                 사업명 적기
               </Link>
@@ -179,7 +211,7 @@ export function SlotList({ unitId, slots, searchable, project, canEdit, base, se
           )}
           {canEdit && <SlotSearch base={base} slot={s} cards={searchable} busy={pending} onPick={pick} openUid={openUid} />}
           <List unitId={unitId} base={base} rows={s.confirmed} canEdit={canEdit} busy={pending} onDecide={decide} openUid={openUid} />
-          <List unitId={unitId} base={base} rows={s.pending} canEdit={canEdit} busy={pending} onDecide={decide} empty={s.needsTitle ? undefined : "추천 후보가 없습니다."} openUid={openUid} />
+          <Pending rows={s.pending} empty="추천 후보가 없습니다." list={(rows, empty) => <List unitId={unitId} base={base} rows={rows} canEdit={canEdit} busy={pending} onDecide={decide} empty={empty} openUid={openUid} />} />
           {s.rejected.length > 0 && (
             <details className="min-w-0">
               <summary className="cursor-pointer text-xs text-muted-2">제외한 과제 {s.rejected.length}건</summary>

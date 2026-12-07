@@ -66,14 +66,15 @@ test("추천: 상한(기본 MATCH_TOP, top 인자)", () => {
   assert.equal(recommendCards({ unit: criteria, ledgers: many })[0].candidates.length, 0);
 });
 
-test("추천(사업 방식): 평가내용 슬롯마다 따로, 사업명이 빈 슬롯은 후보 없음, 번호 0 슬롯은 만들지 않음", () => {
+// 2026-12-07: 사업명이 빈 슬롯도 평가내용 제목·착안사항·지표 이름·정의로 후보를 냄(예전엔 후보 0 — 운영 사업 방식 지표 추천 0건, UX 검토 VR 제안 1). 추천일 뿐 확정은 사람
+test("추천(사업 방식): 평가내용 슬롯마다 따로, 사업명이 빈 슬롯은 평가내용 제목으로 추천(business null), 번호 0 슬롯은 만들지 않음", () => {
   const project: MatchUnit = {
     name: "더미 창의 지표",
     definition: "",
     evals: [
       { no: 1, title: "과제 1", pages: 2, pagesRaw: "2", themes: [], note: "", points: [] },
       { no: 2, title: "과제 2", pages: 2, pagesRaw: "2", themes: [], note: "", points: [] },
-      { no: 3, title: "과제 3", pages: 2, pagesRaw: "2", themes: [], note: "", points: [] },
+      { no: 3, title: "시험 장비 교체", pages: 2, pagesRaw: "2", themes: [], note: "", points: ["측정 정확도"] },
     ],
     itemMode: "project",
     itemNotes: { "1": { title: "결제 환경 개선" }, "2": { title: "상생 협력 간담회" }, "3": { memo: "사업 미정" } },
@@ -82,7 +83,9 @@ test("추천(사업 방식): 평가내용 슬롯마다 따로, 사업명이 빈 
   assert.deepEqual(slots.map((s) => [s.evalNo, s.business]), [[1, "결제 환경 개선"], [2, "상생 협력 간담회"], [3, null]]);
   assert.equal(slots[0].candidates[0].id, "2-가");
   assert.equal(slots[1].candidates[0].id, "3-1");
-  assert.deepEqual(slots[2].candidates, []);
+  assert.equal(slots[2].candidates[0].id, "1-나");
+  assert.ok(slots[2].candidates[0].words.includes("장비"));
+  assert.ok(slots[2].candidates.length <= MATCH_TOP);
   assert.deepEqual(recommendCards({ unit: project, ledgers: [...LEDGERS].reverse() }), slots);
 });
 

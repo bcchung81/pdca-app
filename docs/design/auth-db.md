@@ -61,3 +61,4 @@ CLAUDE.md의 「데이터베이스(Supabase)」·「로그인(Supabase 매직링
 - 세션 갱신과 로그인 전 차단은 `proxy.ts`가 하고(Next 16에서 middleware 대신 proxy — 로그인 없이 열리는 경로는 `lib/auth/public-paths.ts`의 `/login`·`/auth/…`·`/api/prep/run`뿐, 로그인 뒤 돌아갈 주소는 `safeNext`(`lib/nav/return-to.ts isSafeAppPath` — 앱 안 경로만)), 사용자·역할 조회는 `lib/auth/dal.ts`의 `getCurrentUser`·`requireUser`로 데이터 가까이에서 합니다. 권한의 최종 판정은 RLS입니다.
 - 서버 액션은 공개 API처럼 다룹니다. 액션 안에서 사용자를 다시 확인합니다.
 
+- **그림 판독 확인**(20261207120000): `*_materials.image_reads`는 rpc `material_image_check`로만 씀(앱 서버 표지·사용 중지 거절·by = auth.uid()·at = now()·열쇠는 그 행 `image_segments`에 있어야 함). 행 판정은 읽은 글 update 정책과 같은 식 + 확정 근거 잠금(카드 `can_write_card` and not `card_material_locked`, 보고서 `can_edit_report_content`, 평가구분 `is_eval_manager` and not `eval_material_locked`). `image_segments`는 읽은 글과 같은 길(열 단위 update). 평가구분 숫자 근거 check는 스캔본도 허용.

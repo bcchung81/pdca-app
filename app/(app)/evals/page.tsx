@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { KindHwpxDownload } from "../../../components/evals/kind-hwpx-download";
 import { MatchPeek } from "../../../components/evals/match-peek";
-import { DraftPagesSub, DraftPagesValue, PageNote, TodoCount, TodoPeek } from "../../../components/evals/overview";
+import { DraftCell, DraftPagesSub, DraftPagesValue, PageNote, TodoCount, TodoPeek } from "../../../components/evals/overview";
 import { Empty, PageHeader, Screen, StatPanel, T, Tag, Toolbar } from "../../../components/ui/kit";
 import { requireUser } from "../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../lib/evals/access.ts";
@@ -168,7 +168,7 @@ export default async function EvalsPage({ searchParams }: { searchParams: Promis
       )}
       <section aria-label="지표 목록" className={T.wrap}>
         <div className="overflow-x-auto">
-          <table className={`${T.table} min-w-[960px]`}>
+          <table className={`${T.table} min-w-[1060px]`}>
             <colgroup>
               <col className="w-[72px]" />
               <col />
@@ -177,7 +177,7 @@ export default async function EvalsPage({ searchParams }: { searchParams: Promis
               <col className="w-[84px]" />
               <col className="w-[116px]" />
               <col className="w-[96px]" />
-              <col className="w-[84px]" />
+              <col className="w-[184px]" />
             </colgroup>
             <thead>
               <tr className={T.headRow}>
@@ -215,7 +215,10 @@ export default async function EvalsPage({ searchParams }: { searchParams: Promis
                     </Link>
                   </td>
                   <td className={T.td}>
-                    <Tag tone={STATE_TONE[r.state]}>{DRAFT_STATE_LABEL[r.state]}</Tag>
+                    {/* 초안이 있으면 지표별 어림/배정쪽 + 【확인】 N(초안 읽기라 늦게), 구성안·없음은 상태 표지 */}
+                    <Suspense fallback={<Tag tone={STATE_TONE[r.state]}>{DRAFT_STATE_LABEL[r.state]}</Tag>}>
+                      <DraftCell kind={kind} unitId={r.u.id} state={r.state} tag={<Tag tone={STATE_TONE[r.state]}>{DRAFT_STATE_LABEL[r.state]}</Tag>} />
+                    </Suspense>
                   </td>
                 </tr>
               ))}

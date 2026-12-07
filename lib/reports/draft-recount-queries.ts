@@ -2,13 +2,16 @@
 // prepareDraft(app/(app)/reports/cards/draft-prepare.ts)를 직접 고침·되돌리기처럼 초안 근거 목록(spec.sources·priorKeys)으로 부를 때와 같은 규칙으로 known을 만듭니다:
 // 카드 전용 자료·연결(확정)한 보고서 추가자료의 읽은 글 + 전년 절(주요사업) + 실사 답변 평가 근거 + 이 과제에 연결된 2025 절·실사 조각
 // (+ 경영관리: 그 지표 2025 보고서·핵심공통항목 + 고른 주요사업 원장·붙임·가린 초안 글). 모두 로그인 사용자 권한(RLS·DB 함수)으로 읽음.
-// 다른 점: 첨부는 올릴 때 읽어 둔 글(parsed_text)만 쓰고 여기서 새로 읽지 않음(화면을 열 때 파일 파싱·그림 설명 호출이 없게) — 못 읽은 첨부는 빠져 없는 숫자가 더 잡히는 쪽
+// 다른 점: 첨부는 올릴 때 읽어 둔 글(parsed_text)만 쓰고 여기서 새로 읽지 않음(화면을 열 때 파일 파싱·그림 설명 호출이 없게) — 못 읽은 첨부는 빠져 없는 숫자가 더 잡히는 쪽.
+// 그림 판독 사람 확인(image_reads)은 만들 때처럼 글에 반영(lib/ai/material-text.ts withImageChecks — 확인 전 구간은 「그림 판독·확인 전」으로 셈, 2026-12-07)
 // 실패하면 막힘(2026-11-17 3차): 화면은 recountStored·recountSubmitCards·recountLayoutItems만 부르고, 근거 읽기·다시 세기가 던지면 저장값을 그대로 믿지 않고
 // 「없는 숫자 확인 불가」(draft-recount.ts recountFailed)로 둠 — 이 모듈의 함수는 던지지 않음(오류는 서버 로그 한 줄)
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadCardBundle } from "../ai/context.ts";
+import { readImageChecks } from "../ai/image-reads.ts";
+import { withImageChecks } from "../ai/material-text.ts";
 import { runPool } from "../ai/pool.ts";
 import { isMgmtCard } from "../cards/mgmt-card.ts";
 import { type EvalKind, evalKindOfUnit } from "../evals/kinds.ts";
@@ -52,28 +55,32 @@ interface TextRow {
   file_name: string;
   parsed_text: string | null;
   parse_status: string | null;
+  image_reads?: unknown;
 }
+
+/** 읽어 둔 글에 그림 판독 사람 확인을 반영(만들 때 draft-prepare.ts·prepare-unit.ts와 같은 셈) */
+const checkedText = (r: { parsed_text: string | null; image_reads?: unknown }) => withImageChecks(r.parsed_text ?? "", readImageChecks(r.image_reads));
 
 /** 읽어 둔 글이 있는 자료만(읽기 실패는 prepareDraft처럼 뺌) */
 const readable = (rows: TextRow[] | null) => (rows ?? []).filter((r) => r.parse_status !== "failed" && typeof r.parsed_text === "string");
 
 /** 카드 전용 자료·보고서 추가자료(이 카드·이 보고서 소속만 — prepareDraft와 같은 조건)와 이 과제에 연결(확정)한 추가자료 → 숫자 근거 여부가 붙은 첨부 */
 async function loadFiles(supabase: SupabaseClient, card: RecountCard, year: number, ids: { card: string[]; report: string[] }, pre: RecountPre): Promise<ReportFile[]> {
-  const cardRows = ids.card.length ? readable((await supabase.from("card_materials").select("id, file_name, parsed_text, parse_status").eq("card_id", card.id).in("id", ids.card)).data as TextRow[] | null) : [];
+  const cardRows = ids.card.length ? readable((await supabase.from("card_materials").select("id, file_name, parsed_text, parse_status, image_reads").eq("card_id", card.id).in("id", ids.card)).data as TextRow[] | null) : [];
   let reportRows: TextRow[] = [];
   let confirmed = new Set<string>();
   if (ids.report.length) {
     const reportId = pre.reportId !== undefined ? pre.reportId : ((await supabase.from("reports").select("id").eq("eval_unit_id", card.eval_unit_id).eq("team_id", card.team_id).eq("year", year).maybeSingle()).data?.id ?? null);
     if (reportId != null) {
       const [{ data: rows }, { data: links }] = await Promise.all([
-        supabase.from("report_materials").select("id, file_name, parsed_text, parse_status").eq("report_id", reportId).in("id", ids.report),
+        supabase.from("report_materials").select("id, file_name, parsed_text, parse_status, image_reads").eq("report_id", reportId).in("id", ids.report),
         supabase.from("report_material_cards").select("material_id").eq("card_id", card.id).eq("status", "confirmed").in("material_id", ids.report),
       ]);
       reportRows = readable(rows as TextRow[] | null);
       confirmed = new Set((links ?? []).map((l: { material_id: unknown }) => String(l.material_id)));
     }
   }
-  const docs = [...cardRows.map((r) => ({ id: String(r.id), kind: "card" as const, name: r.file_name, text: r.parsed_text ?? "" })), ...reportRows.map((r) => ({ id: String(r.id), kind: "report" as const, name: r.file_name, text: r.parsed_text ?? "" }))];
+  const docs = [...cardRows.map((r) => ({ id: String(r.id), kind: "card" as const, name: r.file_name, text: checkedText(r) })), ...reportRows.map((r) => ({ id: String(r.id), kind: "report" as const, name: r.file_name, text: checkedText(r) }))];
   return docs.map((d) => ({ ...d, ...fileRelation(d, confirmed) }));
 }
 
@@ -298,6 +305,7 @@ interface EvalFileRow {
   file_name: string;
   parsed_text: string | null;
   parse_status: string | null;
+  image_reads?: unknown;
   doc_type: number;
   is_evidence: boolean;
   scanned: boolean;
@@ -331,7 +339,7 @@ export async function loadUnitRecountInputs(supabase: SupabaseClient, unitId: st
     supabase.from("eval_unit_settings").select(UNIT_SETTINGS_COLS).eq("eval_unit_id", unitId).eq("year", year).maybeSingle().then((r) => must(r, "지표 설정")),
     supabase.from("eval_kind_settings").select("guide, page_format, meta, updated_by, updated_at").eq("kind", evalKind).eq("year", year).maybeSingle().then((r) => must(r, "평가구분 설정")),
     src.files.length
-      ? supabase.from("eval_materials").select("id, file_name, parsed_text, parse_status, doc_type, is_evidence, scanned, eval_unit_id, unit_ids").eq("kind", evalKind).eq("year", year).in("id", src.files).then((r) => must(r, "자료 파일"))
+      ? supabase.from("eval_materials").select("id, file_name, parsed_text, parse_status, image_reads, doc_type, is_evidence, scanned, eval_unit_id, unit_ids").eq("kind", evalKind).eq("year", year).in("id", src.files).then((r) => must(r, "자료 파일"))
       : Promise.resolve([]),
     src.cards.length ? supabase.rpc("eval_card_ledgers", { p_ids: src.cards.map((c) => c.id) }).then((r) => must(r, "매칭 원장")) : Promise.resolve([]),
   ]);
@@ -341,7 +349,7 @@ export async function loadUnitRecountInputs(supabase: SupabaseClient, unitId: st
     // 범위 밖 파일 id는 근거가 아님(범위에 이 지표가 든 것 + 평가구분 공통만 — 만들 때 prepareUnitDraft와 같은 unitIdFor), 읽기 실패·읽은 글 없음은 prepareDraft처럼 뺌
     const at = r ? unitIdFor(scopeOfRow(r), unitId) : undefined;
     if (!r || at === undefined || r.parse_status === "failed" || typeof r.parsed_text !== "string") return [];
-    return [{ id, name: r.file_name, text: r.parsed_text, docType: Number(r.doc_type), isEvidence: r.is_evidence === true, scanned: r.scanned === true, unitId: at }];
+    return [{ id, name: r.file_name, text: checkedText(r), docType: Number(r.doc_type), isEvidence: r.is_evidence === true, scanned: r.scanned === true, unitId: at }];
   });
   const ledgerOf = new Map(((ledgerRows ?? []) as LedgerRow[]).map((r) => [String(r.id), r]));
   const ledgers = src.cards.flatMap((c): UnitRecountLedger[] => {

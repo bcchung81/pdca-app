@@ -26,6 +26,7 @@ import { createClient } from "../../../../lib/supabase/server.ts";
 import { getCardTrack, getTrack } from "../../../../lib/tracks/current.ts";
 import { CardTrackOnly } from "../../../../components/shell/track-gate";
 import { trackOfUnit } from "../../../../lib/tracks/index.ts";
+import { loadImagePending } from "../../materials/image-pending-load.ts";
 
 export const metadata: Metadata = { title: "경평 초안 · 경평AI비서" };
 
@@ -285,6 +286,13 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
 
   // 입력할 것 모음 — 이 부서 것만(원장에 올해 실적 없음·【확인】·초안 없음·근거에 없는 숫자). 부서 화면 보기에서도 같은 내용 읽기 전용
   const submitById = new Map([...cardMap.values()].flat().map((c) => [c.id, c]));
+  // 부서 확정 창의 그림 판독 알림(2026-12-07): 보고서마다 그 과제들의 카드 전용 자료 + 그 보고서 추가자료 중 확인 전 그림 장 수(확정은 막지 않음)
+  const imageFiles = scope.preview ? [] : await loadImagePending(supabase, [{ table: "card_materials", cardIds: [...cardMap.values()].flat().map((c) => c.id) }, { table: "report_materials", ids: materials.map((m) => m.id) }]);
+  const imagePendingOf = (reportId: number, cardIds: readonly string[]) => {
+    const cardSet = new Set(cardIds);
+    const mine = new Set(materials.filter((m) => m.reportId === reportId).map((m) => m.id));
+    return imageFiles.reduce((n, f) => n + (f.table === "card_materials" ? (f.cardId && cardSet.has(f.cardId) ? f.pending : 0) : mine.has(f.id) ? f.pending : 0), 0);
+  };
   const todo = buildTodoBoard({
     units: (units ?? []).map((u) => ({ id: u.id as string, name: u.name as string, cardGroup: (u.card_group as string | null) ?? null })),
     teams: scope.team ? [{ id: scope.team.id, name: scope.team.name }] : [],
@@ -382,6 +390,7 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
             id={r.id}
             status={r.status}
             staff={false}
+            imagePending={imagePendingOf(r.id, cs.map((c) => c.id))}
             readiness={{
               ready: readiness.ready,
               total: readiness.total,

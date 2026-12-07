@@ -35,6 +35,10 @@ import { fillAgainVisible } from "../../../../lib/reports/mg-fill-again.ts";
 import { CONFIRMED_NOTE, fileAreaUnitOf, sourceFilesOfUnit, unitHeadButtons, unitMenuOf, unitPeekHrefs, unitPeekOf, unitUiState, usedOfUnit, volumeLine } from "./derive.ts";
 import { loadUnitChanges } from "../prepare-unit.ts";
 import { loadMatchedLedgers, loadUnitDraft, loadUnitEdits, loadUnitBuild, loadUnitLens } from "./load.ts";
+import { needAnchor, readNeedPreset, unitNeedsOf, uploadNeeds } from "../../../../lib/evals/upload-needs.ts";
+import { unitTodos } from "../../../../lib/evals/overview.ts";
+import { evSourceIds } from "../../../../lib/reports/draft-recount.ts";
+import { imageCheckTodos, loadImagePending } from "../../materials/image-pending-load.ts";
 
 export const metadata: Metadata = { title: "지표 초안 · 경평AI비서" };
 // 구성안·집필·고치기 AI 요청이 이 라우트의 서버 액션으로 돌므로 카드 초안 화면과 같은 한도(Vercel Pro 최대 800초)
@@ -91,12 +95,16 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const confirmed = Boolean(draft?.confirmed_at);
   const ui = unitUiState({ canManage, confirmed, hasSpec: Boolean(spec) });
   const stored = { unknown: draft?.unknown_numbers, warnings: Array.isArray(draft?.warnings) ? draft.warnings.map(String) : [] };
+  // 초안 시각(「집필 뒤 올린 파일」·「올림」 판정): 구성안대로 쓴 초안은 승인 시각 — 블록을 고쳐 updated_at이 늦어져도 앞서 올린 파일을 빼지 않게
+  const draftAt = spec?.plan && draft?.outline_approved_at ? String(draft.outline_approved_at) : draft?.updated_at ? String(draft.updated_at) : null;
+  const inScopeItems = materials.items.filter((m) => inScope(m.scope, unitId));
+  const uploads = inScopeItems.map((m) => ({ id: m.id, name: m.fileName, createdAt: m.createdAt, evidence: m.evidenceEffective }));
   // 없는 숫자 다시 세기: 저장 경로와 같은 근거(근거 목록이 가리키는 자료·원장 + 만들 때와 같은 조립) — 던지지 않고 실패하면 막힘
   // 집필 뒤 재료가 바뀜 알림은 lib/evals/changed.ts(참고 등급 — 글은 안 바꿈, 못 읽으면 빈 목록)
   const [recount, lens, changed, estimates] = await Promise.all([
     spec ? loadUnitBuild(supabase, spec).then((build) => recountUnitStored(supabase, unitId, spec, EVAL_YEAR, stored, build)) : Promise.resolve(brokenSpec ? recountFailed(stored, brokenSpec) : null),
     loadUnitLens(supabase, unit, kind, EVAL_YEAR),
-    loadUnitChanges(supabase, unitId, spec),
+    loadUnitChanges(supabase, unitId, spec, EVAL_YEAR, { uploads, draftAt }),
     // 재료 크기·재료 목록의 글자 수 = 실제 요청을 만드는 함수로 센 값(확정 과제 원장·절 나누기·표 평탄화 포함). 못 읽으면 estimate null(저장된 글자 수)
     loadKindEstimates(supabase, kind, EVAL_YEAR, undefined, [unitId]),
   ]);
@@ -111,7 +119,27 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const key = unitKey(unitId);
   const hrefs = unitPeekHrefs(unitId, from);
   const peek = unitPeekOf(sp);
-  const baseThread = threadOf({ uid: key, composition, outline, draft, spec, stale: false, edits, needs, warnings, comments: [], year: EVAL_YEAR, locked: false, staff: true, deptView: false, teamQs: "", report: null });
+  // 올릴 자료(2026-12-07 결정 3 — lib/evals/upload-needs.ts): 구성안 자료 필요(coverage·구성안 경고 원문)·【확인】·범위 안 파일·실적 기간·확정 매칭
+  const period = kindView?.fields.find((f) => f.key === "period");
+  const need = uploadNeeds({
+    unitId,
+    year: EVAL_YEAR,
+    evals: unit.evals.map((e) => ({ no: e.no, title: e.title })),
+    coverage: composition?.mg?.coverage ?? [],
+    outlineWarnings: Array.isArray(draft?.outline_warnings) ? draft.outline_warnings.map(String) : [],
+    todos: spec ? unitTodos(spec).groups : [],
+    files: inScopeItems.map((m) => ({ id: m.id, name: m.fileName, docType: m.docType, evidence: m.evidenceEffective, asOf: m.asOf, createdAt: m.createdAt, evalNo: m.evalNo, scope: m.scope })),
+    period: period ? { from: period.from || null, to: period.to || null } : null,
+    matched: ledgers.length,
+    draftAt,
+  });
+  // 그림 수치 확인(2026-12-07 그림 판독): 이 초안 근거 자료 중 판독 확인 전이 있는 파일
+  const imageFiles = spec ? await loadImagePending(supabase, [{ table: "eval_materials", ids: evSourceIds(spec).files }]) : [];
+  const baseThread = threadOf({
+    uid: key, composition, outline, draft, spec, stale: false, edits, needs, warnings, comments: [], year: EVAL_YEAR, locked: false, staff: true, deptView: false, teamQs: "", report: null,
+    unitNeeds: unitNeedsOf(need, (n) => `${hrefs.files}#${needAnchor(n)}`),
+    imageChecks: imageCheckTodos(imageFiles, withReturn(`/evals/${encodeURIComponent(unitId)}`, from)),
+  });
   const thread = confirmed ? { ...baseThread, status: CONFIRMED_NOTE } : baseThread;
 
   const files = sourceFilesOfUnit(materials.items, unitId, est?.files ?? null);
@@ -119,7 +147,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
   const label = unit.officialNo ?? unit.id;
   const fileUnits = units.map(fileAreaUnitOf);
   const fileUnit = fileAreaUnitOf(unit);
-  const heads = unitHeadButtons({ hrefs, peek, matched: ledgers.length, files: materials.items.filter((m) => inScope(m.scope, unitId)).length });
+  const heads = unitHeadButtons({ hrefs, peek, matched: ledgers.length, files: inScopeItems.length });
   const meterPct = est ? Math.round(est.ratio * 100) : 0;
 
   // 앞뒤 지표(‹ ›): 같은 평가구분 안 설정 순서
@@ -152,7 +180,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
         toolbar={
           <>
             <ReportFontNotice />
-            <ReportToolbar spec={spec} draft={draft} composition={composition} stale={false} unknown={unknown} bizStale={null} recountFail={recount?.failed ?? null} broken={Boolean(brokenSpec)} unit />
+            <ReportToolbar spec={spec} draft={draft} composition={composition} stale={false} unknown={unknown} bizStale={null} recountFail={recount?.failed ?? null} broken={Boolean(brokenSpec)} unit={label} />
             {volume && (
               <Tag tone={volume.off ? "warn" : "muted"} title={volume.title}>
                 {volume.text}
@@ -176,8 +204,8 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
             {!canManage && <Tag title="평가담당·관리자만 고칠 수 있습니다">보기 전용</Tag>}
           </>
         }
-        toolbarEnd={ui.canConfirm ? <UnitConfirm unitId={unitId} mode="confirm" /> : ui.canUnlock ? <UnitConfirm unitId={unitId} mode="unlock" /> : null}
-        preview={<ReportCardPreview spec={spec} unknown={unknown} weak={needs.weakSentences} canWrite={ui.canWrite} hasOutline={Boolean(composition)} broken={brokenSpec} unit />}
+        toolbarEnd={ui.canConfirm ? <UnitConfirm unitId={unitId} mode="confirm" imagePending={recount?.imagePending?.length ?? 0} /> : ui.canUnlock ? <UnitConfirm unitId={unitId} mode="unlock" /> : null}
+        preview={<ReportCardPreview spec={spec} unknown={unknown} imagePending={recount?.imagePending ?? []} weak={needs.weakSentences} canWrite={ui.canWrite} hasOutline={Boolean(composition)} broken={brokenSpec} unit />}
         outline={outline}
         match={composition ? planMatch(composition, spec?.blocks ?? []) : []}
         defaultView={spec ? "draft" : composition ? "outline" : "draft"}
@@ -218,7 +246,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
           estimate={est}
         />
       )}
-      {peek === "files" && <FilesPeek kind={kind} label={label} unit={fileUnit} units={fileUnits} items={materials.items} estimate={est} changed={changed} canEdit={ui.canWrite} note={ui.note} closeHref={hrefs.close} />}
+      {peek === "files" && <FilesPeek kind={kind} label={label} unit={fileUnit} units={fileUnits} items={materials.items} estimate={est} changed={changed} canEdit={ui.canWrite} note={ui.note} closeHref={hrefs.close} needs={need} filesHref={hrefs.files} preset={readNeedPreset(sp.need)} />}
     </div>
   );
 }

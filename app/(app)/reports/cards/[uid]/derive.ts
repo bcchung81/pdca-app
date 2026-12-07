@@ -269,6 +269,10 @@ export function threadOf(o: {
   deptView: boolean;
   teamQs: string;
   report: ReportRef | null;
+  /** 평가구분 지표: 「실적 자료 올리기」 평가내용별 줄(lib/evals/upload-needs.ts unitNeedsOf) — 없으면 노란 칸 줄 그대로 */
+  unitNeeds?: Parameters<typeof draftTodo>[0]["unitNeeds"];
+  /** 「그림 수치 확인」 — 이 초안 근거 자료 중 그림 판독 확인 전이 있는 파일(app/(app)/materials/image-status.ts) */
+  imageChecks?: Parameters<typeof draftTodo>[0]["imageChecks"];
 }): DraftThreadData {
   const { composition: c, spec, draft } = o;
   const outline: ThreadOutlineIn | null =
@@ -294,8 +298,7 @@ export function threadOf(o: {
     draft: spec ? { updatedAt: draft?.updated_at ?? null, plan: Boolean(spec.plan), revise: Boolean(spec.plan?.revise), fit: spec.fit?.budget ? { total: spec.fit.total, budget: spec.fit.budget } : null, module: spec.module, stale: o.stale, note: o.needs.lensNote } : null,
     edits: o.edits.map((e) => ({ id: Number(e.id), blockIndex: e.block_index, kind: e.kind, request: e.request ?? "", at: e.created_at, refId: e.ref_id })),
   });
-  // 아직 집필하지 않은 구성안(마지막 차례가 구성안)의 자료 필요만 할 일에 — 집필한 뒤에는 초안의 【확인】이 남은 빈 곳
-  const last = turns.at(-1);
+  // 구성안의 자료 필요는 집필 뒤에도 할 일에(2026-12-07 — 두 트랙 같은 규칙: 초안의 【확인】과 함께 무엇을 올려야 하는지 남김)
   const { draftNeeds, figureNeeds, kpiNeeds, weakSentences } = o.needs;
   const todo = draftTodo({
     // 지표 화면(unit:<지표 id>)이면 채울 자료 묶음을 지표 말로(lib/reports/draft-thread.ts TodoInput.unit — 2026-11-24)
@@ -306,8 +309,10 @@ export function threadOf(o: {
     figures: figureNeeds.map((f) => ({ label: FIGURE_LABEL[f.kind], desc: f.desc, nth: f.nth })),
     warnings: spec ? o.warnings : [],
     weak: weakSentences,
-    outlineNeeds: last?.kind === "outline" ? last.needs : [],
+    outlineNeeds: outline?.needs ?? [],
     comments: o.comments.map((x) => ({ body: x.body, meta: `${x.kind} · ${x.author} · ${fmtDateTime(x.createdAt)}`, blockIndex: x.blockIndex, open: x.status === "open" })),
+    ...(o.unitNeeds ? { unitNeeds: o.unitNeeds } : {}),
+    ...(o.imageChecks ? { imageChecks: o.imageChecks } : {}),
   });
   const submit = !o.staff
     ? { href: "/my/report", label: "확정은 경평 초안 허브에서" }

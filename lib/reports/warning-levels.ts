@@ -25,6 +25,7 @@ export const WARNING_HEADS: Readonly<Record<string, WarningLevel>> = {
   "구성안 분량": "block", // 평가구분 구성안: 평가내용의 구성안 보통 모양 어림이 배정 쪽을 넘음(덜 블록이 없거나 사람 편집) — 집필 뒤 더 넘침(lib/evals/engine.ts evPlanVolumeWarnings, 2026-11-25)
   "표 칸": "block", // 평가구분 지표: 수치 표 칸 글이 상한(행 머리 80·값 120자)을 넘어 앱이 잘랐음 — 글이 끊겨 보임(lib/reports/blocks.ts cleanBlocks unit, 2026-11-25 C2)
   "없는 숫자 확인 불가": "block", // 저장된 초안의 없는 숫자를 다시 세지 못함(초안 모양이 깨짐·근거 읽기·다시 세기 실패) — 저장값을 믿지 않음(lib/reports/draft-recount.ts, 2026-11-17 3차)
+  "그림 판독 수치": "block", // 초안 숫자가 근거에는 없고 확인 전 그림 판독 구간에만 있음 — 원본 그림과 대조해 맞음·고침(lib/reports/section.ts imagePendingWarning, 2026-12-07 그림 판독). 확정은 막지 않음
   // ── info: 문장·표현·짜임
   문장: "info",
   문체: "info",

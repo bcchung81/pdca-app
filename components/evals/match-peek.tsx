@@ -65,7 +65,7 @@ export async function MatchPeek({
     </div>
   );
   return (
-    <Peek label="과제 매칭" title={unit.name} eyebrow={`${kind} · ${unit.officialNo ?? unit.id}`} closeHref={closeHref} width={view ? 1720 : 760} fill={Boolean(view)}>
+    <Peek label="과제 매칭" title="과제 매칭" eyebrow={`${kind} · ${unit.officialNo ?? unit.id} ${unit.name}`} closeHref={closeHref} width={view ? 1720 : 760} fill={Boolean(view)}>
       {view ? (
         <CardSplit
           card={{ uid: view.uid, data: view.data, imageUrls: view.imageUrls, layout: view.layout }}

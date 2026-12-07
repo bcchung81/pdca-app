@@ -1,7 +1,6 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
-import { isDescribedText } from "../../../lib/ai/describe.ts";
 import { parseAndStore } from "../../../lib/ai/attachments.ts";
 import { PREVIEW_WRITE_MSG, previewWriteBlocked } from "../../../lib/auth/preview.ts";
 import { requireEvalManager } from "../../../lib/evals/access.ts";
@@ -116,11 +115,12 @@ export interface EvalMaterialUpload extends EvalMaterialFields {
 
 /**
  * 올린 파일을 목록에 등록하고 kordoc으로 한 번 읽어 전체 글을 저장(카드 첨부와 같은 함수). 못 읽어도 등록은 되고 parseError로 사유를 돌려줌.
- * 읽어 보니 그림 설명(스캔 문서)이면 숫자 근거를 끄고 evidenceOff로 알림. 등록을 먼저 해(storage_path unique) 같은 경로로 다시 불러도 다시 읽지 않음.
+ * 스캔 문서·그림 파일·문서 속 그림은 AI가 읽은 판독 구간으로 저장하고 숫자 근거를 끄지 않음(2026-12-07 그림 판독 — 구간 수치는 사람이 확인하기 전까지 「확인 전」).
+ * 등록을 먼저 해(storage_path unique) 같은 경로로 다시 불러도 다시 읽지 않음.
  * unitIds(범위 — XFILE 계약 §3.3): 안 주면 옛 뜻(unit_ids null — 올린 자리 하나·공통), 빈 배열 = 공통, 지표들이면 올린 자리(unitId)가 그 첫 지표여야 함.
  * 등록 → 읽기 → 크기 검사(§14 Q1·Q2): 넘고 커지는 지표가 있으면 행·파일을 지우고 over(넘는 지표 표)와 거절, 80%를 넘는 지표는 저장하고 near로 돌려줌
  */
-export async function finishEvalMaterialUpload(input: EvalMaterialUpload & { unitIds?: string[] }): Promise<{ ok: boolean; message?: string; id?: string; parseError?: string; evidenceOff?: string; over?: SizeRow[]; near?: SizeRow[] }> {
+export async function finishEvalMaterialUpload(input: EvalMaterialUpload & { unitIds?: string[] }): Promise<{ ok: boolean; message?: string; id?: string; parseError?: string; over?: SizeRow[]; near?: SizeRow[] }> {
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const { kind, unitId } = input;
   if (!isEvalKind(kind) || !unitInKind(kind, unitId)) return { ok: false, message: "평가구분·지표가 올바르지 않습니다." };
@@ -184,13 +184,7 @@ export async function finishEvalMaterialUpload(input: EvalMaterialUpload & { uni
     }
     near = size.rows.filter((r) => r.level === "near" && r.after > r.before);
   }
-  let evidenceOff: string | undefined;
-  if (fields.value.is_evidence && parsed.status === "parsed" && isDescribedText(parsed.text)) {
-    const off = await supabase.from("eval_materials").update({ is_evidence: false }).eq("id", id).select("id");
-    if (off.error || !off.data?.length) console.error("finishEvalMaterialUpload 근거 끄기", off.error?.message ?? "0행"); // 요청 때 materialIsEvidence가 다시 막음
-    evidenceOff = "스캔 문서로 읽혀(AI가 그림을 보고 적은 글) 숫자 근거를 껐습니다.";
-  }
-  return { ok: true, id, ...(parsed.status !== "parsed" && parsed.sha256 && !(aiExcluded && parsed.status === "pending") ? { parseError: parsed.error ?? "읽지 못했습니다" } : {}), ...(evidenceOff ? { evidenceOff } : {}), ...(near.length ? { near } : {}) };
+  return { ok: true, id, ...(parsed.status !== "parsed" && parsed.sha256 && !(aiExcluded && parsed.status === "pending") ? { parseError: parsed.error ?? "읽지 못했습니다" } : {}), ...(near.length ? { near } : {}) };
 }
 
 /**
@@ -230,11 +224,6 @@ export async function updateEvalMaterial(kind: string, id: string, patch: Partia
     { scanned, aiExcluded, target, units: scope === null ? 0 : scope.length },
   );
   if (!fields.ok) return { ok: false, message: fields.message };
-  // 근거를 새로 켤 때는 읽은 글이 그림 설명(스캔 문서)인지도 봄
-  if (fields.value.is_evidence && !row.is_evidence) {
-    const { data: t } = await supabase.from("eval_materials").select("parsed_text").eq("id", id).maybeSingle();
-    if (t?.parsed_text && isDescribedText(t.parsed_text)) return { ok: false, message: "스캔 문서로 읽힌 자료(AI가 그림을 보고 적은 글)는 숫자 근거로 쓰지 않습니다." };
-  }
   // 크기 검사 — 요청에 남는 파일(바꾼 뒤 AI에 보냄)의 범위·종류·AI 제외를 바꿀 때만(끄면 줄기만 함)
   const sizeChange = { ...(asked !== undefined ? { scope } : {}), ...(aiExcluded !== (row.ai_excluded === true) ? { aiExcluded } : {}), ...(docType !== row.doc_type ? { docType } : {}) };
   if (!aiExcluded && Object.keys(sizeChange).length) {

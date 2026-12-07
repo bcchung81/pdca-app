@@ -12,6 +12,8 @@ import { unitUsedChip } from "../../../../../components/reports/unit-words.ts";
 import { sourceGroups } from "./derive.ts";
 import type { DraftRow } from "./load.ts";
 
+const evalNos = (mg: NonNullable<ReportSectionSpec["mg"]>) => [...new Set(mg.parts.map((p) => p.evalNo))].join("·");
+
 /** 왼쪽 도구줄 칩(과제원장 편집기 도구줄 자리): 과제 · 어느 길로 쓰였는지 · 판면 어림 · 반영 근거 · 상태 */
 export function ReportToolbar({
   spec,
@@ -37,8 +39,8 @@ export function ReportToolbar({
   recountFail?: string | null;
   /** 저장된 초안이 모양 검사에 걸려 그리지 않음 */
   broken?: boolean;
-  /** 평가구분 지표 초안(「반영」 칩은 지표 파일·평가 기준 — components/reports/unit-words.ts) */
-  unit?: boolean;
+  /** 평가구분 지표 초안(「반영」 칩은 지표 파일·평가 기준 — components/reports/unit-words.ts). 글이면 범위 칩에 적을 공식 번호(예: 「2-5-1」) — 지표 이름은 머리에 있어 칩에 안 씀(좁은 폭 겹침) */
+  unit?: boolean | string;
 }) {
   const failTag = recountFail ? (
     <Tag tone="warnSolid" title={recountFailWarning(recountFail)}>
@@ -90,9 +92,19 @@ export function ReportToolbar({
           근거에 없는 숫자 {unknown.length}
         </Tag>
       )}
-      <Tag tone="link" title={`지금 초안 · ${fmtDateTime(draft?.updated_at)}`}>
-        {spec.mg ? `${spec.mg.indicator} · 평가내용 ${[...new Set(spec.mg.parts.map((p) => p.evalNo))].join("·")} · 절 ${spec.mg.parts.length}` : `${spec.task.no} ${spec.sub.mark}. · ${spec.module}쪽`}
-      </Tag>
+      {/* 평가구분 지표는 지표 이름 대신 번호만(이름은 머리 h1) — 감싸기에 넘침 보호(min-w-0·truncate, 전체는 title). kit Tag는 다른 화면이 같이 써서 고치지 않음 */}
+      {spec.mg && unit ? (
+        <span
+          title={`${spec.mg.indicator} · 평가내용 ${evalNos(spec.mg)} · 절 ${spec.mg.parts.length}\n지금 초안 · ${fmtDateTime(draft?.updated_at)}`}
+          className="block h-5 max-w-full min-w-0 truncate rounded-chip border border-link px-[5px] text-xs leading-5 whitespace-nowrap text-link"
+        >
+          {[typeof unit === "string" ? unit : "", `평가내용 ${evalNos(spec.mg)}`, `절 ${spec.mg.parts.length}`].filter(Boolean).join(" · ")}
+        </span>
+      ) : (
+        <Tag tone="link" title={`지금 초안 · ${fmtDateTime(draft?.updated_at)}`}>
+          {spec.mg ? `${spec.mg.indicator} · 평가내용 ${evalNos(spec.mg)} · 절 ${spec.mg.parts.length}` : `${spec.task.no} ${spec.sub.mark}. · ${spec.module}쪽`}
+        </Tag>
+      )}
       {/* 이 초안이 어느 길로 쓰였는지(2026-09-28): 구성안대로(승인하고 집필) · 구성안 안 씀(바로 만들기) · 구성안보다 먼저 쓴 초안 */}
       {spec.plan ? (
         <Tag tone="navy" title={`승인한 구성안${spec.plan.story ? `(${storyLabel(spec.plan.story, spec.plan.subStory)})` : ""}의 틀·블록 순서·도식대로 쓴 초안 — 같은 순서로 맞은 블록 ${spec.plan.matched}/${spec.plan.total}`}>

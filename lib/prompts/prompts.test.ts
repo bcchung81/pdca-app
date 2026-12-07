@@ -391,7 +391,8 @@ test("수치 띠(2026-10-15 후속 6 → 2026-10-28): 주요사업 집필 요청
   // 2026-11-20 K1 체크리스트 판 표지(끼운 _shared/knowledge-mg.md #rules 「'26 자가진단 체크리스트는 '26 편람 최초 기준」 한 줄)로 판 바뀜(@e2e0809f → @1c4f0ab8)
   // 2026-11-21 경영관리 과제원장 AI 선별(기준류 원문 그대로 — 끼운 _shared/knowledge-mg.md select.* 절 문구, 경평 초안 요청 글은 그대로)로 판 바뀜(@1c4f0ab8 → @1c843cdf)
   // 2026-11-25 그림 설명 파일의 관계 문구(request files.relation.described·biz-described — 그림 설명 글 첨부에만 씀, 다른 요청 글은 바이트까지 같음)로 집필 판만 바뀜(@1c843cdf → @9086e5f3 — 주요사업 report-draft@55ae3da7 → @2ea70d22도 described, 판 고정 시험은 없음)
-  assert.equal(reportDraftPromptsMg().prompts.version, "report-draft-mg@9086e5f3");
+  // 2026-12-07 그림 판독 구간의 관계 문구(request files.relation.imageRead — 확인 전 판독 구간이 남은 첨부에만 붙음, 다른 요청 글은 바이트까지 같음)로 집필 판만 바뀜(@9086e5f3 → @abe2ded2 — 주요사업 report-draft도 같은 절, 판 고정 시험은 없음)
+  assert.equal(reportDraftPromptsMg().prompts.version, "report-draft-mg@abe2ded2");
   // 2026-10-29 스타일 규칙 S2 데이터 블록(report-outline-mg system 5번 「절 제목을 받치는 블록만」 문장에 수치 묶음 → 데이터 블록 하나, request bundles.* 「수치 묶음 재료」)으로 outline만 바뀜
   // (@2329565b → @e5deeb90 — 집필·블록 고치기·주요사업 판 그대로)
   // 2026-10-29 S2 보강 — 수치 묶음 재료에 이 카드에 연결된 근거 조각의 표 묶음(report-outline-mg request bundles.head 문구·bundles.from.linked·bundles.cut, mg-bundles.ts linkedBundles)으로 outline만 바뀜
@@ -567,7 +568,8 @@ test("평가구분 지표 초안(-ev, 2026-11-23): 경영관리 절 전부 + 평
   // 같은 날 경영관리 절 files.relation.described·biz-described를 같이 둠(평가구분 요청 글은 이 절을 쓰지 않아 그대로 — 자료 표지는 files.note.*)으로 집필 판만 바뀜(@89cc3577 → @de99a4c8)
   // 2026-11-26 요청 때 절 나누기 표지(files.trimmed·files.item.part·files.part.* — lib/evals/file-sections.ts)로 집필 판 바뀜(@de99a4c8 → @51dedbc8)
   // 2026-11-27 집필 자료 블록의 타 기관 사례 첨부 줄(files.note.peer.draft — lib/evals/materials.ts stage draft, XFILE C)로 집필 판 바뀜(@51dedbc8 → @1233601a — 구성안·블록 고치기 판 그대로)
-  assert.equal(dr.version, "report-draft-ev@1233601a");
+  // 2026-12-07 그림 판독 구간의 관계 문구(request files.relation.imageRead — 숫자 근거 파일에 확인 전 판독 구간이 남았을 때만 자료 표지 뒤에 붙음, lib/evals/materials.ts relationOf)로 집필 판 바뀜(@1233601a → @b1de2804 — 구성안·블록 고치기 판 그대로)
+  assert.equal(dr.version, "report-draft-ev@b1de2804");
   // 2026-11-25 저녁 구성안 평가내용별 분량 묶음(report-outline-ev/request.md#volume.tail — 영역·평가내용 쪽 목표의 약 80%, lib/evals/engine.ts evPlanTrim)으로 판 바뀜(@7dcacf7b → @bf9f3d44 — 경영관리 report-outline-mg 그대로)
   assert.equal(reportOutlinePromptsEv().prompts.version, "report-outline-ev@e65fba65");
   // 2026-11-26 블록 요청 캐시 재배치(근거 절을 앞으로 — 머리 설명·추진성과 「앞의 근거」 — lib/reports/block-edit.ts BlockPrompt)로 판 바뀜(@61f265e9 그대로 — ③ 중복 빼기 되돌림(2026-11-26): 중복 빼기 안내 절 뺌)

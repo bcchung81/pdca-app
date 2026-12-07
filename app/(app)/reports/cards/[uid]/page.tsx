@@ -22,6 +22,7 @@ import { fillAgainVisible } from "../../../../../lib/reports/mg-fill-again.ts";
 import { ReportCardPreview } from "./report-card-preview";
 import { ReportFontNotice } from "../../../../../components/reports/report-font-status";
 import { ReportToolbar, ReportToolbarEnd } from "./report-card-toolbar";
+import { imageCheckTodos, loadImagePending } from "../../../materials/image-pending-load.ts";
 
 export const metadata: Metadata = { title: "과제별 초안 · 경평 초안 · 경평AI비서" };
 // Vercel Pro 최대 800초 — 과제별 초안은 판면 맞추기 두 번까지 돌면 300초에 가까움, Hobby 플랜(최대 300초)에서는 배포가 거절되므로 운영은 Pro
@@ -103,7 +104,10 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   // 오른쪽 「AI 초안」 대화: 저장된 구성안·초안·블록 고치기 이력으로 차례, 예전 점검 결과(채울 자료·확인할 것)는 마지막 답의 할 일 하나로(2026-11-04)
   const needs = checkNeedsOf(spec, card.data);
   const outline = outlineDataOf(composition, draft, spec, outlineModule, card.data);
-  const thread = threadOf({ uid, composition, outline, draft, spec, stale, edits, needs, warnings, comments: cardCommentsOf(comments, uid), year, locked, staff, deptView, teamQs, report });
+  // 그림 수치 확인(2026-12-07 그림 판독): 이 초안 근거 자료(카드 전용 자료·추가자료) 중 판독 확인 전이 있는 파일
+  const srcIds = (k: "card" | "report") => (spec?.sources ?? []).filter((s) => s.kind === k).map((s) => s.id);
+  const imageFiles = spec ? await loadImagePending(supabase, [{ table: "card_materials", ids: srcIds("card") }, { table: "report_materials", ids: srcIds("report") }]) : [];
+  const thread = threadOf({ uid, composition, outline, draft, spec, stale, edits, needs, warnings, comments: cardCommentsOf(comments, uid), year, locked, staff, deptView, teamQs, report, imageChecks: imageCheckTodos(imageFiles, `/reports/cards/${uid}${teamQs}`) });
   // 올해 계량 실적은 카드 원장에서 읽음 — 결손 지표는 카드 화면(AI 작성지원 「실적 반영」)으로 보냄(2026-11-02)
   const cardHref = withReturn(`/cards/${uid}${teamQs}`, `/reports/cards/${uid}${teamQs}`);
 
@@ -134,7 +138,7 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
         </>
       }
       toolbarEnd={<ReportToolbarEnd uid={uid} spec={spec} canWrite={canWrite} />}
-      preview={<ReportCardPreview spec={spec} unknown={unknown} weak={needs.weakSentences} canWrite={canWrite} hasOutline={Boolean(composition)} broken={brokenSpec} />}
+      preview={<ReportCardPreview spec={spec} unknown={unknown} imagePending={recount?.imagePending ?? []} weak={needs.weakSentences} canWrite={canWrite} hasOutline={Boolean(composition)} broken={brokenSpec} />}
       outline={outline}
       match={composition ? planMatch(composition, spec?.blocks ?? []) : []}
       // 처음 볼 판(2026-09-28 사용자 요구): 초안이 있으면 늘 초안, 초안 없이 구성안만 있으면 구성안 판면

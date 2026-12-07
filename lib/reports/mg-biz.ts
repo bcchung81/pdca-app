@@ -82,11 +82,12 @@ export const bizSourceName = (taskId: string) => `${taskId} 경평 초안`;
 
 /**
  * 주요사업 초안의 없는 숫자 = 저장값 ∪ 원장(카드 글)·붙임 글(그림 설명 붙임은 빼고)만으로 다시 센 값(저장 경로와 같은 recheckSection — 주요사업 초안). 저장값을 비워도 다시 센 숫자는 가려지고,
- * 원장·붙임 숫자 두 개로 셈한 값(합·차·증감률 — number-calc.ts)은 근거로 남음
+ * 원장·붙임 숫자 두 개로 셈한 값(합·차·증감률 — number-calc.ts)은 근거로 남음. 붙임의 확인 전 그림 판독 구간에만 있는 숫자(imagePending)도 가림(2026-12-07 —
+ * 주요사업 초안 글을 거쳐 근거가 되지 않게: 붙임 글은 구간째 경영관리 근거 글에 들어가 경영관리 초안에서도 「확인 전」으로 셈. 붙임은 DB 함수가 확인 없이 주므로 구간은 모두 확인 전)
  */
 export function bizUnknown(spec: NonNullable<ReturnType<typeof readSection>>, ref: Pick<BizRefText, "data" | "unknownNumbers" | "files">): string[] {
-  const fresh = recheckSection(spec, ref.data as Parameters<typeof recheckSection>[1], ref.files.filter((f) => !isDescribedText(f.text)).map((f) => f.text).join("\n")).unknownNumbers;
-  return [...new Set([...ref.unknownNumbers, ...fresh])];
+  const fresh = recheckSection(spec, ref.data as Parameters<typeof recheckSection>[1], ref.files.filter((f) => !isDescribedText(f.text)).map((f) => f.text).join("\n"));
+  return [...new Set([...ref.unknownNumbers, ...fresh.unknownNumbers, ...fresh.imagePending])];
 }
 
 /** 주요사업 하나의 자료(원장 → 경평 초안 → 붙임). 초안이 앱이 쓰는 꼴이 아니면 null(통째로 뺌) — 풀다가 던지면 부르는 쪽이 같은 처리 */

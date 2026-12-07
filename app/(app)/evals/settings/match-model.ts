@@ -142,7 +142,7 @@ export interface SlotInput {
 
 /**
  * 지표의 슬롯 목록. 평가 기준 방식 지표는 슬롯 하나(지표 전체), 사업 방식 지표는 「모든 슬롯에 쓰는 과제」(0) + 평가내용 슬롯마다.
- * 사업명이 비면 그 슬롯은 추천이 없다(needsTitle) — 확정된 행이 있으면 보이되 새 추천은 안 붙음(호출하는 쪽이 추천을 넣지 않음)
+ * 사업명이 비면 needsTitle(평가내용 제목으로 낸 추천의 표지 — 2026-12-07부터 lib/evals/match.ts가 평가내용 제목으로 추천)
  */
 export function buildSlots(unit: SlotInput, stored: readonly StoredMatch[], recs: readonly Recommendation[], cards: ReadonlyMap<string, LedgerCardInfo>): SlotView[] {
   const make = (evalNo: number, label: string, projectTitle: string | null, needsTitle: boolean): SlotView => {

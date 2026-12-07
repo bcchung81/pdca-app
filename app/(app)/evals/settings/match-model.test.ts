@@ -68,7 +68,8 @@ test("원장 글자 수: JSON 길이, 깨진 값은 0", () => {
   assert.equal(ledgerChars(loop), 0);
 });
 
-test("추천 연결: recommendCards 결과가 슬롯·순위·겹친 낱말로 옮겨지고, 사업 방식에서 사업명이 빈 슬롯은 추천이 없다", () => {
+// 2026-12-07: 사업명이 빈 슬롯도 평가내용 제목으로 추천(lib/evals/match.ts — 예전엔 추천 없음, 운영 사업 방식 지표 추천 0건). 슬롯 표지는 buildSlots needsTitle 그대로
+test("추천 연결: recommendCards 결과가 슬롯·순위·겹친 낱말로 옮겨지고, 사업 방식에서 사업명이 빈 슬롯은 평가내용 제목으로 추천", () => {
   const ledger = (id: string, taskNo: string, title: string, body: string) => ({ id, uid: `u-${id}`, task_no: taskNo, title, team_name: "가나기획팀", eval_unit_id: "SG-3", data: { 추진내용: body } });
   const ledgers = [ledger("c1", "1-가", "더미 협력 지원", "더미 협력 지원 사업 운영"), ledger("c2", "2-나", "더미 교육", "교육 운영")];
   const unit = (itemMode: "criteria" | "project", titles: Record<string, { title?: string }>) =>
@@ -78,7 +79,9 @@ test("추천 연결: recommendCards 결과가 슬롯·순위·겹친 낱말로 �
   assert.equal(flat[0].cardId, "c1");
   assert.equal(flat[0].rank, 1);
   assert.ok(flat[0].terms.length > 0 && flat[0].basis);
-  assert.deepEqual(recommendFor(unit("project", {}), ledgers), [], "사업명이 빈 슬롯은 추천 없음");
+  const noTitle = recommendFor(unit("project", {}), ledgers);
+  assert.ok(noTitle.length >= 1 && noTitle.every((r) => r.evalNo === 1), "사업명이 빈 슬롯은 평가내용 제목으로 추천");
+  assert.equal(noTitle[0].cardId, "c1");
   assert.ok(recommendFor(unit("project", { "1": { title: "더미 협력 지원" } }), ledgers).every((r) => r.evalNo === 1));
 });
 

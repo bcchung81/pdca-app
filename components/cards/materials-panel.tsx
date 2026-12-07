@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { type CardMaterial, deleteCardMaterial, finishCardMaterialUpload, listCardMaterials, startCardMaterialUpload } from "../../app/(app)/cards/materials-actions";
+import { ImageReadChip } from "../materials/image-read-chip";
 import { FileDrop } from "../ui/file-drop";
 import { ATTACH_ACCEPT, ATTACH_LABEL } from "../../lib/ai/writer.ts";
 import { materialNameProblem } from "../../lib/cards/limits.ts";
@@ -51,6 +52,7 @@ export function MaterialsPanel({ uid, readOnly, onClose }: { uid: string; readOn
               finish={(path, name, mime, size) => finishCardMaterialUpload(uid, path, name, mime, size)}
               remove={(id) => deleteCardMaterial(id)}
               onChange={load}
+              rowExtra={(m) => <ImageReadChip table="card_materials" id={m.id} />}
             />
           </div>
         )}

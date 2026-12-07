@@ -183,3 +183,42 @@ test("draftTodo 지표(unit — 2026-11-24 W2b): 「채울 자료」 첫 묶음�
   assert.equal(c.groups[0].title, "카드에 실적 넣기");
   assert.equal(c.groups[0].items[0].text, "참여기업(개사) 2026년 실적이 원장에 없음");
 });
+
+test("draftTodo 지표 올릴 자료(unitNeeds — 2026-12-07 결정 3 B): 【확인】 줄 대신 평가내용별 한 줄(막힌 자리·필요한 자료·자료 창 링크), 구성안 자료 필요는 따로 싣지 않음", () => {
+  const base = { year: 2026, kpi: [], needs: ["【확인: a】", "【확인: b】"], figures: [], warnings: ["올해 실적: 추진성과에 올해 값이 없음"], weak: [], outlineNeeds: ["’26 결과보고"], comments: [], unit: true };
+  const r = draftTodo({
+    ...base,
+    unitNeeds: [
+      { evalNo: 1, title: "더미 평가내용", blocked: 2, need: "’26 결과보고", href: "/evals/CE-91?files=1#need-1" },
+      { evalNo: null, title: "지표 전체", blocked: 0, need: "재해 실적", href: "/evals/CE-91?files=1#need-all" },
+    ],
+  });
+  const card = r.groups.find((g) => g.key === "card")!;
+  assert.equal(card.title, "실적 자료 올리기");
+  assert.deepEqual(
+    card.items.map((x) => [x.text, x.note, x.link?.href]),
+    [
+      ["평가내용 1 더미 평가내용", "막힌 자리 2곳 · ’26 결과보고", "/evals/CE-91?files=1#need-1"],
+      ["지표 전체", "재해 실적", "/evals/CE-91?files=1#need-all"],
+      ["올해 실적: 추진성과에 올해 값이 없음", undefined, undefined],
+    ],
+  );
+  assert.equal(card.items[0].link?.label, "자료 창에서 올리기");
+  assert.equal(r.groups.find((g) => g.key === "upload"), undefined, "구성안 자료 필요는 평가내용 줄에 들어 있음");
+  assert.equal(r.count, 3);
+  // unitNeeds가 없으면 예전 그대로(【확인】 한 줄씩 · 구성안 자료 필요는 자료 올리기)
+  const old = draftTodo(base);
+  assert.deepEqual(old.groups.find((g) => g.key === "card")!.items.map((x) => x.text), ["【확인: a】", "【확인: b】", "올해 실적: 추진성과에 올해 값이 없음"]);
+  assert.deepEqual(old.groups.find((g) => g.key === "upload")!.items.map((x) => x.text), ["’26 결과보고"]);
+});
+
+test("draftTodo 그림 수치 확인(imageChecks): 파일마다 한 줄(확인 페이지 링크) · 자료 올리기 뒤 문장 고치기 앞 · count에 셈 — 없으면 묶음 없음", () => {
+  const base = { year: 2026, kpi: [], needs: [], figures: [], warnings: ["문장: 너무 김"], weak: [], outlineNeeds: ["9월 결과보고"], comments: [] };
+  const r = draftTodo({ ...base, imageChecks: [{ name: "더미 결과.hwpx", pending: 2, total: 3, href: "/materials/check?table=eval_materials&id=1" }] });
+  assert.deepEqual(r.groups.map((g) => g.key), ["upload", "image", "text"]);
+  const img = r.groups[1];
+  assert.equal(img.title, "그림 수치 확인");
+  assert.deepEqual(img.items, [{ text: "더미 결과.hwpx", note: "확인 전 2 / 그림 3장", link: { href: "/materials/check?table=eval_materials&id=1", label: "확인하기" }, level: "block" }]);
+  assert.equal(r.count, 3);
+  assert.deepEqual(draftTodo({ ...base, imageChecks: [] }), draftTodo(base));
+});

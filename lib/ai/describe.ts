@@ -6,8 +6,11 @@ import { z } from "zod";
 import { type Descriptions, type PromptSpec, described } from "../prompts/template.ts";
 import { isCreditBalanceError } from "./provider.ts";
 
-/** 그림 설명을 만드는 법(프롬프트·모델 규칙) 판 — 첨부 파서 판(material-text.ts PARSER_VERSION)에 같이 적혀 바뀌면 다시 만듦 */
-export const DESCRIBE_VERSION = "describe-1";
+/**
+ * 그림 설명을 만드는 법(프롬프트·모델 규칙) 판 — 첨부 파서 판(material-text.ts PARSER_VERSION)에 같이 적혀 바뀌면 다시 만듦.
+ * describe-2(2026-12-07 그림 판독): 문서 속 그림도 읽고, 글자·수치 없는 문서 속 그림은 정해진 한 줄(NO_FIGURE_TEXT)만 — 그 그림은 글에 끼우지 않음
+ */
+export const DESCRIBE_VERSION = "describe-2";
 
 /** API가 받는 이미지 형식 */
 export const IMAGE_EXTS = ["jpg", "jpeg", "png", "webp", "gif"] as const;
@@ -21,8 +24,13 @@ export const SCANNED_TEXT_MIN_CHARS = 50;
 /** 설명 글자 수: 이보다 짧으면 비어 있다고 보고 실패, 길면 지시를 안 따른 것으로 실패(자르지 않음) */
 export const DESCRIBE_TEXT_MIN_CHARS = 10;
 export const DESCRIBE_TEXT_MAX_CHARS = 8000;
-/** 저장된 첨부 글이 그림 설명인지 알아보는 머리 표지 */
+/** 저장된 첨부 글이 그림 설명인지 알아보는 머리 표지(describe-1 판의 옛 글 — 지금은 판독 구간 lib/ai/image-reads.ts로 씀, 다시 읽힐 때까지 남은 옛 글만 이 꼴) */
 export const DESCRIBE_MARK = "[그림 설명";
+/**
+ * 문서 속 그림에 옮길 글자·수치가 없을 때(사진·로고·아이콘·장식) 모델이 적는 정해진 한 줄(resources/prompts/describe-image/system.md와 같은 글 — describe.test.ts가 대조).
+ * 이 답이면 그 그림은 문서 글에 끼우지 않고 그림 자리 표시를 그대로 둠
+ */
+export const NO_FIGURE_TEXT = "[글자·수치 없음]";
 
 export type DescribeKind = "image" | "pdf";
 
@@ -32,6 +40,8 @@ export interface DescribeInput {
   mime: string;
   bytes: Uint8Array;
   name: string;
+  /** 문서(한글·워드·PDF) 속에서 꺼낸 그림 — 요청 글의 종류가 「문서 속 그림」(글자·수치가 없으면 NO_FIGURE_TEXT 한 줄만) */
+  inDoc?: boolean;
 }
 
 const extOf = (name: string) => (name.includes(".") ? (name.toLowerCase().split(".").pop() ?? "") : "");
@@ -63,6 +73,12 @@ export function describedText(description: string, kind: DescribeKind): string {
 }
 
 export const isDescribedText = (text: string) => text.startsWith(DESCRIBE_MARK);
+
+/** 모델 답이 「글자·수치 없음」 한 줄인가(앞뒤 공백·끝 마침표는 봐줌, 다른 글이 붙으면 아님) */
+export const isNoFigureText = (raw: string) => raw.trim().replace(/[.。]$/, "") === NO_FIGURE_TEXT;
+
+/** 요청 글의 종류 이름(describe-image/request.md {{kind}}) */
+export const describeKindLabel = (input: Pick<DescribeInput, "kind" | "inDoc">) => (input.inDoc ? "문서 속 그림" : input.kind === "pdf" ? "스캔 PDF" : "이미지");
 
 /** 모델 답 검사 — 앞뒤 공백을 뗀 글이 너무 짧거나 길면 실패(자르지 않음) */
 export function cleanDescription(raw: string): { ok: true; text: string } | { ok: false; error: string } {

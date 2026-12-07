@@ -12,7 +12,7 @@ import { revalidatePath } from "next/cache";
 import { loadMaterialTexts } from "../../../lib/ai/attachments.ts";
 import { type AiJobStart, launchAiJob, startAiJob } from "../../../lib/ai/background.ts";
 import type { JobKind } from "../../../lib/ai/jobs.ts";
-import { MATERIAL_COLS, type MaterialRow } from "../../../lib/ai/material-text.ts";
+import { MATERIAL_COLS, type MaterialRow, PARSER_VERSION, withImageChecks } from "../../../lib/ai/material-text.ts";
 import { RECORDED_MODEL_MS, matchRecordedModel } from "../../../lib/ai/recorded-model.ts";
 import { type AiRequestStart, startAiRequest } from "../../../lib/ai/request-log.ts";
 import type { MgEngineInput, MgEngineSets } from "../../../lib/ai/run.ts";
@@ -22,7 +22,7 @@ import { changedLines, evItemsMeta, type UnitNow } from "../../../lib/evals/chan
 import { type EvMinShape, evItemVolumeWarnings, evLimits, evMinTableWarnings, evTitleTimingWarnings } from "../../../lib/evals/engine.ts";
 import { guideHash } from "../../../lib/evals/guide.ts";
 import type { EvFileView, EvSibling } from "../../../lib/evals/file-sections.ts";
-import { aiExcludedWarning, splitAiExcluded } from "../../../lib/evals/files.ts";
+import { aiExcludedWarning, splitAiExcluded, stampChars, withStampChars } from "../../../lib/evals/files.ts";
 import { EVAL_YEAR, type EvalKind, evalKindOfUnit } from "../../../lib/evals/kinds.ts";
 import { scopeOfRow, unitIdFor } from "../../../lib/evals/scope.ts";
 import { type EvFile, type EvKnown, evYearSources } from "../../../lib/evals/known.ts";
@@ -213,11 +213,14 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
   // 「AI에 보내지 않음」 파일은 읽지도 넣지도 않음(막지 않고 빼고 알림 — 저장된 근거 목록에 예전에 든 파일일 수 있음)
   const { use: rows, excluded } = splitAiExcluded(want.flatMap((id) => byId.get(id) ?? []));
   const read = await loadMaterialTexts(supabase, "eval_materials", rows);
-  const textOf = new Map(read.docs.map((d) => [d.id, d.text]));
+  const docOf = new Map(read.docs.map((d) => [d.id, d]));
+  // 글 = 그림 판독 사람 확인을 반영한 글(확인한 구간은 표지를 걷고 고친 구간은 사람 글, 확인 전 구간은 표지째 — 숫자 셈이 「확인 전」으로 가름, lib/ai/material-text.ts withImageChecks)
   const readFiles = rows.flatMap((r): EvFile[] => {
-    const text = textOf.get(String(r.id));
-    return text === undefined ? [] : [{ id: String(r.id), name: r.file_name, text, docType: Number(r.doc_type), isEvidence: r.is_evidence === true, scanned: r.scanned === true, unitId: r.at, evalNo: Number(r.eval_no ?? 0) }];
+    const d = docOf.get(String(r.id));
+    return d === undefined ? [] : [{ id: String(r.id), name: r.file_name, text: withImageChecks(d.text, d.imageChecks), docType: Number(r.doc_type), isEvidence: r.is_evidence === true, scanned: r.scanned === true, unitId: r.at, evalNo: Number(r.eval_no ?? 0) }];
   });
+  // 읽은 판(spec.sources stamp)은 저장된 읽은 글의 글자 수로(확인을 반영한 글 길이가 아님 — 확인만 바뀌어도 「다시 읽음」으로 보이지 않게, loadUnitChanges와 같은 셈)
+  const savedChars = new Map(read.docs.map((d) => [d.id, d.text.length]));
   const skipped = read.failed.map((f) => `「${f.name}」(${f.error})`);
 
   // 확정 매칭 원장(auto·rejected는 재료가 아님)
@@ -271,7 +274,7 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
       min: a.min,
       fillLead: a.fillLead,
       meta: a.meta,
-      sources: a.sources,
+      sources: a.sources.map((s) => (s.kind === "eval" && savedChars.has(s.id) ? { ...s, stamp: fileStamp(PARSER_VERSION, savedChars.get(s.id)!) } : s)),
       notes,
     },
   };
@@ -279,7 +282,6 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
 
 /** 자료 파일의 읽은 판(정의는 lib/evals/assemble.ts — 조립과 「집필 뒤 재료가 바뀜」이 같은 함수) */
 export { fileStamp } from "../../../lib/evals/assemble.ts";
-
 /** 지표 초안 경고(엔진 점검 뒤에 붙임 — 평가내용별 분량·최소 짜임 표(1쪽 이하 지표)·계획 수치 완료형(계획 파일·원장 목표)·다른 사업의 숫자·제목 수치 시점·「AI에 보내지 않음」이라 뺀 파일). 다시 점검(블록 고치기 등)도 같은 것 */
 export function unitWarnings(spec: ReportSectionSpec, p: UnitPrepared): string[] {
   const u = p.unit;
@@ -466,7 +468,7 @@ export async function recordedUnitModel(db: SupabaseClient, o: { userId: string;
  * 「집필 뒤 재료가 바뀜」 알림(D6 — 참고 등급, lib/evals/changed.ts): 저장된 초안의 근거(spec.sources eval·spec.ev)와 지금 값(자료 파일 행·확정 매칭 원장 data_rev·설정 쪽수·지침 해시)을 견줌.
  * 지표 초안 화면이 부름(사용자 권한 — RLS). 읽지 못하면 빈 목록(알림은 참고라 화면을 막지 않음)
  */
-export async function loadUnitChanges(supabase: SupabaseClient, unitId: string, spec: ReportSectionSpec | null, year = EVAL_YEAR): Promise<string[]> {
+export async function loadUnitChanges(supabase: SupabaseClient, unitId: string, spec: ReportSectionSpec | null, year = EVAL_YEAR, extra?: Pick<UnitNow, "uploads" | "draftAt">): Promise<string[]> {
   const evalKind = evalKindOfUnit(unitId);
   if (!spec?.ev || !evalKind) return [];
   try {
@@ -483,7 +485,7 @@ export async function loadUnitChanges(supabase: SupabaseClient, unitId: string, 
       files: ((fileRows ?? []) as Array<{ id: string; file_name: string; parser_version: string | null; parsed_chars: number | null; ai_excluded?: boolean; eval_unit_id: string | null; unit_ids?: string[] | null }>).map((r) => ({
         id: String(r.id),
         name: r.file_name,
-        stamp: fileStamp(r.parser_version, r.parsed_chars),
+        stamp: stampChars(fileStamp(r.parser_version, r.parsed_chars)),
         ...(r.ai_excluded === true ? { aiExcluded: true } : {}),
         ...(unitIdFor(scopeOfRow(r), unitId) === undefined ? { outOfScope: true } : {}),
       })),
@@ -491,8 +493,10 @@ export async function loadUnitChanges(supabase: SupabaseClient, unitId: string, 
       pages: unitRow?.pages === null || unitRow?.pages === undefined ? null : Number(unitRow.pages),
       guides: { kind: guideHash(kindRow?.guide), unit: guideHash(unitRow?.guide) },
       ...(unitRow ? { items: evItemsMeta(readEvalItems(unitRow.evals)) } : {}),
+      // 집필 뒤 올린 숫자 근거 파일(「자료 반영 고치기」 안내 — lib/evals/changed.ts, 2026-12-07)
+      ...(extra ?? {}),
     };
-    return changedLines(spec, now);
+    return changedLines(withStampChars(spec), now);
   } catch (e) {
     console.error("loadUnitChanges", unitId, e);
     return [];

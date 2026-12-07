@@ -24,7 +24,18 @@ export interface UnitNow {
   guides: { kind: string; unit: string };
   /** 지금 평가내용별 대주제·쪽(evItemsMeta — 없으면 그 갈래를 건너뜀) */
   items?: readonly EvDraftItem[];
+  /**
+   * 범위 안 자료 파일(근거 목록 밖도 — 「집필 뒤 올린 파일」 줄, 2026-12-07 결정 3 C). evidence = 요청 때 숫자 근거(materialIsEvidence), createdAt = 올린 때.
+   * 없으면(또는 draftAt이 없으면) 그 갈래를 건너뜀
+   */
+  uploads?: ReadonlyArray<{ id: string; name: string; createdAt: string; evidence: boolean }>;
+  /** 초안을 쓴 때(구성안대로 쓴 초안은 outline_approved_at, 아니면 updated_at) */
+  draftAt?: string | null;
 }
+
+/** 「집필 뒤 올린 파일」 줄 머리(자료 창이 이 줄이 있으면 「자료 반영 고치기」 안내를 붙임 — isUploadedLine) */
+const UPLOADED = "집필 뒤 올린 파일";
+export const isUploadedLine = (line: string) => line.startsWith(`${CHANGED_HEAD}: ${UPLOADED} `);
 
 /** 평가내용별 대주제·쪽 기록(초안 spec.ev.items·지금 값 공용 — 빈 대주제는 빼고, 쪽이 없으면 열쇠 없음) */
 export function evItemsMeta(evals: ReadonlyArray<{ no: number; pages: number | null; themes: readonly string[] }>): EvDraftItem[] {
@@ -36,7 +47,7 @@ const names = (xs: readonly string[]) => `${xs.slice(0, 5).join(" · ")}${xs.len
 const taskName = (l: { taskNo: string; title: string }) => `${l.taskNo} ${l.title.length > 24 ? `${l.title.slice(0, 24)}…` : l.title}`.trim();
 
 /**
- * 바뀐 재료 줄(갈래 순서: 지운 파일 → AI 제외로 바뀐 파일 → 범위에서 빠진 파일(AI 제외가 아닌 것) → 다시 읽은 파일 → 원장 고침 → 매칭 빠짐 → 새 매칭 → 쪽수 → 평가내용 대주제 → 평가내용 쪽 → 평가구분 공통 지침 → 지표 지침). 바뀐 것이 없으면 빈 목록.
+ * 바뀐 재료 줄(갈래 순서: 지운 파일 → AI 제외로 바뀐 파일 → 범위에서 빠진 파일(AI 제외가 아닌 것) → 다시 읽은 파일 → 집필 뒤 올린 파일(범위 안·숫자 근거·근거 목록 밖) → 원장 고침 → 매칭 빠짐 → 새 매칭 → 쪽수 → 평가내용 대주제 → 평가내용 쪽 → 평가구분 공통 지침 → 지표 지침). 바뀐 것이 없으면 빈 목록.
  * spec.ev가 없는 초안(근거 기록 전)은 대조하지 않음. 쓸 때 기록이 없는 칸(stamp·pages·guides·items)은 그 갈래를 건너뜀(items는 양쪽에 있는 평가내용 번호만 견줌)
  */
 export function changedLines(spec: ReportSectionSpec, now: UnitNow): string[] {
@@ -55,6 +66,12 @@ export function changedLines(spec: ReportSectionSpec, now: UnitNow): string[] {
   if (excluded.length) line(`근거 파일 ${excluded.length}건이 AI 제외로 바뀌었습니다 — ${names(excluded.map((s) => `「${fileNow.get(s.id)!.name}」`))}(다음 요청에 넣지 않고, 다시 셀 때 그 파일의 숫자는 근거에서 빠짐).`);
   if (outScope.length) line(`근거 파일 ${outScope.length}건이 이 지표 범위에서 빠졌습니다 — ${names(outScope.map((s) => `「${fileNow.get(s.id)!.name}」`))}(다음 요청에 넣지 않고, 다시 셀 때 그 파일의 숫자는 근거에서 빠짐).`);
   if (reread.length) line(`근거 파일 ${reread.length}건을 집필 뒤 다시 읽었습니다 — ${names(reread.map((s) => `「${fileNow.get(s.id)!.name}」`))}(읽은 글이 달라졌을 수 있음).`);
+  if (now.uploads && now.draftAt) {
+    const used = new Set(saved.map((s) => s.id));
+    const after = Date.parse(now.draftAt);
+    const fresh = now.uploads.filter((f) => f.evidence && !used.has(f.id) && Date.parse(f.createdAt) > after);
+    if (fresh.length) line(`${UPLOADED} ${fresh.length}건 — 「자료 반영 고치기」로 반영합니다: ${names(fresh.map((f) => `「${f.name}」`))}.`);
+  }
   // 매칭 원장
   const ledgerNow = new Map(now.ledgers.map((l) => [l.id, l]));
   const seen = new Set<string>();

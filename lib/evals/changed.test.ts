@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CHANGED_HEAD, type UnitNow, changedLines, evItemsMeta } from "./changed.ts";
+import { CHANGED_HEAD, type UnitNow, changedLines, evItemsMeta, isUploadedLine } from "./changed.ts";
 import type { ReportSectionSpec } from "../reports/section.ts";
 import { warningLevel } from "../reports/warning-levels.ts";
 
@@ -120,4 +120,21 @@ test("재료 바뀜: 평가내용별 대주제·쪽 — 쓸 때 기록(spec.ev.i
   assert.deepEqual(changedLines(withItems, same), []);
   assert.deepEqual(changedLines(withItems, { ...same, items: [{ no: 1, pages: 3, themes: ["추진 배경", "추진성과"] }, { no: 3, themes: ["x"] }] }), []);
   for (const l of changedLines(withItems, { ...same, items: now })) assert.equal(warningLevel(l), "info", l);
+});
+
+test("재료 바뀜: 집필 뒤 올린 파일(범위 안·숫자 근거·근거 목록 밖·초안 뒤) — 「자료 반영 고치기」 안내 한 줄, 참고 등급", () => {
+  const uploads = [
+    { id: "f1", name: "더미 결과.hwpx", createdAt: "2026-11-20T00:00:00Z", evidence: true }, // 근거 목록에 있음 — 뺌
+    { id: "f3", name: "더미 새 실적.xlsx", createdAt: "2026-11-20T00:00:00Z", evidence: true },
+    { id: "f4", name: "더미 계획.hwpx", createdAt: "2026-11-20T00:00:00Z", evidence: false }, // 숫자 근거 아님 — 뺌
+    { id: "f5", name: "더미 옛 실적.pdf", createdAt: "2026-11-01T00:00:00Z", evidence: true }, // 초안 앞 — 뺌
+  ];
+  const lines = changedLines(spec(), { ...same, uploads, draftAt: "2026-11-10T00:00:00Z" });
+  assert.deepEqual(lines, ["재료 바뀜: 집필 뒤 올린 파일 1건 — 「자료 반영 고치기」로 반영합니다: 「더미 새 실적.xlsx」."]);
+  assert.ok(isUploadedLine(lines[0]));
+  assert.equal(warningLevel(lines[0]), "info");
+  assert.ok(!isUploadedLine("재료 바뀜: 근거 파일 1건이 지워졌습니다"));
+  // 초안 시각이나 파일 목록이 없으면 그 갈래를 건너뜀
+  assert.deepEqual(changedLines(spec(), { ...same, uploads }), []);
+  assert.deepEqual(changedLines(spec(), { ...same, draftAt: "2026-11-10T00:00:00Z" }), []);
 });

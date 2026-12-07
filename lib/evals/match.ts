@@ -1,6 +1,7 @@
 // 평가구분 지표 ↔ 과제 원장 매칭 추천(결정론, 순수) — 지표 글(이름·지표정의·평가내용 문구·사업명)과 두 트랙 원장 글의 낱말 겹침으로 순위를 매김.
 // 추천일 뿐 확정하지 않음: 확정·제외는 평가담당이 「과제 매칭」 탭에서 함(eval_unit_cards — status confirmed·rejected, method human). 글자 유사도로 확정하지 않습니다.
-// 사업 방식 지표(itemMode project — 평가내용 하나가 사업 한 건)는 평가내용 슬롯마다 따로 추천하고, 사업명이 빈 슬롯은 추천하지 않음(AI·코드가 사업을 고르지 않음 — 계획 §4.3, 결정 Q4).
+// 사업 방식 지표(itemMode project — 평가내용 하나가 사업 한 건)는 평가내용 슬롯마다 따로 추천하고, 사업명이 빈 슬롯은 평가내용 제목·착안사항·지표 이름·정의로 추천함
+// (2026-12-07 — 예전엔 후보 0. 추천일 뿐 사업을 고르지 않음: 확정은 사람 — 계획 §4.3, 결정 Q4).
 // 원장은 rpc eval_card_ledgers(평가담당·관리자 — 두 트랙 활성 과제의 원장 JSON)로 읽은 행을 그대로 받습니다. 카드 전용 자료·경평 초안은 보지 않음(금기 4).
 
 import { cardOutline } from "../ai/writer.ts";
@@ -52,7 +53,7 @@ export interface MatchSlot {
   evalNo: number;
   /** 평가 기준 방식은 지표 이름, 사업 방식은 평가내용 제목 */
   title: string;
-  /** 사업 방식: 평가담당이 적은 사업명(item_notes) — 비면 null(추천 없음). 평가 기준 방식은 null */
+  /** 사업 방식: 평가담당이 적은 사업명(item_notes) — 비면 null(평가내용 제목으로 추천). 평가 기준 방식은 null */
   business: string | null;
   candidates: MatchCandidate[];
 }
@@ -100,7 +101,7 @@ function queryWeights(parts: Array<[text: string, weight: number]>): Map<string,
 /** 긴 원장 보정(BM25식 길이 정규화) — 원장 낱말 수가 평균의 몇 배인지로 점수를 나눔(b = 0.75) */
 const LENGTH_B = 0.75;
 
-/** 무게: 사업명 3 · 지표 이름 2 · 평가내용 제목·착안사항·지표정의 1. 원장 과제명에 있으면 2배 */
+/** 무게: 사업명 3 · 지표 이름 2 · 평가내용 제목·착안사항·지표정의 1(사업명이 빈 사업 방식 슬롯은 평가내용 제목이 2). 원장 과제명에 있으면 2배 */
 const W = { business: 3, name: 2, text: 1, title: 2 } as const;
 
 function rank(query: Map<string, number>, docs: Array<{ row: EvalLedgerRow; text: string; title: string }>, top: number): MatchCandidate[] {
@@ -153,7 +154,8 @@ function rank(query: Map<string, number>, docs: Array<{ row: EvalLedgerRow; text
 /**
  * 추천(결정론 — 같은 입력이면 같은 순서): 점수 큰 순, 같으면 과제 id 순, 슬롯마다 top(기본 MATCH_TOP)개까지. 모든 원장에 있는 낱말만 겹친 원장은 빠짐.
  * 평가 기준 방식: 슬롯 하나(번호 0 — 지표 이름·지표정의·모든 평가내용 제목·착안사항).
- * 사업 방식: 평가내용마다 슬롯(사업명·그 평가내용 제목·착안사항·지표 이름·지표정의). 사업명이 빈 슬롯은 후보 없음. 「모든 사업에 쓰는 과제」(번호 0)는 추천하지 않음(사람이 고름)
+ * 사업 방식: 평가내용마다 슬롯(사업명·그 평가내용 제목·착안사항·지표 이름·지표정의). 사업명이 빈 슬롯은 평가내용 제목을 주 낱말(무게 2)로 같은 셈 — business null로 표지.
+ * 「모든 사업에 쓰는 과제」(번호 0)는 추천하지 않음(사람이 고름)
  */
 export function recommendCards(input: { unit: MatchUnit; ledgers: readonly EvalLedgerRow[]; top?: number }): MatchSlot[] {
   const { unit } = input;
@@ -165,8 +167,8 @@ export function recommendCards(input: { unit: MatchUnit; ledgers: readonly EvalL
   }
   return unit.evals.map((e) => {
     const business = unit.itemNotes[String(e.no)]?.title?.trim() || null;
-    if (!business) return { evalNo: e.no, title: e.title, business: null, candidates: [] };
-    const q = queryWeights([[business, W.business], [e.title, W.text], ...e.points.map((p): [string, number] => [p, W.text]), [unit.name, W.text], [unit.definition, W.text]]);
+    const head: Array<[string, number]> = business ? [[business, W.business], [e.title, W.text]] : [[e.title, W.name]];
+    const q = queryWeights([...head, ...e.points.map((p): [string, number] => [p, W.text]), [unit.name, W.text], [unit.definition, W.text]]);
     return { evalNo: e.no, title: e.title, business, candidates: rank(q, docs, top) };
   });
 }

@@ -142,7 +142,7 @@ Node 24가 TypeScript를 빌드 없이 바로 실행합니다(`"type": "module"`
 - 요청 종류는 개선 제안·실적 발굴·실적 반영·보완 점검·질문 다섯뿐(`WRITER_MODES` + 질문, 옛 이름 `LEGACY_MODES`는 옛 기록만). 카드 반영 제안은 8건까지(`SUGGESTION_MAX`)
 - **보완 점검**: 최종 점검표 미흡 행을 코드가 id(`axes.4`)로 뽑고 AI는 판단어(반영됨·일부 반영·미반영·확인 불가)·인용·남은 할 일만 냄. 행 채우기·인용 대조·건수는 `lib/ai/followup.ts`, 공식 판정 아님. 점검표 없거나 미흡 0건이면 AI 안 부름
 - 카드 전용 자료는 그 카드의 `card_materials` 안에서만 사용자 권한으로 읽음. 첨부는 올릴 때 kordoc으로 읽어 전체 글 저장(`parsed_text`, `PARSER_VERSION`), 요청 때는 **자르지 않음**(`loadMaterialTexts`) — 대신 요청 전체가 `INPUT_BUDGET` 50만을 넘으면 멈춤(`BudgetError`). `ASSIST_TEXT_MAX`는 화면 maxLength와 서버 자르기가 같은 값
-- 이미지·스캔 PDF 첨부는 light 모델(`material_describe`)이 적은 그림 설명이 전체 글(표지 붙음, 원문 인용 금지). **API 경로에서만**(CLI·일시 오류는 `pending`)
+- 이미지·스캔 PDF·문서 속 그림은 light 모델(`material_describe`)이 읽은 판독 구간(`lib/ai/image-reads.ts` — 사람이 그림 단위로 확인하기 전 수치는 「확인 전」). **API 경로에서만**(CLI·일시 오류는 `pending`)
 - Vercel에서는 늘 `api`. 모델·effort·출력 상한은 `lib/ai/models.ts`의 `FEATURE_TIER`·`FEATURE_EFFORT`(월간 점검도 `high`)·`FEATURE_MAX_TOKENS`(환경변수 `CLAUDE_MODEL_HEAVY` 등이 앞섬)
 - 호출 기록 `ai_requests`(토큰·오류·시간). **부르기 전에 running 행**(`startAiRequest`), 쓰기는 rpc로만(`start_ai_request`·`finish_ai_request`), 1분 5회 + 동시 2건(월간 점검만 4건 — `AI_LIMITS`·`INSPECT_LIMITS`·기능 이름, DB와 같은 값). API 경로는 `timings`에 첫 응답·첫 글 ms·답 글자 수(`ttft`·`text`·`chars`, `lib/ai/stream-timing.ts`). AI 요청은 백그라운드: 액션은 검증·제한·running 행까지, AI·저장은 `after()`, 진행은 GET `/api/ai/requests`(서버 액션 폴링 금지)
 - 진행 줄(`AiProgress`)은 서버가 실제로 넣는 자료와 같게만 적고 지어내지 않음. **카드 배율은 0.6~1.1배까지**
@@ -177,7 +177,7 @@ Node 24가 TypeScript를 빌드 없이 바로 실행합니다(`"type": "module"`
 - **카드 개선**(요청 종류 넷·리뷰어 코멘트): 현재 카드(부서는 작성본) + 그 카드의 카드 전용 자료 전부 + 공통 지식 규칙 범위(① 기관 공통 ② 공통지표(BZ-4)·사업 미지정 ③ 이 사업 공통, `buildBundle`) + 과제 기준 목록표(알리는 용도, 거르지 않음). 작성지원은 요청 종류 × 최근 점검표 유무로 갈래를 뺌(`lib/knowledge/mode-profile.ts writerScope` — 점검표가 대신하는 자료는 점검표를 줄 때만·보완 점검은 늘 뺌·개선 제안은 붙임2 늘·실적 반영은 트랙 표(주요사업 지표·전략만·선별 안 씀, 경영관리 + 실사·전년 보고서·선별 따름 — 점검표 없으면 + 자가진단 체크리스트), 서버·평가 실행기 공용 `lib/ai/writer-knowledge.ts`)
 - **질문**: 카드 개선(범위 전부) + 최종 점검표(보낸·확인한 것 중 점검월이 가장 늦은 1건, 초안 제외) + 앞 요청·답. **보완 점검**: 카드 개선 + 최종 점검표의 미흡·기준 미확인·해당 없음 행
 - **월간 점검**: **확정 카드(원장)** + 관리계획 발췌(지침 14 붙임1) + 붙임2 사례만. 경영관리는 그 지표 발췌·핵심공통항목 + 붙임4 자리에 원장 주요사업 카드 발췌. 카드 전용 자료·검색 결과는 주지 않음
-- **경평 초안**: 카드 + 카드 전용 자료 + 보고서 추가자료(같은 사업·부서·연도) + 공통 지식 규칙 범위 전부(+ 작성 방법론 — 사실 근거 아님) + 2025 같은 과제 절(`rpt25-biz`) + 평가 관점(`lib/reports/lens.ts`) + 올해 실적(원장·입력창 없음). **숫자 근거**는 사람이 고른 추가자료(그림 설명 글은 어느 자료든 아님)·실사 답변·연결된 2025 절뿐(`draftEvidence` linked — `relevantRefs(kb)`). **구성안만** 최종 점검표 미흡 행을 논점 참고로 받음(근거 아님). 경영관리는 + 사람이 고른 주요사업 초안·그 붙임(rpc `mg_biz_*`, 그 초안의 없는 숫자는 근거 아님)
+- **경평 초안**: 카드 + 카드 전용 자료 + 보고서 추가자료(같은 사업·부서·연도) + 공통 지식 규칙 범위 전부(+ 작성 방법론 — 사실 근거 아님) + 2025 같은 과제 절(`rpt25-biz`) + 평가 관점(`lib/reports/lens.ts`) + 올해 실적(원장·입력창 없음). **숫자 근거**는 사람이 고른 추가자료(그림 판독은 사람이 확인한 구간만, 옛 그림 설명 글은 아님)·실사 답변·연결된 2025 절뿐(`draftEvidence` linked — `relevantRefs(kb)`). **구성안만** 최종 점검표 미흡 행을 논점 참고로 받음(근거 아님). 경영관리는 + 사람이 고른 주요사업 초안·그 붙임(rpc `mg_biz_*`, 그 초안의 없는 숫자는 근거 아님)
 
 카드 전용 자료는 그 카드 밖에서 쓰지 않습니다(DB 권한과 저장 경로 `card-materials/{cards.uid}/…`가 막음, 예외는 금기 4).
 
@@ -197,7 +197,7 @@ Node 24가 TypeScript를 빌드 없이 바로 실행합니다(`"type": "module"`
 메뉴 「경평 초안」(`/reports`·부서 `/my/report`). 집필은 2단계 — 「구성안 만들기」(`runReportOutline`) → 사람이 짜임 사전(`lib/reports/frameworks.ts`)에서 고쳐 「승인하고 집필」(`callReportSectionFitted`). 대상사업 번호·마커·숫자 대조·판면(mm)·도식 후보·올해 실적 자리표시는 결정론 코드(`lib/reports/*.ts`)가 계산하고 AI는 문장·짜임만 만듭니다.
 
 - 기준이 부딪힐 때 순서: ① 근거 ② 판면 ③ 올해 실적 ④ 평가 논점 ⑤ 이 과제만의 요소 ⑥ 칸 채우기 ⑦ 문체(`resources/prompts/report-draft/role.md`). 시스템 프롬프트에는 harness 사본 전체가 아니라 `REPORT_HARNESS.style`(§4·§11)·`REPORT_HARNESS.rules`(R044·R047·R057·R065·R080·R091·R093)만(`lib/reports/section.ts`)
-- AI가 쓴 숫자는 카드 글·첨부·전년 절·실사 답변에 있는 것만 인정 — 없으면 「없는 숫자」 경고 + 붉은 점선(`k-unv`). 근거 숫자 목록은 `knownNumbers` 하나(두 트랙·다시 점검 공용). 올해 값이 근거에 없으면 전년·목표로 채우지 않고 `【확인: …】`
+- AI가 쓴 숫자는 카드 글·첨부·전년 절·실사 답변에 있는 것만 인정 — 없으면 「없는 숫자」 경고 + 붉은 점선(`k-unv`), 확인 전 그림 판독 수치는 주황 점선(`k-img`)·막힘 「그림 판독 수치」. 근거 숫자 목록은 `knownNumbers` 하나(두 트랙·다시 점검 공용). 올해 값이 근거에 없으면 전년·목표로 채우지 않고 `【확인: …】`
 - 도식은 「이 과제만의 요소」(근거가 있어야 씀, 신호는 카드·첨부 글로만)와 「기본 도식」으로 나눠 고르고 시각 블록 하나 이상은 이 과제만의 요소 후보에서. 지적 인용은 1칸까지, 전후 비교 괄호 표기는 두 값이 모두 근거에 있을 때만
 - **코드가 이미 정한 값(이야기 틀 등)은 답 스키마에서 literal/한 값 enum으로 묶지 않음**(구조화 출력 파싱이 통째로 실패) — 문자열로 받아 코드가 덮어 씀(`withPlanStory`·`withFixedStory`)
 - 자동 고치기(`shouldFix`·`draftScore`, `lib/ai/fix-policy.ts`): 문장 문제만이면 안 고침. Vercel에서만 `FIX_DEADLINE_MS` 690초 안일 때(`fixDeadlineMs`·`canFixAgain`), 1차 먼저 저장(`onFirst`) — 저장에 성공하면 단계 `first_saved`(rpc `mark_ai_request_phase`, `lib/ai/request-phase.ts`)를 남기고 화면은 그 신호로만 1차 초안을 먼저 그리며 끝날 때까지 직접 고치기를 막음(경영관리·지표는 `saveFirstThenFill`의 `onFirst`), 키 `report_fix`. 상자 채움 경고(`hollowBoxes`)는 고치기 사유가 아님

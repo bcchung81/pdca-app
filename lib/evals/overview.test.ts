@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { volumeLine } from "../../app/(app)/evals/[unit]/derive.ts";
 import { needsIn } from "../reports/actuals.ts";
 import { type ReportSectionSpec, sectionText } from "../reports/section.ts";
-import { draftPages, pageTotals, unitTodos } from "./overview.ts";
+import { draftPages, pageNote, pageTotals, unitTodos, unitVolume } from "./overview.ts";
 
 const block = (title: string, items: string[]) => ({ kind: "bullets", label: "", title, variant: "", text: "", items, cells: [], rows: [], series: [], badge: "" });
 const spec = (o: Partial<ReportSectionSpec> = {}): ReportSectionSpec =>
@@ -51,4 +51,27 @@ test("【확인】: 수는 카드 경평과 같은 셈(초안마다 같은 문�
   );
   assert.equal(r.groups.flatMap((g) => g.places.flatMap((p) => p.needs)).length, r.count);
   assert.deepEqual(unitTodos(spec({ blocks: [], results: [] })), { count: 0, groups: [] });
+});
+
+test("목록 지표별 분량 칸: 값은 통계 합에 더하는 어림 그대로, ±25% 판정은 작업대 분량 칩과 같음", () => {
+  const n = draftPages(spec(), null)!;
+  for (const assigned of [1, 2, n, n * 1.2, n * 1.3, 40]) {
+    const a = Math.round(assigned * 10) / 10;
+    const v = unitVolume(n, a)!;
+    assert.equal(v.off, volumeLine(spec(), a, null)!.off, `배정 ${a}쪽`);
+    assert.equal(v.text, `${Math.round(n * 10) / 10}/${a}쪽`);
+  }
+  assert.deepEqual(unitVolume(3.24, null), { text: "3.2쪽", title: "초안 어림 3.2쪽(쪽 배정 없음)", off: false });
+  assert.equal(unitVolume(null, 4), null);
+});
+
+test("목록 쪽수 한 줄: 한도 안이면 「본문 배정/한도쪽 · 초안 어림 N쪽」 한 마디(원문은 title), 넘으면 경고, 보일 것 없으면 없음", () => {
+  const meta = { totalPagesLimit: { raw: "60쪽 이내(가상 원문)", value: 60 }, extraChapters: [{ counted: false }] };
+  const ok = pageNote(pageTotals([30, 29], [26, 27], meta))!;
+  assert.deepEqual([ok.text, ok.over], ["본문 59/60쪽 · 초안 어림 53쪽", false]);
+  assert.match(ok.title, /한도 원문: 60쪽 이내\(가상 원문\)/);
+  const over = pageNote(pageTotals([40, 30], [20], meta))!;
+  assert.deepEqual([over.text, over.over], ["쪽 배정 합 70쪽 — 한도 60쪽 넘음", true]);
+  assert.match(over.title, /한도 원문/);
+  assert.equal(pageNote(pageTotals([30], [], { totalPagesLimit: { raw: "60쪽", value: 60 } })), null, "세지 않는 장이 없고 안 넘으면 없음");
 });

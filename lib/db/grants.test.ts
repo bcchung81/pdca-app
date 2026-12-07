@@ -106,7 +106,8 @@ const TABLE_WRITES = [
   "authenticated DELETE public.card_knowledge_scope",
   // 카드 전용 자료: 등록 칸만 넣고, 읽은 글 칸만 고치고(앱 서버 표지 + 잠긴 근거 아님 — 20261117170000), 지우기
   "authenticated INSERT(bytes,card_id,file_name,id,mime_type,storage_path,uploaded_by) public.card_materials",
-  "authenticated UPDATE(parse_error,parse_status,parsed_at,parsed_chars,parsed_text,parser_version,sha256) public.card_materials",
+  // 그림 판독 구간 요약(image_segments — 20261207120000)도 읽은 글과 같은 길. 사람 확인(image_reads)은 rpc material_image_check만
+  "authenticated UPDATE(image_segments,parse_error,parse_status,parsed_at,parsed_chars,parsed_text,parser_version,sha256) public.card_materials",
   "authenticated DELETE public.card_materials",
   // 경평 과제별 초안·구성안
   "authenticated INSERT public.card_report_drafts",
@@ -135,7 +136,7 @@ const TABLE_WRITES = [
   "authenticated DELETE public.eval_unit_drafts",
   // 평가구분 자료 파일(20261123140000 · ai_excluded 20261125200000 · 범위 unit_ids 20261127110000): 등록 칸만 넣고, 읽은 글 칸 + 평가담당이 고치는 표지 칸·범위만 고치고(잠긴 근거 아님 + 표지), 지우기(잠긴 근거는 트리거가 거절)
   "authenticated INSERT(ai_excluded,as_of,bytes,created_by,doc_type,edition,eval_no,eval_unit_id,file_name,id,is_evidence,kind,mime_type,scanned,sensitive,storage_path,unit_ids,year) public.eval_materials",
-  "authenticated UPDATE(ai_excluded,as_of,doc_type,edition,eval_no,is_evidence,parse_error,parse_status,parsed_at,parsed_chars,parsed_text,parser_version,scanned,sensitive,sha256,unit_ids) public.eval_materials",
+  "authenticated UPDATE(ai_excluded,as_of,doc_type,edition,eval_no,image_segments,is_evidence,parse_error,parse_status,parsed_at,parsed_chars,parsed_text,parser_version,scanned,sensitive,sha256,unit_ids) public.eval_materials",
   "authenticated DELETE public.eval_materials",
   // 지표 단위 카드 밖 부분
   "authenticated INSERT public.eval_unit_report_parts",
@@ -173,7 +174,7 @@ const TABLE_WRITES = [
   "authenticated DELETE public.report_material_cards",
   // 보고서 추가자료: 등록 칸만 넣고, 읽은 글 칸만 고치고(앱 서버 표지 — 20261117170000), 지우기
   "authenticated INSERT(bytes,file_name,id,mime_type,report_id,storage_path,uploaded_by) public.report_materials",
-  "authenticated UPDATE(parse_error,parse_status,parsed_at,parsed_chars,parsed_text,parser_version,sha256) public.report_materials",
+  "authenticated UPDATE(image_segments,parse_error,parse_status,parsed_at,parsed_chars,parsed_text,parser_version,sha256) public.report_materials",
   "authenticated DELETE public.report_materials",
   // 보고서 목차(성과관리팀)
   "authenticated INSERT public.report_outline",
@@ -219,6 +220,8 @@ const FUNCTIONS = [
   "authenticated EXECUTE public.finish_ai_request(p_id bigint, p_key text, p_status text, p_model text, p_input_tokens integer, p_output_tokens integer, p_cache_read_tokens integer, p_cache_write_tokens integer, p_cache_write_1h_tokens integer, p_error text, p_duration_ms integer, p_timings jsonb)",
   // 경평 집필 단계 표시(20261125120000 — 본인 작업 행만, rpc만)
   "authenticated EXECUTE public.mark_ai_request_phase(p_id bigint, p_phase text)",
+  // 첨부 그림 판독 사람 확인(20261207120000 — 표지 확인 맨 앞, 그 자료의 읽은 글을 고칠 수 있는 사람만, by·at은 DB가 찍음)
+  "authenticated EXECUTE public.material_image_check(p_table text, p_id text, p_key text, p_action text, p_text_hash text, p_text text)",
   "authenticated EXECUTE public.mg_biz_ref_texts(p_card_id text, p_year integer, p_biz_ids text[])",
   "authenticated EXECUTE public.mg_biz_refs(p_card_id text, p_year integer)",
   "authenticated EXECUTE public.mg_biz_stale(p_card_ids text[], p_year integer)",

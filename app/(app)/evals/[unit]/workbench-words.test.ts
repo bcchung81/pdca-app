@@ -119,7 +119,7 @@ test("이음매: 자료 화면은 옛 재료 크기 식(materialSizes·materialM
 
 test("이음매: 도구줄·미리보기·할 일은 지표면 unit 인자로 지표 글, 카드 글은 그대로", () => {
   const page = src("app/(app)/evals/[unit]/page.tsx");
-  assert.match(page, /<ReportToolbar [^\n]*broken=\{Boolean\(brokenSpec\)\} unit \/>/);
+  assert.match(page, /<ReportToolbar [^\n]*broken=\{Boolean\(brokenSpec\)\} unit=\{label\} \/>/, "지표 화면 표지 + 범위 칩의 공식 번호(2026-12-07 — 칩 겹침)");
   assert.match(page, /<ReportCardPreview [^\n]*broken=\{brokenSpec\} unit \/>/);
   const tb = src("app/(app)/reports/cards/[uid]/report-card-toolbar.tsx");
   assert.ok(tb.includes('반영: {usedParts.length ? usedParts.join(" · ") : "카드만"}'));

@@ -5,7 +5,8 @@
 // 출력에는 id·표·카드 uid(보고서 추가자료는 보고서 id)·건수·글자 수만 — 글 내용·파일 이름·실명은 내지 않음.
 
 import { createHash } from "node:crypto";
-import { PARSER_VERSION, type ParseOutcome } from "../../lib/ai/material-text.ts";
+import type { ImageRead } from "../../lib/ai/image-reads.ts";
+import { PARSER_VERSION, type ParseOutcome, priorImageReads } from "../../lib/ai/material-text.ts";
 
 export type TableKey = "card" | "report";
 
@@ -15,8 +16,8 @@ export const TABLES: Record<TableKey, { table: "card_materials" | "report_materi
   report: { table: "report_materials", bucket: "report-materials", ownerCols: "report_id", label: "보고서 추가자료" },
 };
 
-/** 앱 읽기 경로의 kordoc 옵션(lib/ai/attachments.ts realDeps.kordoc과 같아야 함 — 시험이 그 파일 글과 대조) */
-export const KORDOC_OPTIONS = { images: false } as const;
+/** 앱 읽기 경로의 kordoc 옵션(lib/ai/attachments.ts realDeps.kordoc과 같아야 함 — 시험이 그 파일 글과 대조). 2026-12-07 그림 판독부터 문서 속 그림도 꺼냄 */
+export const KORDOC_OPTIONS = { images: true } as const;
 
 /** 대조할 행(읽은 글이 있는 행) */
 export interface CheckRow {
@@ -155,7 +156,11 @@ async function* rowsOf(db: ReadDb, table: TableKey, limit: number | null): Async
 }
 
 /** 다시 읽기(앱과 같은 길 — AI를 부르지 않음): material-parse-check.ts가 kordoc으로 만들어 넘김 */
-export type Reparse = (bytes: Uint8Array, fileName: string) => Promise<ParseOutcome>;
+/**
+ * 다시 읽기. prior = 저장된 글의 그림 판독 구간(열쇠 → 글, material-text.ts priorImageReads) — 같은 그림 자리에 같은 판독 글을 다시 끼워 글을 견줌
+ * (판독 글 자체는 AI를 다시 부르지 않아 대조하지 않음 — 그림 설명처럼 원본과 견줄 수 없는 부분)
+ */
+export type Reparse = (bytes: Uint8Array, fileName: string, prior?: ReadonlyMap<string, ImageRead>) => Promise<ParseOutcome>;
 
 /** 행 하나 대조: 내려받기 → sha → (같은 판이면) 다시 읽기 → 판정. 파일 바이트·글은 여기서 끝나고 밖으로 내지 않음 */
 export async function checkRow(db: ReadDb, row: CheckRow, reparse: Reparse, current: string = PARSER_VERSION): Promise<CheckResult> {
@@ -174,7 +179,7 @@ export async function checkRow(db: ReadDb, row: CheckRow, reparse: Reparse, curr
   if (early === "sha" || early === "version") return { ...base, verdict: early };
   let o: ParseOutcome;
   try {
-    o = await reparse(bytes, row.fileName);
+    o = await reparse(bytes, row.fileName, priorImageReads({ parsed_text: row.parsedText, parser_version: row.parserVersion }));
   } catch {
     o = { status: "failed", text: "", error: "다시 읽다가 오류", sha256: file.sha256 };
   }

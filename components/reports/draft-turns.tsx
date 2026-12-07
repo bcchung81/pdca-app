@@ -231,6 +231,14 @@ function TodoRow({ x, cardHref, unit }: { x: TodoItem; cardHref: string; unit: b
             </Link>
           </>
         )}
+        {x.link && (
+          <>
+            {" "}
+            <Link href={x.link.href} className="text-xs text-link no-underline hover:underline">
+              {x.link.label}
+            </Link>
+          </>
+        )}
       </span>
     </li>
   );

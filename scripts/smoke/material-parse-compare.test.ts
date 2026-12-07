@@ -216,9 +216,10 @@ test("읽기 전용·AI 호출 없음: 두 파일에 쓰기·rpc·업로드·AI 
     assert.doesNotMatch(s.replace(/createHash\("sha256"\)\.update\(/g, ""), /\.(insert|update|upsert|delete|rpc|upload|remove|move|copy)\(/, "쓰기·rpc 호출 없음(해시 계산 update는 뺌)");
     assert.doesNotMatch(s, /@anthropic-ai|callDescribe|parseAttachment|parseAndStore|saveParsed|lib\/ai\/attachments|lib\/ai\/run/, "AI·앱 저장 경로를 쓰지 않음");
   }
-  assert.deepEqual(KORDOC_OPTIONS, { images: false });
+  // 2026-12-07 그림 판독: 앱이 문서 속 그림도 꺼내 읽음(images: true) — 예전 기대값 images: false
+  assert.deepEqual(KORDOC_OPTIONS, { images: true });
   const app = readFileSync(join(ROOT, "lib/ai/attachments.ts"), "utf8");
-  assert.match(app, /parse\(Buffer\.from\(bytes\), \{ images: false \}\)/, "앱 읽기 경로의 kordoc 옵션이 바뀌면 KORDOC_OPTIONS도 같이");
+  assert.match(app, /parse\(Buffer\.from\(bytes\), \{ images: true \}\)/, "앱 읽기 경로의 kordoc 옵션이 바뀌면 KORDOC_OPTIONS도 같이");
   assert.match(srcs[0], /parse\(Buffer\.from\(bytes\), KORDOC_OPTIONS\)/);
-  assert.match(srcs[0], /readAttachmentWith\(bytes, name, deps\)/, "판단은 앱과 같은 readAttachmentWith");
+  assert.match(srcs[0], /readAttachmentWith\(bytes, name, deps[,)]/, "판단은 앱과 같은 readAttachmentWith(저장된 판독 글은 prior로)");
 });

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { dataEnvelope } from "../ai/envelope.ts";
 import { reportDraftPromptsEv } from "../prompts/sets.ts";
 import { cleanMaterials } from "../reports/composition.ts";
+import { knownNumbers } from "../reports/section.ts";
 import { warningLevel } from "../reports/warning-levels.ts";
 import { BIZ_ROW, MG_ROW, UNIT_C, UNIT_P, file } from "./fixtures/ev-dummy.ts";
 import { evBuild, evKnown } from "./known.ts";
@@ -61,6 +62,21 @@ test("표지: 지침은 기준 문서, 근거 실적은 「수치를 근거로 �
   const ps = evMaterialsPrompt(p, input({ ...UNIT_C, planSubject: true }, files));
   assert.match(ps, /\[첨부 4\] c\.pdf — 평가 대상 계획/);
   assert.ok(ps.includes("「계획 평가 지표」"));
+});
+
+test("표지(2026-12-07 그림 판독): 숫자 근거 파일에 확인 전 판독 구간이 남았으면 표지 뒤에 「구간 수치는 확인 전」 안내, 구간 없는·근거 아닌 파일은 그대로 — 판독 구간 숫자는 숫자 근거에서 빠짐", () => {
+  const seg = "[그림 판독 0123456789abcdef · 그림 파일 — AI가 그림을 보고 적은 글입니다. 사람이 확인하기 전 수치는 「확인 전」입니다]\n가상 현황판 1,900명\n[/그림 판독 0123456789abcdef]";
+  const files = [file({ id: "a", text: `결과 120건\n${seg}`, scanned: true }), file({ id: "b", isEvidence: false, text: seg }), file({ id: "c", text: "결과 7건" })];
+  const text = evMaterialsPrompt(p, input(UNIT_C, files));
+  const note = p.request["files.relation.imageRead"].trim();
+  assert.ok(text.includes(`[첨부 1] a.pdf — 이 지표 자료(수치를 근거로 씀) — ${note}`), "스캔본도 근거 파일");
+  const line = (n: number) => text.split("\n").find((l) => l.startsWith(`[첨부 ${n}]`)) ?? "";
+  assert.ok(line(2).startsWith("[첨부 2] b.pdf — 참고 — 숫자 근거 아님") && !line(2).includes(note), "근거 아닌 파일은 안내 없음");
+  assert.equal(line(3), "[첨부 3] c.pdf — 이 지표 자료(수치를 근거로 씀)", "구간 없는 파일은 그대로");
+  const k = evKnown({ files, ledgers: [], planSubject: false });
+  assert.ok(k.known.includes(seg), "근거 글에는 구간째 들어가고(숫자 셈이 확인 전으로 가름)");
+  const nums = knownNumbers({}, k.known);
+  assert.ok(nums.has("120") && !nums.has("1900"), "구간 숫자는 숫자 근거가 아님");
 });
 
 test("사업 방식: 평가내용 묶음 머리(0 = 지표 공통 → 1·2…), 사업명·재료가 없는 묶음은 「재료 없음」, 묶음마다 그 파일·원장", () => {

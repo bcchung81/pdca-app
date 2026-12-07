@@ -1,4 +1,4 @@
-// 보고서 소항목 spec → HTML(결정론, 순수). 모든 글은 이스케이프하고, 카드에 없는 숫자는 붉은 점선으로 표시합니다.
+// 보고서 소항목 spec → HTML(결정론, 순수). 모든 글은 이스케이프하고, 카드에 없는 숫자는 붉은 점선으로, 확인 전 그림 판독 수치(옵션 imagePending — 2026-12-07)는 주황 점선(k-img)으로 표시합니다.
 // 되풀이한 수치·문장(repeat-figures.ts — 경고 「반복 수치」「반복 문장」과 같은 기준)은 옵션 repeats일 때 노란 바탕(k-rep)으로 — 한글 내려받기 사본(?for=hwpx)은 끔.
 // 클래스는 lib/reports/section-css.ts(2025 최종본 실측 회색조 도식 표본)와 같습니다. 제목 수준: 실행과제 h4 · 소항목 h5.
 
@@ -18,12 +18,12 @@ const JOIN_GAP = ` ${REPORT_STYLE.join.gapMm}mm `;
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /**
- * 글 표시 모음: 모르는 숫자(붉은 점선) + 근거 약한 문장(옅은 점선 — 화면 미리보기만, lib/reports/ground.ts)
+ * 글 표시 모음: 모르는 숫자(붉은 점선) + 확인 전 그림 판독 수치(주황 점선 — img, 모르는 숫자와 겹치면 모르는 숫자) + 근거 약한 문장(옅은 점선 — 화면 미리보기만, lib/reports/ground.ts)
  * + 되풀이(노란 바탕 — rep = 반복 수치 열쇠 → 블록 수, same = 글(sameKey) → 블록 순번 → 같은 문장이 있는 다른 블록 이름)
  */
-type Marks = Set<string> & { weak?: Set<string>; rep?: RepeatMarks["figures"]; same?: RepeatMarks["sentences"] };
-const marksOf = (unknownNumbers: string[], weak: string[] = [], repeats?: RepeatMarks): Marks =>
-  Object.assign(new Set(unknownNumbers), { weak: new Set(weak) }, repeats ? { rep: repeats.figures, same: sameByKey(repeats.sentences) } : {});
+type Marks = Set<string> & { img?: Set<string>; weak?: Set<string>; rep?: RepeatMarks["figures"]; same?: RepeatMarks["sentences"] };
+const marksOf = (unknownNumbers: string[], weak: string[] = [], repeats?: RepeatMarks, imagePending: string[] = []): Marks =>
+  Object.assign(new Set(unknownNumbers), { weak: new Set(weak) }, imagePending.length ? { img: new Set(imagePending) } : {}, repeats ? { rep: repeats.figures, same: sameByKey(repeats.sentences) } : {});
 
 /** 반복 문장 모음을 찾기 열쇠(sameKey)로 — 번호만 다른 두 글이 한 열쇠가 되면 블록마다 이름을 합침 */
 function sameByKey(sentences: RepeatMarks["sentences"]): RepeatMarks["sentences"] {
@@ -68,7 +68,7 @@ const parenJosa = (h: string) => h.replace(/\([^()\s]{1,12}\)[가-힣]{1,2}(?=[\
  * 태그 안(title 속성 글 — 「같은 수치 3곳 반복」)은 건드리지 않음. 날짜 꼴(앞이 숫자·점·작은따옴표)은 묶지 않음
  */
 const NUM_ONLY = String.raw`(?:${NUM_SRC})`;
-const UNV_NUM = String.raw`<span class="k-unv"[^>]*>${NUM_ONLY}</span>`;
+const UNV_NUM = String.raw`<span class="k-(?:unv|img)"[^>]*>${NUM_ONLY}</span>`;
 const NUM_UNIT = new RegExp(String.raw`((?:<b>${UNV_NUM}</b>|${UNV_NUM}|<b>${NUM_ONLY}</b>|(?<![\d.,’'‘])${NUM_ONLY})\s?(?:${UNIT_SRC})(?![A-Za-z]))|<[^>]*>`, "g");
 const numUnit = (h: string) => h.replace(NUM_UNIT, (m, fig?: string) => (fig ? `<span class="k-nb">${fig}</span>` : m));
 
@@ -82,18 +82,23 @@ const needs = (h: string) => h.replace(/【확인:\s*([^】]{1,200})】/g, '<spa
 const emph = (h: string) => h.replace(/\*\*([^*]+?)\*\*/g, "<b>$1</b>").replace(/\*\*/g, "");
 
 /**
- * 글 → 이스케이프 + 모르는 숫자(k-unv) + 반복 수치(k-rep, 그 수치의 모든 자리). 둘이 겹치면 k-rep이 바깥(「<k-rep><k-unv>1,922</k-unv>곳</k-rep>」) —
- * 자리를 끊는 점마다 덮는 표시를 다시 정해 태그가 엇갈리지 않게 엶·닫음. 반복 수치가 없으면 예전과 같은 출력
+ * 글 → 이스케이프 + 모르는 숫자(k-unv) 또는 확인 전 그림 판독 수치(k-img — 같은 자리 모양, 2026-12-07) + 반복 수치(k-rep, 그 수치의 모든 자리). 둘이 겹치면 k-rep이 바깥(「<k-rep><k-unv>1,922</k-unv>곳</k-rep>」) —
+ * 자리를 끊는 점마다 덮는 표시를 다시 정해 태그가 엇갈리지 않게 엶·닫음. 반복 수치·판독 수치가 없으면 예전과 같은 출력
  */
 function marked(s: string, unknown: Marks): string {
   const reps = unknown.rep?.size ? figureSpans(s).filter((x) => unknown.rep!.has(x.key)) : [];
-  if (!unknown.size && !reps.length) return esc(s);
+  if (!unknown.size && !unknown.img?.size && !reps.length) return esc(s);
   const unv: Array<[number, number]> = [];
+  const img = new Set<number>();
   let from = 0;
   for (const t of numberTokens(s)) {
     const i = s.indexOf(t, from);
     if (i < 0) continue;
     if (unknown.has(t)) unv.push([i, i + t.length]);
+    else if (unknown.img?.has(t)) {
+      img.add(unv.length);
+      unv.push([i, i + t.length]);
+    }
     from = i + t.length;
   }
   const cuts = [...new Set([0, s.length, ...unv.flat(), ...reps.flatMap((r) => [r.start, r.end])])].sort((a, b) => a - b);
@@ -120,7 +125,7 @@ function marked(s: string, unknown: Marks): string {
     }
     if (v !== u0) {
       closeU();
-      if (v >= 0) out += `<span class="k-unv" title="카드에 없는 숫자 — 원자료로 확인">`;
+      if (v >= 0) out += img.has(v) ? `<span class="k-img" title="그림에서 읽은 수치 — 확인 전">` : `<span class="k-unv" title="카드에 없는 숫자 — 원자료로 확인">`;
       u0 = v;
     }
     out += esc(s.slice(a, cuts[k + 1]));
@@ -792,6 +797,8 @@ function resultHtml(spec: ReportSectionSpec, u: Marks, mark = false): string {
  */
 export interface SectionHtmlOptions {
   marks?: boolean;
+  /** 확인 전 그림 판독 수치(lib/reports/draft-recount.ts RecountView.imagePending — 주황 점선 k-img). 과제별 초안·지표 초안 미리보기만, 없으면 예전과 같은 출력 */
+  imagePending?: string[];
   /** 블록마다 data-block(spec.blocks 순번) — 과제별 초안 화면만(내려받기·기본 출력은 그대로) */
   blockMarks?: boolean;
   /** 추진성과 상자에 data-result(2026-10-13 — 과제별 초안 화면의 끌어 고르기 「AI 수정 요청」·「질문」 대상, 대상 번호 -1). data-block이 아니라서 블록 표지를 쓰는 다른 화면(검토 코멘트·구성안 메모)은 받지 않음 */
@@ -823,7 +830,7 @@ export function sectionBodyHtml(spec: ReportSectionSpec, unknownNumbers: string[
 }
 
 function sectionBodyInner(spec: ReportSectionSpec, unknownNumbers: string[], opts: SectionHtmlOptions): string {
-  const u = marksOf(unknownNumbers, opts.weak, opts.repeats ? repeatMarks(spec) : undefined);
+  const u = marksOf(unknownNumbers, opts.weak, opts.repeats ? repeatMarks(spec) : undefined, opts.imagePending);
   const head = opts.head ?? "all";
   const bizHtml = head === "all" ? `<p class="k-biz"><span class="k-biz__no">대상사업${esc(String(spec.business.no))}</span><span>${esc(outlineName(spec.business.name))}</span></p>${opts.bizMap ? `\n${opts.bizMap}` : ""}` : "";
   const taskHtml = head !== "sub" ? `<h4 class="k-task"><span class="k-task__no">${esc(spec.task.no)}</span><span class="k-task__t">${esc(outlineName(spec.task.title))}</span>${spec.task.bp ? MARKER_HTML.BP : ""}</h4>` : "";

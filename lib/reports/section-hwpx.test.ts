@@ -343,8 +343,10 @@ test("같은 값은 모양 표에 한 번만(등록기) · 같은 spec → 같�
 // 주석 한 줄 + 규칙 한 줄을 더함. 그 밖 규칙은 그대로 — 더한 두 줄을 뺀 글이 옛 고정값 4118e33e…과 같음을 확인
 // 2026-12-02 제목 글꼴 HY헤드라인M → 나눔스퀘어 ExtraBold(별칭 local 이름·--k-f-head 목록·글꼴 별칭 주석 글)로(566da391… → ac444036…): 이름 글만 바뀜 — 새 이름을 옛 이름으로 되돌린 글이 옛 고정값 566da391…과 같음을 확인
 // 2026-12-02 제목 글꼴 두 굵기(Bold·ExtraBold)·크기(대상사업·대주제 15 → 14, 딱지 12 → 11, 번호 14 → 13, KPI 이름 16 → 15, VS 9 → 8.5, 평가내용 띠 .k-biz--eval 12pt, .k-up-ch 15pt 그대로)로(ac444036… → 00847b4e…)
+// 2026-12-07 그림 판독 확인 전 수치 표시(.k-img 주황 점선 — section-html.ts imagePending)로(00847b4e… → 6d17738c…): .k-unv 규칙 바로 뒤에 주석 한 줄 + 규칙 한 줄을 더함.
+// 그 밖 규칙은 그대로 — 더한 두 줄을 뺀 글이 옛 고정값 00847b4e…과 같음을 확인. 한글 내려받기 사본(?for=hwpx)은 판독 수치를 넘기지 않아 이 표시가 나오지 않음
 test("화면 CSS(REPORT_CSS) 고정 — 화면·한글 공용 값(REPORT_STYLE)을 바꾸면 이 값도 바뀜", () => {
-  assert.equal(createHash("sha256").update(REPORT_CSS).digest("hex"), "00847b4e86d63b0d25bca68512203d9d30687e2f04e0d99c5d0705651e638dac");
+  assert.equal(createHash("sha256").update(REPORT_CSS).digest("hex"), "6d17738c9b002c2a6d68895316cca5e474b287dc2c2009494ca750c35b8b8bfa");
 });
 
 test("칸 사이 기호 칸(REPORT_STYLE.join.gapMm 3.5mm)·좁은 칸 안 여백(boxPadX 3px): 화면 HTML·CSS·판면 어림(slotOf)·한글 양식이 같은 값", () => {

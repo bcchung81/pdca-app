@@ -11,7 +11,7 @@ import type { LooseJson } from "../loose-json.ts";
 import { BLOCK_KINDS, FIGURE_KINDS, FIGURE_POS, FIGURE_SIZES } from "./blocks.ts";
 import { BLOCK_LAYOUTS, BLOCK_SPANS } from "./layout.ts";
 import { recheckMgSection } from "./mg-draft.ts";
-import { type ReportFile, type ReportSectionSpec, numberFinder, readSection, recheckSection } from "./section.ts";
+import { IMAGE_PENDING_HEAD, type ReportFile, type ReportSectionSpec, imagePendingWarning, numberFinder, readSection, recheckSection } from "./section.ts";
 
 // ---------------------------------------------------------------------------
 // 모양·크기 검사
@@ -211,9 +211,18 @@ export function evSourceIds(spec: ReportSectionSpec): { files: string[]; cards: 
 // ---------------------------------------------------------------------------
 // 다시 세기
 
-/** 저장 경로와 같은 다시 점검(트랙별)으로 센 근거에 없는 숫자. known = 숫자 근거 글(카드 글은 함수가 따로 셈) */
+/**
+ * 저장 경로와 같은 다시 점검(트랙별)으로 센 숫자 상태: unknown = 근거에 없는 숫자, imagePending = 근거 글에 남은 확인 전 그림 판독 구간에만 있는 숫자
+ * (section.ts numberStates — 2026-12-07). known = 숫자 근거 글(카드 글은 함수가 따로 셈 — 확인한 구간은 부르는 쪽이 풀어 둠)
+ */
+export function recountNumbers(spec: ReportSectionSpec, card: unknown, known: string): { unknown: string[]; imagePending: string[] } {
+  const r = spec.mg ? recheckMgSection(spec, card as LooseJson, known) : recheckSection(spec, card as LooseJson, known);
+  return { unknown: r.unknownNumbers, imagePending: r.imagePending };
+}
+
+/** 저장 경로와 같은 다시 점검(트랙별)으로 센 근거에 없는 숫자(recountNumbers의 unknown) */
 export function recountUnknown(spec: ReportSectionSpec, card: unknown, known: string): string[] {
-  return (spec.mg ? recheckMgSection(spec, card as LooseJson, known) : recheckSection(spec, card as LooseJson, known)).unknownNumbers;
+  return recountNumbers(spec, card, known).unknown;
 }
 
 export interface UnknownView {
@@ -238,6 +247,46 @@ export function unknownView(stored: unknown, fresh: readonly string[]): UnknownV
 
 /** 초안 경고의 없는 숫자 줄(section.ts·mg-draft.ts 「…에 없는 숫자 N개 — …」, 등급은 warning-levels.ts 글 규칙으로 막힘) */
 const UNKNOWN_LINE = /에 없는 숫자 \d+개/;
+
+/** 초안 경고의 그림 판독 수치 줄(section.ts imagePendingWarning — 앞머리 IMAGE_PENDING_HEAD) */
+const isImageLine = (w: string) => w.startsWith(`${IMAGE_PENDING_HEAD}:`);
+
+/**
+ * 그림 판독 수치를 지금 값으로(저장 뒤 사람이 그림을 확인·고쳤거나 첨부를 다시 읽으면 바뀜 — 2026-12-07): 저장된 그림 판독 수치 줄을 빼고 지금 확인 전 수치가 있으면
+ * 없는 숫자 줄 바로 뒤(없으면 맨 앞)에 다시 넣음. 저장된 없는 숫자 중 지금은 확인 전 수치인 것(옛 초안 — 그림 설명 글이라 근거가 아니던 수치 등)을 붉은 점선에서 뺐으면
+ * 없는 숫자 줄도 보이는 수로 바꿈(0이면 그 줄을 뺌). 판독 구간이 없는 초안은 경고 그대로
+ */
+export function imageWarnings(warnings: readonly string[], imagePending: readonly string[], moved: { unknown: readonly string[]; where: string } | null = null): string[] {
+  const line = imagePending.length ? imagePendingWarning(imagePending) : null;
+  let out = [...warnings];
+  /** 새 그림 판독 줄을 넣을 자리(없는 숫자 줄 바로 뒤 — 그 줄을 뺐으면 그 자리) */
+  let slot = -1;
+  if (moved) {
+    const at = out.findIndex((w) => UNKNOWN_LINE.test(w));
+    if (at >= 0 && moved.unknown.length) {
+      out[at] = `${moved.where}에 없는 숫자 ${moved.unknown.length}개 — 원자료로 확인하거나 지워 주세요: ${moved.unknown.slice(0, 8).join(", ")}`;
+      slot = at + 1;
+    } else if (at >= 0) {
+      out.splice(at, 1);
+      slot = at;
+    }
+  }
+  // 저장된 그림 판독 줄은 그 자리에서 지금 값으로 바꾸거나(첫 줄만 남김) 뺌
+  const was = out.findIndex(isImageLine);
+  if (was >= 0) {
+    out = out.filter((w, i) => i === was || !isImageLine(w));
+    if (line) out[was] = line;
+    else out.splice(was, 1);
+    return out;
+  }
+  if (!line) return out;
+  if (slot < 0) {
+    const u = out.findIndex((w) => UNKNOWN_LINE.test(w));
+    slot = u < 0 ? 0 : u + 1;
+  }
+  out.splice(slot, 0, line);
+  return out;
+}
 
 /**
  * 다시 센 숫자가 저장값에 없으면 경고의 없는 숫자 줄을 보이는 값으로 바꿈(줄이 없으면 맨 앞에 더함). 저장값과 같으면 경고 그대로.
@@ -297,6 +346,8 @@ export function recountFailNote(items: ReadonlyArray<{ taskNo: string }>): strin
 }
 
 export interface RecountView extends UnknownView {
+  /** 근거에는 없고 확인 전 그림 판독 구간에만 있는 숫자(주황 점선 k-img — 붉은 점선 unknown과 겹치지 않음). 다시 세지 못했으면 빈 목록 */
+  imagePending: string[];
   /** 보일 경고(다시 세지 못했으면 맨 앞에 「없는 숫자 확인 불가」) */
   warnings: string[];
   /** 다시 세지 못한 까닭(화면 글) — 있으면 unknown은 저장값뿐 */
@@ -307,7 +358,7 @@ export interface RecountView extends UnknownView {
 
 /** 다시 세지 못한 초안의 보기: 칠할 숫자는 저장값(믿지 않는다는 막힘 경고와 함께), 경고 맨 앞에 「없는 숫자 확인 불가」 */
 export function recountFailed(stored: { unknown: unknown; warnings: readonly string[] }, reason: string, error?: unknown): RecountView {
-  return { ...unknownView(stored.unknown, []), warnings: [recountFailWarning(reason), ...stored.warnings], failed: reason, ...(error === undefined ? {} : { error }) };
+  return { ...unknownView(stored.unknown, []), imagePending: [], warnings: [recountFailWarning(reason), ...stored.warnings], failed: reason, ...(error === undefined ? {} : { error }) };
 }
 
 /**
@@ -317,12 +368,18 @@ export function recountFailed(stored: { unknown: unknown; warnings: readonly str
 export function recountDraft(spec: ReportSectionSpec, card: unknown, known: string, stored: { unknown: unknown; warnings: readonly string[] }, files: readonly ReportFile[] = []): RecountView {
   const issue = specIssue(spec);
   if (issue) return recountFailed(stored, issue);
-  let fresh: string[];
+  let fresh: { unknown: string[]; imagePending: string[] };
   try {
-    fresh = recountUnknown(spec, card, known);
+    fresh = recountNumbers(spec, card, known);
   } catch (e) {
     return recountFailed(stored, "다시 세다가 오류가 남", e);
   }
-  const v = unknownView(stored.unknown, fresh);
-  return { ...v, warnings: withUnlinkedHint(unknownWarnings(stored.warnings, v, known.trim() ? "카드·첨부 자료" : "카드"), v.unknown, files) };
+  const where = known.trim() ? "카드·첨부 자료" : "카드";
+  const all = unknownView(stored.unknown, fresh.unknown);
+  // 저장된 없는 숫자 중 지금 확인 전 그림 판독 수치인 것은 붉은 점선이 아니라 확인 전(주황)으로
+  const pend = new Set(fresh.imagePending);
+  const v = pend.size ? { unknown: all.unknown.filter((x) => !pend.has(x)), added: all.added.filter((x) => !pend.has(x)) } : all;
+  const moved = v.unknown.length !== all.unknown.length && !v.added.length ? { unknown: v.unknown, where } : null;
+  const warnings = withUnlinkedHint(imageWarnings(unknownWarnings(stored.warnings, v, where), fresh.imagePending, moved), v.unknown, files);
+  return { ...v, imagePending: fresh.imagePending, warnings };
 }

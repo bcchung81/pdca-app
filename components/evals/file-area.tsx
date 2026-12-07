@@ -18,6 +18,7 @@ import {
   evidenceLockReason,
 } from "../../lib/evals/files.ts";
 import { homeOf, inScope, scopeColumn } from "../../lib/evals/scope.ts";
+import { UPLOAD_ANCHOR } from "../../lib/evals/upload-needs.ts";
 import { PEER_NOTE, type PickMode, isPeerDoc, nearNotice, overMessage, rangeProblem, scopeOfPick } from "../../lib/evals/scope-view.ts";
 import { FileDrop } from "../ui/file-drop";
 import { T } from "../ui/kit";
@@ -45,7 +46,26 @@ export interface FileAreaUnit {
  * 올리기 전에 외부 AI 확인(P15)을 받아야 파일 선택이 열림(접었다 펴면 다시 확인). 「AI에 보내지 않음」을 켜면 받지 않음(보내지 않으므로 — 나중에 끌 때 받음).
  * 올릴 때 칸 검사는 서버와 같은 함수(checkEvalMaterialFields)
  */
-export function FileArea({ kind, unit, units, items, canEdit }: { kind: string; unit: FileAreaUnit | null; units: FileAreaUnit[]; items: EvalMaterialItem[]; canEdit: boolean }) {
+export function FileArea({
+  kind,
+  unit,
+  units,
+  items,
+  canEdit,
+  preset = null,
+}: {
+  kind: string;
+  unit: FileAreaUnit | null;
+  units: FileAreaUnit[];
+  items: EvalMaterialItem[];
+  canEdit: boolean;
+  /**
+   * 「올릴 자료」의 「이 자료 올리기」(2026-12-07 결정 3 A — lib/evals/upload-needs.ts readNeedPreset): 양식을 펼친 채로 시작하고 종류 ①·숫자 근거 켬·범위 이 지표·평가내용 번호를 미리 채우며
+   * 실적 기준일 칸을 강조. 값이 바뀌면 부르는 쪽이 key로 새로 그림. unit이 없으면(설정 화면) 무시
+   */
+  preset?: { evalNo: number } | null;
+}) {
+  const pre = unit ? preset : null;
   const [mode, setMode] = useState<PickMode>(unit ? "home" : "common");
   const [ids, setIds] = useState<string[]>(unit ? [unit.id] : []);
   const [docType, setDocType] = useState<number>(1);
@@ -53,11 +73,11 @@ export function FileArea({ kind, unit, units, items, canEdit }: { kind: string; 
   const [scanned, setScanned] = useState(false);
   const [sensitive, setSensitive] = useState(false);
   const [aiExcluded, setAiExcluded] = useState(false);
-  const [evalNo, setEvalNo] = useState(0);
+  const [evalNo, setEvalNo] = useState(pre && unit?.evalNos.some((o) => o.no === pre.evalNo) ? pre.evalNo : 0);
   const [edition, setEdition] = useState("");
   const [asOf, setAsOf] = useState("");
   const [ack, setAck] = useState(false);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(pre));
   /** 저장이 거절된 올리기의 넘는 지표 표(다음 올리기를 시작하면 지움) */
   const [over, setOver] = useState<SizeRow[] | null>(null);
   /** 저장은 됐지만 상한의 80%를 넘은 지표 알림 — 양식이 접혀도 남음(다시 열면 지움) */
@@ -123,7 +143,7 @@ export function FileArea({ kind, unit, units, items, canEdit }: { kind: string; 
         </button>
       )}
       {canEdit && open && (
-        <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-line p-3">
+        <div id={UPLOAD_ANCHOR} className="flex min-w-0 scroll-mt-4 flex-col gap-3 rounded-lg border border-line p-3">
           <div className="flex min-w-0 items-center justify-between gap-2">
             <h4 className="text-xs font-semibold text-muted">파일 올리기</h4>
             <button type="button" onClick={close} className="shrink-0 text-xs text-muted underline hover:text-navy">
@@ -183,8 +203,8 @@ export function FileArea({ kind, unit, units, items, canEdit }: { kind: string; 
               판 (작성일·버전)
               <input value={edition} onChange={(e) => setEdition(e.target.value)} maxLength={EVAL_EDITION_MAX} placeholder="예: 2025년 12월판" className={T.field} />
             </label>
-            <label className={T.label}>
-              실적 기준일
+            <label className={`${T.label} ${pre && !asOf ? "rounded-md bg-warn-bg text-warn" : ""}`}>
+              실적 기준일{pre && !asOf ? " — 실적 기간 안인지 봅니다" : ""}
               <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} className={T.field} />
             </label>
           </div>

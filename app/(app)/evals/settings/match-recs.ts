@@ -1,5 +1,5 @@
 // 추천 후보 — lib/evals/match.ts(결정론 추천 recommendCards)를 화면 모양(Recommendation)으로 옮기는 자리. 글자 유사도로 확정하지 않고 추천만.
-// 사업 방식 지표는 사업명이 빈 슬롯에 추천을 내지 않음(recommendCards가 후보 없음으로 돌려줌 — buildSlots의 needsTitle이 안내).
+// 사업 방식 지표에서 사업명이 빈 슬롯은 평가내용 제목으로 추천(recommendCards가 business null로 돌려줌 — buildSlots의 needsTitle이 표지, 2026-12-07).
 
 import { type EvalLedgerRow, recommendCards } from "../../../../lib/evals/match.ts";
 import type { UnitSettingsView } from "../../../../lib/evals/settings.ts";

@@ -206,3 +206,11 @@ CLAUDE.md를 40KB 이하로 줄이면서 옮긴 날짜별 결정 배경·실측�
 - **평가 도구**: `scripts/eval/writer-run.ts --attach <카드 id>=<파일>`(이 컴퓨터 파일을 서버와 같은 kordoc 읽기로 첨부 — DB·저장소에 안 올림)·`--no-materials`(DB 첨부 빼기)로 첨부 있음/없음 대조.
 - **끝맺음 확인 문장 한 번만**: 실적 반영 답 끝에 「이 초안이 원본자료 수치와 …」·「이 초안의 수치가 원본자료와 …」 두 줄이 연달아 나온 일(T4 종단 시험) — 주요사업 적응문이 지침 09 절대원칙 문장을 바꿔 적어 모델이 둘 다 붙였음. 두 트랙 `task.reflect`를 지침 문장 그대로 「한 번만」으로 맞추고, `verifyResult`가 `oneClosingNote`로 같은 확인 문장 줄을 마지막 하나만 남김(`writer.test.ts`).
 - **경영관리 질문의 칸 예시**: `card-chat-mg` 작업 절차의 칸 이름 예시를 경영관리 카드 글에 있는 ## 제목(「월별 실적 — 1월~9월」·「지적 및 개선방안」)으로(예전엔 주요사업의 「[Do] 월별 실적」).
+
+## 첨부 그림 판독(2026-12-07 사용자 결정 — API로 읽어 바로 쓰고 사람이 그림 단위로 확인)
+
+- 그림 파일(JPG·PNG·WebP·GIF)·스캔 PDF는 구간 하나(「그림 파일」·「스캔 문서」, 열쇠 = 파일 바이트 해시). 문서(한글·워드·PDF)는 kordoc `images: true`로 꺼낸 그림을 판독해 **그림 자리 표시(`![…]`·표 칸 `<img>`)를 제자리에서** 판독 구간으로 바꿈(파이프 표 줄 안이면 표 바로 뒤) — 열쇠 = 꺼낸 그림의 원래 바이트(BMP 변환 전).
+- 고르기: 짧은 변 150px·4KB 이상 png·jpeg·webp·gif·bmp, 같은 그림 한 번, 파일당 12장(`DOC_IMAGE_MAX`), 동시 3. 「문서 속 그림」에 글자·수치가 없으면 정해진 한 줄(`[글자·수치 없음]`)이라 끼우지 않음. BMP는 PNG로, 5MB 넘으면 JPEG로 줄여 보냄.
+- 보류(CLI·한도·일시 오류)인 그림은 자리 표시 그대로 두고 저장 판에 꼬리(`+pending-images`)를 달아 다음 요청 때 다시 읽음 — 앞서 읽은 그림은 다시 부르지 않고 같은 글(`priorImageReads` — 사람 확인 유지).
+- 저장: `parsed_text`에 구간, `image_segments`(구간 요약 — 서버가 읽은 글과 함께), `image_reads`(사람 확인 — rpc `material_image_check`만, by·at은 DB). 판 `PARSER_VERSION` att-3 + describe-2 — 배포 뒤 첫 요청 때 다시 읽음.
+- 화면: 파일 줄 칩 「그림 판독 N · 확인 전 M」(`/materials/image-status`), 확인 페이지 `/materials/check?table&id&from`(원본 그림은 `/materials/image` — 사용자 권한으로 내려받아 그 그림만). 카드 AI 작성지원·질문은 저장 글 그대로(구간 표지째)를 받음.

@@ -28,14 +28,15 @@ export const isEvalDocType = (v: unknown): v is EvalDocType => typeof v === "num
 export const NON_EVIDENCE_DOC_TYPES: readonly EvalDocType[] = [2, 3, 5, 7];
 
 /**
- * 이 종류·스캔 여부로 숫자 근거를 켤 수 있나. 스캔본은 그림 설명 글(원본 아님 — lib/ai/describe.ts)이라 종류와 관계없이 끔.
- * 「AI에 보내지 않음」(aiExcluded) 파일도 종류와 관계없이 끔(AI가 못 읽은 글의 숫자 — DB check eval_materials_ai_excluded와 같은 규칙)
+ * 이 종류로 숫자 근거를 켤 수 있나. 「AI에 보내지 않음」(aiExcluded) 파일은 종류와 관계없이 끔(AI가 못 읽은 글의 숫자 — DB check eval_materials_ai_excluded와 같은 규칙).
+ * 스캔본·그림 파일도 켤 수 있음(2026-12-07 그림 판독 — AI가 읽은 구간의 수치는 사람이 그림과 대조해 확인하기 전까지 「확인 전」, lib/ai/image-reads.ts).
+ * scanned는 예전 호출 모양을 지키려고 받기만 함(판정에 안 씀)
  */
-export function evidenceAllowed(docType: EvalDocType, scanned: boolean, aiExcluded = false): boolean {
-  return !aiExcluded && !scanned && !NON_EVIDENCE_DOC_TYPES.includes(docType);
+export function evidenceAllowed(docType: EvalDocType, _scanned: boolean, aiExcluded = false): boolean {
+  return !aiExcluded && !NON_EVIDENCE_DOC_TYPES.includes(docType);
 }
 
-/** 올릴 때 근거 칸의 기본값 — ①④⑥ 원본이면 켬, 나머지는 끔 */
+/** 올릴 때 근거 칸의 기본값 — ①④⑥이면 켬(스캔본·그림 파일 포함 — 판독 수치는 확인 전까지 「확인 전」), 나머지는 끔 */
 export const defaultEvidence = evidenceAllowed;
 
 /** 「AI에 보내지 않음」의 뜻(목록 표지·근거 고르기의 이유 — 화면 여러 곳이 같은 글) */
@@ -43,20 +44,30 @@ export const AI_EXCLUDED_REASON = "AI에 보내지 않는 파일입니다 — �
 /** 「민감」 표시의 뜻 — 표시만 하고 동작은 바꾸지 않음(2026-11-25 사용자 결정 13) */
 export const SENSITIVE_MEANING = "민감 자료 표시입니다 — 표시만 하고 AI에는 그대로 씁니다(빼려면 「AI에 보내지 않음」)";
 
-/** 근거 칸을 켤 수 없는 까닭(화면이 칸을 잠그고 title로 보임), 켤 수 있으면 null */
-export function evidenceLockReason(docType: EvalDocType, scanned: boolean, aiExcluded = false): string | null {
+/** 근거 칸을 켤 수 없는 까닭(화면이 칸을 잠그고 title로 보임), 켤 수 있으면 null. 스캔본은 막지 않음(evidenceAllowed — 판독 수치는 확인 전까지 「확인 전」) */
+export function evidenceLockReason(docType: EvalDocType, _scanned: boolean, aiExcluded = false): string | null {
   if (aiExcluded) return "AI에 보내지 않는 파일(AI가 읽지 않은 글)은 숫자 근거로 쓰지 않습니다";
-  if (scanned) return "스캔본(AI가 그림을 보고 적은 글)은 숫자 근거로 쓰지 않습니다";
   if (NON_EVIDENCE_DOC_TYPES.includes(docType)) return `「${EVAL_DOC_TYPE_LABEL[docType]}」 자료는 숫자 근거로 쓰지 않습니다`;
   return null;
+}
+
+/**
+ * 자료 파일 읽은 판(spec.sources stamp — lib/evals/assemble.ts fileStamp 「판#글자 수」)의 글자 수 부분. 「집필 뒤 다시 읽음」 대조는 글자 수만(2026-12-07 그림 판독 —
+ * 파서 판(PARSER_VERSION)을 올렸거나 판독 보류 꼬리가 붙어도 읽은 글이 같으면 다시 읽은 것이 아님: app/(app)/evals/prepare-unit.ts loadUnitChanges)
+ */
+export const stampChars = (stamp: string) => stamp.slice(stamp.lastIndexOf("#") + 1);
+
+/** 초안 근거 목록의 자료 파일 판(eval)을 글자 수만 남긴 사본(초안 spec은 바꾸지 않음 — 지금 값 stampChars와 견줌) */
+export function withStampChars<S extends { sources?: Array<{ kind: string; stamp?: string }> }>(spec: S): S {
+  return { ...spec, sources: spec.sources?.map((s) => (s.kind === "eval" && s.stamp !== undefined ? { ...s, stamp: stampChars(s.stamp) } : s)) };
 }
 
 /** 이 파일을 스캔본(그림 설명으로 읽는 파일)으로 볼지 — 사람이 「스캔」이라 했거나 이미지 파일이면 */
 export const isScannedFile = (fileName: string, markedScanned: boolean) => markedScanned || isImageName(fileName);
 
 /**
- * 요청 때 숫자 근거로 쓰는가(만들 때·다시 셀 때 같은 판정). 칸이 켜져 있어도 종류·스캔이 막거나,
- * 읽은 글이 그림 설명이면(스캔 PDF를 원본으로 표시해 올린 경우 — 읽어 보고서야 앎) 근거가 아님
+ * 요청 때 숫자 근거로 쓰는가(만들 때·다시 셀 때 같은 판정). 칸이 켜져 있어도 종류·「AI에 보내지 않음」이 막거나,
+ * 읽은 글이 옛 그림 설명(describe-1 판 「[그림 설명」 글 — 다시 읽힐 때까지)이면 근거가 아님. 그림 판독 구간 글은 근거(구간 수치는 확인 전까지 「확인 전」)
  */
 export function materialIsEvidence(row: { doc_type: number; is_evidence: boolean; scanned: boolean; ai_excluded?: boolean; parsed_text?: string | null }): boolean {
   if (!row.is_evidence || !isEvalDocType(row.doc_type)) return false;

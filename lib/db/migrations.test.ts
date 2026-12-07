@@ -4068,7 +4068,7 @@ test("평가구분 과제원장 보기(eval_card_view·card_originals_objects_ev
   });
 });
 
-test("평가구분 자료 파일(eval_materials — 20261123140000): 그 평가구분 평가담당·관리자가 올리고 지우고, 성과관리팀은 읽기만, 다른 평가구분 평가담당·평가담당 아닌 부서 담당자는 읽지도 못함 — 넣기는 등록 칸만, 고치기는 읽은 글 칸과 표지 칸(근거·종류·판·기준일·평가내용·스캔·민감)만, 경로는 영문 꼴·행의 평가구분·지표와 같아야 하고, ②③⑤⑦·스캔본은 숫자 근거로 못 켬, 지표는 자료가 있으면 못 지움", { skip: NO_SEED_CARDS }, async () => {
+test("평가구분 자료 파일(eval_materials — 20261123140000): 그 평가구분 평가담당·관리자가 올리고 지우고, 성과관리팀은 읽기만, 다른 평가구분 평가담당·평가담당 아닌 부서 담당자는 읽지도 못함 — 넣기는 등록 칸만, 고치기는 읽은 글 칸과 표지 칸(근거·종류·판·기준일·평가내용·스캔·민감)만, 경로는 영문 꼴·행의 평가구분·지표와 같아야 하고, ②③⑤⑦은 숫자 근거로 못 켬(스캔본·그림 파일은 20261207120000부터 됨), 지표는 자료가 있으면 못 지움", { skip: NO_SEED_CARDS }, async () => {
   await withEvalDrafts(async () => {
     const ins = "insert into public.eval_materials (kind, year, eval_unit_id, eval_no, storage_path, file_name, bytes, is_evidence, doc_type, created_by) values ($1, 2026, $2, $3, $4, '자료.pdf', 10, $5, $6, auth.uid()) returning id";
     const put = (who: keyof typeof users, kind: string, unit: string | null, path: string, o: { no?: number; evidence?: boolean; type?: number } = {}) =>
@@ -4103,7 +4103,9 @@ test("평가구분 자료 파일(eval_materials — 20261123140000): 그 평가�
     }
     assert.equal((await as("pmo", () => db.query("update public.eval_materials set edition = 'x' where id = $1", [f1]))).affectedRows, 0, "성과관리팀은 못 고침");
     assert.equal((await as("license", () => db.query("update public.eval_materials set edition = 'x' where id = $1", [f1]))).affectedRows, 0, "다른 평가구분");
-    await rejects(() => as("inspector", () => db.query("update public.eval_materials set scanned = true, is_evidence = true, doc_type = 1 where id = $1", [f1])), /eval_materials_evidence/);
+    // 스캔본·그림 파일도 숫자 근거(20261207120000 — 판독 수치는 사람 확인 전까지 「확인 전」): 켜기가 되고, 앞 상태로 되돌림
+    assert.equal((await as("inspector", () => db.query("update public.eval_materials set scanned = true, is_evidence = true, doc_type = 1 where id = $1", [f1]))).affectedRows, 1);
+    assert.equal((await as("inspector", () => db.query("update public.eval_materials set is_evidence = false, doc_type = 4 where id = $1", [f1]))).affectedRows, 1);
     // 값 제약(postgres로 넣어도)
     const base = { kind: "동반성장", year: 2026, eval_unit_id: "SG-91" as string | null, eval_no: 0, storage_path: evPath("sg/SG-91", 9), file_name: "a.pdf", doc_type: 1, is_evidence: false, scanned: false };
     const rawIns = (over: Record<string, unknown>) => {
@@ -4119,7 +4121,9 @@ test("평가구분 자료 파일(eval_materials — 20261123140000): 그 평가�
     await viol({ storage_path: evPath("sg/common", 12) }, /eval_materials_path_owner/);
     await viol({ kind: "기관장평가", eval_unit_id: null, storage_path: evPath("sg/common", 13) }, /eval_materials_path_owner/);
     for (const t of [2, 3, 5, 7]) await viol({ doc_type: t, is_evidence: true }, /eval_materials_evidence/);
-    await viol({ doc_type: 1, is_evidence: true, scanned: true }, /eval_materials_evidence/);
+    // 스캔본 근거는 이제 됨(20261207120000) — 따로 넣었다 지움
+    await rawIns({ doc_type: 1, is_evidence: true, scanned: true, storage_path: evPath("sg/SG-91", 98) });
+    await db.query("delete from public.eval_materials where storage_path = $1", [evPath("sg/SG-91", 98)]);
     for (const t of [0, 8]) await viol({ doc_type: t }, /eval_materials_doc_type_check/);
     await viol({ eval_unit_id: null, storage_path: evPath("sg/common", 14), eval_no: 1 }, /eval_materials_common_slot/);
     await viol({ eval_no: -1 }, /eval_materials_eval_no_check/);
@@ -4658,4 +4662,132 @@ test("구역 되살리기의 DB 경로(restoreCardBlocks — 20261127100000): �
     ]);
     await assignTeams();
   }
+});
+
+test("첨부 그림 판독 확인(material_image_check — 20261207120000): 그 자료의 읽은 글을 고칠 수 있는 사람만 확인·고침·취소(카드 — 담당 부서·성과관리팀·관리자, 남의 카드 ×·잠긴 근거 ×, 보고서 — 제출 뒤 부서 ×·성과관리팀 ○, 평가구분 — 그 평가구분 평가담당·관리자, 다른 평가구분·성과관리팀 ×·확정 근거 ×), by·at은 DB가 찍고, 열쇠는 그 행 판독 구간에 있어야 하며, 표지 없음·값 틀림은 거절 — image_reads는 직접 못 쓰고 image_segments는 읽은 글과 같은 길로만", { skip: NO_SEED_CARDS }, async () => {
+  const K1 = "0123456789abcdef";
+  const K2 = "fedcba9876543210";
+  const H = "1111111111111111";
+  const SEGS = JSON.stringify([{ key: K1, label: "그림 1", textHash: H }, { key: K2, label: "그림 2", textHash: H }]);
+  type Reads = Record<string, { status: string; textHash: string; text?: string; by: string; at: string }>;
+  const check = (who: keyof typeof users, table: string, id: string, key: string, action: string, text: string | null = null, mark?: string | null, hash: string | null = action === "clear" ? null : H) =>
+    as(who, () => db.query<{ r: boolean }>("select public.material_image_check($1, $2, $3, $4, $5, $6) as r", [table, id, key, action, hash, text]), mark).then((r) => r.rows[0].r);
+  const reads = async (table: string, id: string) => (await db.query<{ v: Reads }>(`select image_reads as v from public.${table} where id = $1`, [id])).rows[0].v;
+  const bad = /그림 판독 확인 값이 올바르지 않습니다/;
+  const insp = await teamId("검사기획팀");
+  const lic = await teamId("자격기획팀");
+  const own = (await db.query<{ id: string; eval_unit_id: string }>("select c.id, c.eval_unit_id from public.cards c join public.card_assignees a on a.card_id = c.id where a.user_id = $1 order by c.id limit 1", [users.inspector])).rows[0];
+  const other = await cardOf("자격기획팀");
+  const year = 2047;
+  const reportIds: number[] = [];
+  const cmIns = "insert into public.card_materials (card_id, storage_path, file_name, image_segments) values ($1, $2, 'a.png', $3::jsonb) returning id";
+  let cmOwn = "";
+  let cmOther = "";
+  try {
+    cmOwn = (await db.query<{ id: string }>(cmIns, [own.id, "imgchk/own.png", SEGS])).rows[0].id;
+    cmOther = (await db.query<{ id: string }>(cmIns, [other, "imgchk/other.png", SEGS])).rows[0].id;
+    // 기본값·모양 check(postgres로도)
+    assert.deepEqual((await db.query("select image_segments, image_reads from public.report_materials limit 0")).fields.map((f) => f.name), ["image_segments", "image_reads"]);
+    await rejects(() => db.query("update public.card_materials set image_segments = '{}' where id = $1", [cmOwn]), /card_materials_image_segments_check/);
+    await rejects(() => db.query("update public.card_materials set image_reads = '[]' where id = $1", [cmOwn]), /card_materials_image_reads_check/);
+    await rejects(() => db.query("update public.card_materials set image_segments = jsonb_build_array(repeat('x', 1048576)) where id = $1", [cmOwn]), /card_materials_image_segments_check/);
+    await rejects(() => db.query("update public.card_materials set image_reads = jsonb_build_object('k', repeat('x', 4194304)) where id = $1", [cmOwn]), /card_materials_image_reads_check/);
+
+    // image_segments: 읽은 글과 같은 길(열 권한 + update 정책 + 표지), image_reads·넣기는 권한 없음
+    assert.equal((await as("inspector", () => db.query("update public.card_materials set image_segments = $2::jsonb where id = $1", [cmOwn, SEGS]))).affectedRows, 1);
+    assert.equal((await as("license", () => db.query("update public.card_materials set image_segments = '[]' where id = $1", [cmOwn]))).affectedRows, 0, "남의 부서 자료");
+    await rejects(() => as("inspector", () => db.query("update public.card_materials set image_segments = $2::jsonb where id = $1", [cmOwn, SEGS]), null), /row-level security/);
+    await rejects(() => as("admin", () => db.query("update public.card_materials set image_reads = '{}' where id = $1", [cmOwn])), /permission denied/);
+    await rejects(() => as("inspector", () => db.query("insert into public.card_materials (card_id, storage_path, file_name, image_segments) values ($1, 'imgchk/x.png', 'x.png', '[]')", [own.id])), /permission denied/);
+
+    // 카드 전용 자료: 담당 부서·성과관리팀·관리자, 남의 카드는 false(아무것도 안 바뀜)
+    assert.equal(await check("inspector", "card_materials", cmOwn, K1, "confirm"), true);
+    const r1 = await reads("card_materials", cmOwn);
+    assert.deepEqual({ status: r1[K1].status, textHash: r1[K1].textHash, by: r1[K1].by }, { status: "confirmed", textHash: H, by: users.inspector }, "by는 DB가 auth.uid()로");
+    assert.ok(!Number.isNaN(Date.parse(r1[K1].at)), "at은 DB가 now()로");
+    assert.equal(await check("inspector", "card_materials", cmOther, K1, "confirm"), false, "남의 카드");
+    assert.equal(await check("license", "card_materials", cmOwn, K2, "confirm"), false, "다른 팀 부서 담당자");
+    assert.deepEqual(await reads("card_materials", cmOther), {});
+    assert.equal(await check("pmo", "card_materials", cmOwn, K2, "edit", "매출 12억 원"), true, "성과관리팀 고침");
+    const r2 = await reads("card_materials", cmOwn);
+    assert.deepEqual({ status: r2[K2].status, text: r2[K2].text, by: r2[K2].by }, { status: "edited", text: "매출 12억 원", by: users.pmo });
+    assert.equal(r2[K1].status, "confirmed", "다른 열쇠는 그대로(합침)");
+    assert.equal(await check("admin", "card_materials", cmOther, K1, "confirm"), true, "관리자는 남의 팀 카드도");
+    // 열쇠가 판독 구간에 없으면 false, 값이 틀리면 22023
+    assert.equal(await check("inspector", "card_materials", cmOwn, "aaaaaaaaaaaaaaaa", "confirm"), false, "판독 구간에 없는 열쇠");
+    for (const [key, action, text, hash, table, id] of [
+      ["XYZ", "confirm", null, H, "card_materials", cmOwn],
+      [K1, "approve", null, H, "card_materials", cmOwn],
+      [K1, "confirm", null, null, "card_materials", cmOwn],
+      [K1, "confirm", null, "zz", "card_materials", cmOwn],
+      [K1, "edit", null, H, "card_materials", cmOwn],
+      [K1, "edit", "   ", H, "card_materials", cmOwn],
+      [K1, "edit", "가".repeat(8001), H, "card_materials", cmOwn],
+      [K1, "confirm", null, H, "cards", cmOwn],
+      [K1, "confirm", null, H, "card_materials", "not-a-uuid"],
+    ] as const) {
+      await rejects(() => check("admin", table, id, key, action, text, undefined, hash), bad);
+    }
+    assert.equal(await check("inspector", "card_materials", cmOwn, K1, "edit", "가".repeat(8000)), true, "고친 글 8,000자까지");
+    // 확인 취소: 그 열쇠만 지움
+    assert.equal(await check("inspector", "card_materials", cmOwn, K1, "clear"), true);
+    assert.deepEqual(Object.keys(await reads("card_materials", cmOwn)), [K2]);
+    // 표지 없음·틀린 표지는 거절(아무것도 안 바뀜), 사용 중지 계정도 거절
+    for (const mark of [null, "", "wrong"]) await rejects(() => check("pmo", "card_materials", cmOwn, K1, "confirm", null, mark), /앱 서버를 거친 요청만/);
+    await db.query("update public.profiles set active = false where id = $1", [users.license]);
+    try {
+      await rejects(() => check("license", "card_materials", cmOther, K2, "confirm"), /로그인이 필요/);
+    } finally {
+      await db.query("update public.profiles set active = true where id = $1", [users.license]);
+    }
+    assert.deepEqual(Object.keys(await reads("card_materials", cmOwn)), [K2], "거절된 호출은 바꾸지 않음");
+    // 잠긴 근거(제출·승인한 보고서 초안의 근거 자료)는 누구도 확인을 바꾸지 못함, 풀면 다시
+    const insR = "insert into public.reports (eval_unit_id, year, team_id, created_by) values ($1, $2, $3, $4) returning id";
+    const lockReport = (await as("pmo", () => db.query<{ id: number }>(insR, [own.eval_unit_id, year, insp, users.pmo]))).rows[0].id;
+    reportIds.push(lockReport);
+    await db.query("insert into public.card_report_drafts (card_id, year, spec, model, source_rev) values ($1, $2, $3::jsonb, 'm', 1)", [own.id, year, JSON.stringify({ version: 3, rows: [], sources: [{ kind: "card", id: cmOwn, name: "a.png" }] })]);
+    await as("pmo", () => db.query("update public.reports set status = 'submitted' where id = $1", [lockReport]));
+    for (const who of ["inspector", "pmo", "admin"] as const) assert.equal(await check(who, "card_materials", cmOwn, K1, "confirm"), false, `${who}: 잠긴 근거`);
+    await as("pmo", () => db.query("update public.reports set status = 'drafting' where id = $1", [lockReport]));
+    assert.equal(await check("inspector", "card_materials", cmOwn, K1, "confirm"), true, "확정을 풀면 다시 확인");
+
+    // 보고서 추가자료: 팀은 제출 전만, 성과관리팀은 늘, 남의 부서 ×
+    const mine = (await as("pmo", () => db.query<{ id: number }>(insR, ["BZ-1", 2036, insp, users.pmo]))).rows[0].id;
+    const theirs = (await as("pmo", () => db.query<{ id: number }>(insR, ["BZ-1", 2036, lic, users.pmo]))).rows[0].id;
+    reportIds.push(mine, theirs);
+    const rm = (await db.query<{ id: string }>("insert into public.report_materials (report_id, storage_path, file_name, image_segments) values ($1, $2, 'a.png', $3::jsonb) returning id", [mine, `${mine}/a.png`, SEGS])).rows[0].id;
+    assert.equal((await as("inspector", () => db.query("update public.report_materials set image_segments = $2::jsonb where id = $1", [rm, SEGS]))).affectedRows, 1, "판독 구간 요약은 읽은 글과 같은 길");
+    await rejects(() => as("inspector", () => db.query("update public.report_materials set image_reads = '{}' where id = $1", [rm])), /permission denied/);
+    assert.equal(await check("inspector", "report_materials", rm, K1, "confirm"), true);
+    assert.equal(await check("license", "report_materials", rm, K2, "confirm"), false, "남의 부서 보고서");
+    await as("pmo", () => db.query("update public.reports set status = 'drafting' where id = $1", [mine]));
+    await as("pmo", () => db.query("update public.reports set status = 'submitted' where id = $1", [mine]));
+    assert.equal(await check("inspector", "report_materials", rm, K2, "confirm"), false, "제출한 보고서는 부서가 못 바꿈");
+    assert.equal(await check("pmo", "report_materials", rm, K2, "edit", "고침"), true, "성과관리팀은 바꿈");
+    assert.deepEqual(Object.keys(await reads("report_materials", rm)).sort(), [K1, K2].sort());
+  } finally {
+    await db.query("delete from public.card_report_drafts where card_id = $1 and year = $2", [own.id, year]);
+    await db.query("delete from public.report_materials where report_id = any($1)", [reportIds]);
+    await db.query("delete from public.reports where id = any($1)", [reportIds]);
+    await db.query("delete from public.card_materials where storage_path like 'imgchk/%'");
+  }
+
+  // 평가구분 자료 파일: 그 평가구분 평가담당·관리자, 다른 평가구분 평가담당·성과관리팀 ×, 확정된 지표 초안의 근거 ×(풀면 ○)
+  await withEvalDrafts(async () => {
+    await grantEval("동반성장", "inspector");
+    await grantEval("기관장평가", "license");
+    const ev = (await db.query<{ id: string }>("insert into public.eval_materials (kind, year, eval_unit_id, storage_path, file_name, doc_type, image_segments) values ('동반성장', 2026, 'SG-91', $1, 'a.png', 1, $2::jsonb) returning id", [evPath("sg/SG-91", 81, "png"), SEGS])).rows[0].id;
+    assert.equal((await as("inspector", () => db.query("update public.eval_materials set image_segments = $2::jsonb where id = $1", [ev, SEGS]))).affectedRows, 1, "판독 구간 요약은 읽은 글과 같은 길");
+    await rejects(() => as("inspector", () => db.query("update public.eval_materials set image_reads = '{}' where id = $1", [ev])), /permission denied/);
+    assert.equal(await check("inspector", "eval_materials", ev, K1, "confirm"), true);
+    assert.equal(await check("license", "eval_materials", ev, K2, "confirm"), false, "다른 평가구분 평가담당");
+    assert.equal(await check("pmo", "eval_materials", ev, K2, "confirm"), false, "성과관리팀은 보기만");
+    assert.equal(await check("admin", "eval_materials", ev, K2, "confirm"), true, "관리자");
+    await db.query("insert into public.eval_unit_drafts (eval_unit_id, year, spec) values ('SG-91', 2026, $1::jsonb)", [JSON.stringify({ version: 3, blocks: [], sources: [{ kind: "eval", id: ev, name: "a.png" }] })]);
+    await as("inspector", () => db.query("select public.eval_unit_confirm('SG-91', 2026, true)"));
+    for (const who of ["inspector", "admin"] as const) assert.equal(await check(who, "eval_materials", ev, K1, "clear"), false, `${who}: 확정 근거`);
+    await as("admin", () => db.query("select public.eval_unit_confirm('SG-91', 2026, false)"));
+    assert.equal(await check("inspector", "eval_materials", ev, K1, "clear"), true, "풀면 다시");
+    assert.deepEqual(Object.keys(await reads("eval_materials", ev)), [K2]);
+  });
 });

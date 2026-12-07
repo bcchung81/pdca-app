@@ -57,6 +57,38 @@ export function pageTotals(assigned: ReadonlyArray<number | null>, drafts: Reado
   };
 }
 
+/** 지표 한 줄의 분량 칸(목록 「초안」 칸): 「어림/배정쪽」 — 판정(off)은 작업대 분량 칩(derive.ts volumeLine)과 같은 ±25% 규칙. 어림이 없으면 null */
+export interface UnitVolume {
+  text: string;
+  title: string;
+  off: boolean;
+}
+
+/** pages = draftPages(통계 「초안 어림 합」에 더하는 값 그대로), assigned = 지표 쪽 배정 */
+export function unitVolume(pages: number | null, assigned: number | null): UnitVolume | null {
+  if (pages === null) return null;
+  const has = typeof assigned === "number" && assigned > 0;
+  return {
+    text: has ? `${r1(pages)}/${assigned}쪽` : `${r1(pages)}쪽`,
+    title: has ? `초안 어림 ${r1(pages)}쪽 / 배정 ${assigned}쪽 — 작업대 분량 칩과 같은 어림` : `초안 어림 ${r1(pages)}쪽(쪽 배정 없음)`,
+    off: has ? Math.abs(pages - assigned) / assigned > 0.25 : false,
+  };
+}
+
+/** 목록 위 한 줄(쪽수): 넘으면 경고, 아니면 지표 본문 합 한 마디. 긴 원문(한도 원문·세지 않는 장)은 title. 보일 것이 없으면 null(PageNote와 같은 조건) */
+export function pageNote(t: PageTotals): { text: string; title: string; over: boolean } | null {
+  const over = [t.overAssigned && `쪽 배정 합 ${t.assigned}쪽`, t.overDraft && `초안 어림 합 ${t.draft}쪽`].filter(Boolean).join(" · ");
+  if (!over && !(t.limitRaw && t.outside)) return null;
+  if (over) {
+    return { text: `${over} — 한도 ${t.limit}쪽 넘음`, title: `${over}이 전체 쪽수 한도 ${t.limit}쪽을 넘습니다${t.limitRaw ? ` — 한도 원문: ${t.limitRaw}` : ""}`, over: true };
+  }
+  return {
+    text: `본문 ${t.assigned}${t.limit !== null ? `/${t.limit}` : ""}쪽 · 초안 어림 ${t.draft}쪽`,
+    title: `합은 지표 본문만 셉니다(앱이 쓰지 않는 장 ${t.outside}개 제외) — 한도 원문: ${t.limitRaw}`,
+    over: false,
+  };
+}
+
 export interface TodoPlace {
   /** 블록 순번(1부터 — 작업대의 「N번 블록」), 블록 밖(추진성과 등)이면 null */
   block: number | null;

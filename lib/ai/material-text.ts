@@ -4,10 +4,16 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DESCRIBE_VERSION } from "./describe.ts";
+import { type ImageChecks, type ImageRead, type ImageSegmentMeta, imageReadSegments, imageSegmentMeta, validCheck } from "./image-reads.ts";
 import type { KnowledgeRef } from "./writer.ts";
 
-/** 파서 판 — kordoc 판이나 첨부 글 만드는 법(그림 설명 판 포함)이 바뀌면 올림(저장본과 다르면 요청 때 다시 읽음). 테스트가 설치된 kordoc 판과 대조 */
-export const PARSER_VERSION = `kordoc-4.15.3/att-2+${DESCRIBE_VERSION}`;
+/**
+ * 파서 판 — kordoc 판이나 첨부 글 만드는 법(그림 설명 판 포함)이 바뀌면 올림(저장본과 다르면 요청 때 다시 읽음). 테스트가 설치된 kordoc 판과 대조.
+ * att-3(2026-12-07 그림 판독): 문서 속 그림을 판독 구간으로 끼우고, 그림 파일·스캔 PDF는 구간 하나로(lib/ai/read-attachment.ts)
+ */
+export const PARSER_VERSION = `kordoc-4.15.3/att-3+${DESCRIBE_VERSION}`;
+/** 문서 속 그림 중 아직 못 읽은 것(보류)이 있는 저장본의 판 꼬리 — 판이 PARSER_VERSION과 달라 materialState가 stale(요청 때 다시 읽음 — 앞서 읽은 그림은 prior로 다시 부르지 않음) */
+export const PENDING_IMAGES_SUFFIX = "+pending-images";
 
 export type ParseStatus = "pending" | "parsed" | "failed";
 
@@ -21,9 +27,11 @@ export interface MaterialRow {
   parse_status: ParseStatus;
   parser_version: string | null;
   parse_error: string | null;
+  /** 그림 판독 사람 확인(20261207120000 — ImageChecks, readImageChecks로 읽음). 이 칸을 고르지 않은 행은 없음 */
+  image_reads?: unknown;
 }
 
-export const MATERIAL_COLS = "id, file_name, storage_path, bytes, parsed_text, parse_status, parser_version, parse_error";
+export const MATERIAL_COLS = "id, file_name, storage_path, bytes, parsed_text, parse_status, parser_version, parse_error, image_reads";
 
 /** 첨부를 읽지 못함(연기 시험 스크립트 등에서 던짐 — 순수 파일에 둬서 run.ts와 attachments.ts가 서로 불러오지 않게) */
 export class AttachmentError extends Error {}
@@ -47,8 +55,14 @@ export interface ParseOutcome {
   /** 사용자에게 보일 실패·보류 사유 */
   error: string | null;
   sha256: string;
-  /** 그림 설명을 만들었으면 그 호출 기록(성공·실패 모두 토큰이 나갔으면) */
+  /** 그림 설명을 만들었으면 그 호출 기록(성공·실패 모두 토큰이 나갔으면 — 문서 속 그림은 여러 장의 합) */
   describe?: DescribeInfo;
+  /** 읽은 글의 판독 구간 요약(image_segments 칸 — 없으면 parseColumns가 글에서 셈) */
+  segments?: ImageSegmentMeta[];
+  /** 문서 속 그림 중 아직 못 읽은(보류) 수 — 있으면 저장 판에 보류 꼬리(PENDING_IMAGES_SUFFIX)를 달아 다음 요청 때 다시 읽음 */
+  pendingImages?: number;
+  /** 읽기는 됐지만 알릴 것(그림 상한을 넘어 넣지 않은 그림·보류한 그림 — 저장하지 않음, 올리기 응답·로그용) */
+  note?: string;
 }
 
 /** AI에 넣는 첨부 하나(전체 글) — kind는 어느 표의 자료인지(MATERIAL_TABLES). 인자 없이 쓰면 예전처럼 카드·보고서 자료만(평가구분 자료는 MaterialDoc<"eval">) */
@@ -57,6 +71,8 @@ export interface MaterialDoc<K extends MaterialKind = "card" | "report"> {
   kind: K;
   name: string;
   text: string;
+  /** 그림 판독 사람 확인(*_materials.image_reads) — 글(text)은 저장본 그대로이고, 숫자 근거를 세는 쪽이 withImageChecks로 반영 */
+  imageChecks?: ImageChecks;
 }
 
 /** 저장본 상태: ready = 같은 판의 읽은 글, failed = 같은 판에서 읽기 실패(다시 안 읽음), stale = 아직 안 읽었거나 판이 다름 */
@@ -67,18 +83,50 @@ export function materialState(row: MaterialRow): "ready" | "failed" | "stale" {
   return "stale";
 }
 
-/** 읽은 결과 → DB에 넣을 칸 */
+/** 읽은 결과 → DB에 넣을 칸. 판독 구간 요약(image_segments)도 같은 길로 씀(20261207120000), 문서 속 그림 보류가 있으면 판에 보류 꼬리 */
 export function parseColumns(o: ParseOutcome, now: Date = new Date()) {
   const ok = o.status === "parsed";
   return {
     sha256: o.sha256,
     parsed_text: ok ? o.text : null,
     parse_status: o.status, // parsed·failed·pending(보류는 요청 때 다시 읽음)
-    parser_version: PARSER_VERSION,
+    parser_version: ok && o.pendingImages ? `${PARSER_VERSION}${PENDING_IMAGES_SUFFIX}` : PARSER_VERSION,
     parsed_at: now.toISOString(),
     parse_error: ok ? null : o.error,
     parsed_chars: ok ? o.text.length : null,
+    image_segments: ok ? (o.segments ?? imageSegmentMeta(o.text)) : [],
   };
+}
+
+/**
+ * 저장본의 판독 구간 → 다시 읽을 때 쓸 앞선 판독(열쇠 → 이름·글). 같은 그림설명 판(DESCRIBE_VERSION)으로 만든 저장본만 — 판이 바뀌면 새로 읽음.
+ * 같은 열쇠를 같은 글로 다시 쓰면 사람 확인(글 해시)이 그대로 유효
+ */
+export function priorImageReads(row: Pick<MaterialRow, "parsed_text" | "parser_version">): Map<string, ImageRead> {
+  const out = new Map<string, ImageRead>();
+  if (!row.parsed_text || !row.parser_version?.includes(`+${DESCRIBE_VERSION}`)) return out;
+  for (const s of imageReadSegments(row.parsed_text)) if (!out.has(s.key)) out.set(s.key, { key: s.key, label: s.label, text: s.text });
+  return out;
+}
+
+/**
+ * 사람 확인을 반영한 글(숫자 근거·AI 요청용): 확인한 구간은 표지를 걷어 글만(고친 구간은 사람 글로), 확인 전 구간은 표지째 그대로.
+ * 숫자 근거를 세는 쪽(lib/reports/section.ts knownNumbers)은 남은 구간(확인 전)을 근거에서 빼고 「그림 판독·확인 전」으로 셈 —
+ * 남은 글에서 구간을 빼면 splitImageReads(글, 확인).confirmed와 같은 글. 확인이 없거나 구간이 없으면 글 그대로
+ */
+export function withImageChecks(text: string, checks: ImageChecks | undefined): string {
+  if (!checks || !Object.keys(checks).length) return text;
+  const segs = imageReadSegments(text);
+  if (!segs.length) return text;
+  let out = "";
+  let at = 0;
+  for (const s of segs) {
+    out += text.slice(at, s.start);
+    const c = validCheck(s, checks);
+    out += c ? (c.status === "edited" ? (c.text ?? "") : s.text) : text.slice(s.start, s.end);
+    at = s.end;
+  }
+  return out + text.slice(at);
 }
 
 export type MaterialTable = "card_materials" | "report_materials" | "eval_materials";
