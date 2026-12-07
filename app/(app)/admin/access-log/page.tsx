@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { LogExport } from "../../../../components/admin/log-export";
 import { Empty, NoAccess, PageHeader, Panel, Screen, StatPanel, T, Toolbar } from "../../../../components/ui/kit";
 import { requireAtLeast } from "../../../../lib/auth/dal.ts";
-import { fmtInt } from "../../../../lib/format.ts";
-import { ACTION_NAME, DEFAULT_LOG_PERIOD, LOG_MAX, LOG_PAGE, LOG_PERIODS, LOG_PERIOD_NAME, LOG_STAT_READ, type LogPeriod, actionName, asUuid, detailText, fmtLogTime, isAccessAction, isLogPeriod, logLimit, logRange } from "../../../../lib/ops/access-log-view.ts";
+import { currentPeriod } from "../../../../lib/cards/view.ts";
+import { fmtInt, shiftPeriod } from "../../../../lib/format.ts";
+import { ACTION_NAME, DEFAULT_LOG_PERIOD, LOG_MAX, LOG_PAGE, LOG_PERIODS, LOG_PERIOD_NAME, LOG_STAT_READ, type LogPeriod, accessTargetText, actionName, asUuid, detailText, fmtLogTime, isAccessAction, isLogPeriod, logLimit, logRange } from "../../../../lib/ops/access-log-view.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 
 export const metadata: Metadata = { title: "접속 기록 · 경평AI비서" };
@@ -68,18 +70,7 @@ export default async function AccessLogPage({ searchParams }: PageProps<"/admin/
   const cardByUid = new Map((cards ?? []).map((c) => [c.uid, c]));
   const unitName = new Map((units ?? []).map((u) => [u.id, u.name]));
   const nameOf = (id: string) => person.get(id)?.display_name || person.get(id)?.email || "알 수 없는 계정";
-  /** 대상 풀기: 과제 uid → 과제번호·제목, 사용자 id → 이름, 평가단위 → 이름, 못 풀면 원래 값 */
-  const targetText = (r: LogRow): string => {
-    const t = r.target;
-    if (!t) return "—";
-    const c = cardByUid.get(t);
-    if (c) return `${c.task_no} ${c.title}`;
-    const u = asUuid(t);
-    if (u && person.has(u)) return nameOf(u);
-    const unit = unitName.get(t);
-    if (unit) return `${t} ${unit}`;
-    return t;
-  };
+  const targetText = (r: LogRow): string => accessTargetText(r.target, { cardByUid, personName: (id) => (person.has(id) ? nameOf(id) : undefined), unitName });
 
   const href = (over: { n?: number }) => {
     const p = new URLSearchParams();
@@ -125,6 +116,7 @@ export default async function AccessLogPage({ searchParams }: PageProps<"/admin/
               거르기
             </button>
           </form>
+          <LogExport defaultPeriod={period === "lastMonth" ? shiftPeriod(currentPeriod(), -1) : undefined} />
         </PageHeader>
       }
     >

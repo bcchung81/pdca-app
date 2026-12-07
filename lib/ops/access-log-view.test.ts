@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ACCESS_ACTIONS } from "./access-log-core.ts";
-import { ACTION_NAME, DOWNLOAD_NAME, LOG_MAX, LOG_PAGE, actionName, asUuid, detailText, fmtLogTime, isLogPeriod, logLimit, logRange } from "./access-log-view.ts";
+import { ACTION_NAME, accessTargetText, DOWNLOAD_NAME, LOG_MAX, LOG_PAGE, actionName, asUuid, detailText, fmtLogTime, isLogPeriod, logLimit, logRange } from "./access-log-view.ts";
 
 test("행위 이름표는 DB 허용 목록 다섯 개를 모두 덮고, 모르는 값은 그대로", () => {
   assert.deepEqual(Object.keys(ACTION_NAME).sort(), [...ACCESS_ACTIONS].sort());
@@ -57,5 +57,16 @@ test("detailText: 내려받기 종류·이름·줄 수, 사용자 관리 작업�
   assert.equal(detailText("download", "글"), "");
   assert.equal(detailText("download", { kind: "unit_hwpx_screen", name: "지표9_조직.hwpx" }), "사업 조판 한글(화면 그대로) · 지표9_조직.hwpx");
   assert.equal(detailText("download", { kind: "eval_kind_hwpx_screen", name: "동반성장_2026년도 지표 초안.hwpx" }), "평가구분 한 권 한글(화면 그대로) · 동반성장_2026년도 지표 초안.hwpx");
-  assert.ok(Object.keys(DOWNLOAD_NAME).length === 12);
+  assert.ok(Object.keys(DOWNLOAD_NAME).length === 13);
+});
+
+test("accessTargetText: 과제 uid → 번호·제목, 사용자 id → 이름, 평가단위 → 「id 이름」, 못 풀면 원래 값, 없으면 「—」", () => {
+  const A = "11111111-1111-4111-8111-111111111111";
+  const lookup = { cardByUid: new Map([["uid-1", { task_no: "1-가", title: "시험" }]]), personName: (id: string) => (id === A ? "홍길동" : undefined), unitName: new Map([["CE-1", "지표"]]) };
+  assert.equal(accessTargetText("uid-1", lookup), "1-가 시험");
+  assert.equal(accessTargetText(A, lookup), "홍길동");
+  assert.equal(accessTargetText("CE-1", lookup), "CE-1 지표");
+  assert.equal(accessTargetText("zz", lookup), "zz");
+  assert.equal(accessTargetText("33333333-3333-4333-8333-333333333333", lookup), "33333333-3333-4333-8333-333333333333");
+  assert.equal(accessTargetText(null, lookup), "—");
 });

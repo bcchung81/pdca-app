@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { LogExport } from "../../../../components/admin/log-export";
 import { Empty, NoAccess, PageHeader, Panel, Screen, T, Toolbar } from "../../../../components/ui/kit";
 import { ACTION_LABEL, DEFAULT_PERIOD, EVENT_MAX, EVENT_PERIODS, PERIOD_NAME, actionLabel, asUserId, eventLimit, isEventPeriod, periodRange, summarizeDetail, type EventPeriod } from "../../../../lib/admin/access-events.ts";
 import { requireAtLeast } from "../../../../lib/auth/dal.ts";
-import { fmtDateTime } from "../../../../lib/format.ts";
+import { currentPeriod } from "../../../../lib/cards/view.ts";
+import { fmtDateTime, shiftPeriod } from "../../../../lib/format.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 
 export const metadata: Metadata = { title: "권한 변경 기록 · 경평AI비서" };
@@ -88,6 +90,7 @@ export default async function AccessEventsPage({ searchParams }: PageProps<"/adm
               거르기
             </button>
           </form>
+          {me.role === "admin" && <LogExport defaultPeriod={period === "lastMonth" ? shiftPeriod(currentPeriod(), -1) : undefined} />}
         </PageHeader>
       }
     >

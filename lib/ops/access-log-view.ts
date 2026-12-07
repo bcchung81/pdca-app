@@ -27,6 +27,7 @@ export const DOWNLOAD_NAME: Record<string, string> = {
   inspection_summary_md: "월간 점검 취합 보고(MD)",
   cards_csv: "과제 원장 목록(CSV)",
   inspections_csv: "월간 점검 결과(CSV)",
+  logs_xlsx: "관리 로그 통합(엑셀)",
 };
 
 /** 사용자 관리 작업(app/(app)/users/actions.ts) */
@@ -106,6 +107,21 @@ export function logLimit(raw: string): number {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** 사용자 거르기·대상 풀기: uuid 모양만 */
 export const asUuid = (v: string): string | null => (UUID.test(v) ? v.toLowerCase() : null);
+
+/** 접속 기록 「대상」 풀기(화면·로그 엑셀 공용): 과제 uid → 과제번호·제목, 사용자 id → 이름, 평가단위 → 「id 이름」, 못 풀면 원래 값, 없으면 「—」 */
+export function accessTargetText(
+  t: string | null,
+  lookup: { cardByUid: Map<string, { task_no: string; title: string }>; personName: (id: string) => string | undefined; unitName: Map<string, string> },
+): string {
+  if (!t) return "—";
+  const c = lookup.cardByUid.get(t);
+  if (c) return `${c.task_no} ${c.title}`;
+  const u = asUuid(t);
+  const who = u ? lookup.personName(u) : undefined;
+  if (who !== undefined) return who;
+  const unit = lookup.unitName.get(t);
+  return unit ? `${t} ${unit}` : t;
+}
 
 /** 일시(서울) 「YYYY-MM-DD HH:mm:ss」 */
 export function fmtLogTime(at: string): string {
