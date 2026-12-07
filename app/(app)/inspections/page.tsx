@@ -13,7 +13,7 @@ import { versionLabel, versionStates } from "../../../lib/cards/versions.ts";
 import { currentPeriod } from "../../../lib/cards/view.ts";
 import { fmtDate, isPeriod, monthLabel, periodLabel, shiftPeriod } from "../../../lib/format.ts";
 import { type InspectionStatus, STATUS_LABEL, isPreMonth, newResult, readResult, tally } from "../../../lib/inspections/model.ts";
-import { inspectionsForPeriod, peerCasesReady } from "../../../lib/inspections/queries.ts";
+import { inspectionDetail, inspectionListForPeriod, peerCasesReady } from "../../../lib/inspections/queries.ts";
 import { withReturn } from "../../../lib/nav/return-to.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import { TRACK_SPECS } from "../../../lib/tracks/index.ts";
@@ -41,7 +41,7 @@ export default async function InspectionsPage({ searchParams }: PageProps<"/insp
   const peekUid = one(sp.peek);
   const supabase = await createClient();
   // 붙임2(사례제안 원천)는 주요사업판만 있음 — 경영관리판은 아직 없어 늘 미확보
-  const [rows, versions, inspections, peerReady] = await Promise.all([listCards({ track }), versionStates(supabase, period), inspectionsForPeriod(supabase, period), track === "경영관리" ? Promise.resolve(false) : peerCasesReady(supabase)]);
+  const [rows, versions, inspections, peerReady] = await Promise.all([listCards({ track }), versionStates(supabase, period), inspectionListForPeriod(supabase, period), track === "경영관리" ? Promise.resolve(false) : peerCasesReady(supabase)]);
   const ids = new Set(rows.map((r) => r.id));
   // 고른 트랙의 과제 점검만 셈(달마다 두 트랙의 점검표가 한 표에 같이 있음)
   const tallies = new Map([...inspections.entries()].filter(([id]) => ids.has(id)).map(([id, ins]) => [id, tally(readResult(ins.result))]));
@@ -64,7 +64,7 @@ export default async function InspectionsPage({ searchParams }: PageProps<"/insp
   const peek = peekUid ? rows.find((r) => r.uid === peekUid) : undefined;
   const peekInspection = peek ? inspections.get(peek.id) : undefined;
   // 옆 창 왼쪽의 과제 원문 = 확정 카드(원장 — 월간 점검의 근거), 원본 배치·그림 서명 주소까지
-  const peekCard = peek ? await getCardForEdit(peek.uid) : null;
+  const [peekCard, peekDetail] = await Promise.all([peek ? getCardForEdit(peek.uid) : null, peekInspection ? inspectionDetail(supabase, peekInspection.id) : null]);
 
   return (
     <Screen
@@ -115,7 +115,7 @@ export default async function InspectionsPage({ searchParams }: PageProps<"/insp
                   </span>
                 </div>
               );
-              const editor = <InspectionEditor key={`${peek.uid}-${period}`} uid={peek.uid} period={period} initial={peekInspection ? readResult(peekInspection.result) : newResult(peerReady, form)} status={statusOf(peek.id)} preMonth={isPreMonth(period, currentPeriod())} peerReady={peerReady} updatedAt={peekInspection?.updatedAt ?? null} />;
+              const editor = <InspectionEditor key={`${peek.uid}-${period}`} uid={peek.uid} period={period} initial={peekDetail ? readResult(peekDetail.result) : newResult(peerReady, form)} status={statusOf(peek.id)} preMonth={isPreMonth(period, currentPeriod())} peerReady={peerReady} updatedAt={peekDetail?.updatedAt ?? null} />;
               return peekCard ? (
                 <InspectionSplit card={{ uid: peekCard.uid, data: peekCard.data, imageUrls: peekCard.imageUrls, layout: peekCard.layout }} defaultPeriod={monthLabel(currentPeriod())} strip={strip}>
                   {editor}
@@ -214,7 +214,7 @@ export default async function InspectionsPage({ searchParams }: PageProps<"/insp
                       <tr key={r.id} className={on ? T.rowOn : T.row}>
                         <td className={`${T.td} ${T.stickTd} font-mono text-ui text-navy`}>{r.taskNo}</td>
                         <td className={`${T.td} truncate`}>
-                          <Link href={href({ peek: r.uid })} scroll={false} title={r.title} className="block truncate font-semibold text-navy no-underline hover:underline">
+                          <Link prefetch={false} href={href({ peek: r.uid })} scroll={false} title={r.title} className="block truncate font-semibold text-navy no-underline hover:underline">
                             {r.title}
                           </Link>
                         </td>

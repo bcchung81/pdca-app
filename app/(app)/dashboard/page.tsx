@@ -10,7 +10,7 @@ import { versionStates } from "../../../lib/cards/versions.ts";
 import { compareUnitId, currentPeriod } from "../../../lib/cards/view.ts";
 import { oldestDaysAgo, spreadText } from "../../../lib/dashboard/spread.ts";
 import { monthLabel, shiftPeriod } from "../../../lib/format.ts";
-import { inspectionsForPeriod } from "../../../lib/inspections/queries.ts";
+import { inspectionStatusesForPeriod } from "../../../lib/inspections/queries.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import { getCardTrack, getTrack } from "../../../lib/tracks/current.ts";
 import { CardTrackOnly } from "../../../components/shell/track-gate";
@@ -35,8 +35,8 @@ export default async function DashboardPage() {
   const [rows, versions, allInspections, allPrevInspections, { data: profiles }, { data: assigned }, { count: unlocked }, { count: outlined }] = await Promise.all([
     listCards({ track }),
     versionStates(supabase, period),
-    inspectionsForPeriod(supabase, period),
-    inspectionsForPeriod(supabase, prev),
+    inspectionStatusesForPeriod(supabase, period),
+    inspectionStatusesForPeriod(supabase, prev),
     supabase.from("profiles").select("id, role, team_id, active"),
     supabase.from("card_assignees").select("card_id"),
     supabase.from("cards").select("id, unit:eval_units!inner(track)", { count: "exact", head: true }).eq("status", "active").eq("unit.track", track).is("fixed_locked_at", null),

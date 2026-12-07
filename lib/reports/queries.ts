@@ -18,15 +18,15 @@ export interface ReportInputs {
   kpi?: Record<string, string>;
 }
 
-/** reports select(COLS) 결과 한 행 — 조인(unit·team)은 객체로도 배열로도 올 수 있음 */
+/** reports select(COLS·LIST_COLS) 결과 한 행 — 조인(unit·team)은 객체로도 배열로도 올 수 있음 */
 interface ReportDbRow {
   id: number;
   eval_unit_id: string;
   year: number;
   team_id: number;
   status: ReportStatus;
-  inputs: ReportInputs | null;
-  blocks: unknown;
+  inputs?: ReportInputs | null;
+  blocks?: unknown;
   submitted_at: string | null;
   approved_at: string | null;
   updated_at: string;
@@ -58,7 +58,9 @@ export interface ReportRow {
   reviewedAt: string | null;
 }
 
-const COLS = "id, eval_unit_id, year, team_id, status, inputs, blocks, submitted_at, approved_at, updated_at, review_note, reviewed_at, unit:eval_units(name, card_group, lead_team_id), team:teams(name, hq)";
+/** 목록은 inputs·blocks(옛 편집기 JSON)를 읽지 않음 — 쓰는 곳은 보고서 하나 보기(getReport)뿐 */
+const LIST_COLS = "id, eval_unit_id, year, team_id, status, submitted_at, approved_at, updated_at, review_note, reviewed_at, unit:eval_units(name, card_group, lead_team_id), team:teams(name, hq)";
+const COLS = `inputs, blocks, ${LIST_COLS}`;
 const first = <X,>(v: X | X[] | null): X | null => (Array.isArray(v) ? (v[0] ?? null) : v);
 const toRow = (r: ReportDbRow): ReportRow => {
   const u = first(r.unit);
@@ -84,9 +86,9 @@ const toRow = (r: ReportDbRow): ReportRow => {
   };
 };
 
-/** 그 해 보고서(로그인 사용자 권한). teamId를 주면 그 부서 것만 */
+/** 그 해 보고서(로그인 사용자 권한). teamId를 주면 그 부서 것만. 목록이라 inputs·blocks는 비어 있음 */
 export async function listReports(supabase: SupabaseClient, year: number, teamId?: number): Promise<ReportRow[]> {
-  let q = supabase.from("reports").select(COLS).eq("year", year);
+  let q = supabase.from("reports").select(LIST_COLS).eq("year", year);
   if (teamId) q = q.eq("team_id", teamId);
   const { data } = await q.order("eval_unit_id").order("team_id");
   return (data ?? []).map(toRow);
@@ -219,7 +221,7 @@ export const submitKey = (evalUnitId: string, teamId: number) => `${evalUnitId}|
  * 제출 조건 재료(로그인 사용자 권한 — 부서 담당자는 자기에게 지정된 과제만 읽힘, 팀 전체 판정은 loadTeamSubmitCards): 그 해 활성 카드 · 목차 포함 여부 · 과제별 초안(spec·원장 개정 번호·없는 숫자).
  * 사업 · 부서마다 과제번호 순. filter로 사업·부서를 좁힘(제출 검사는 둘 다)
  */
-export async function loadSubmitCards(supabase: SupabaseClient, year: number, filter: { evalUnitId?: string; teamId?: number; track?: TrackId } = {}): Promise<Map<string, SubmitCard[]>> {
+export async function loadSubmitCards(supabase: SupabaseClient, year: number, filter: { evalUnitId?: string; teamId?: number; track?: TrackId; presence?: boolean } = {}): Promise<Map<string, SubmitCard[]>> {
   // 트랙: 평가단위를 주면 그 단위의 트랙(경영관리 MG-N — 2026-10-09 R3), 아니면 머리띠에서 고른 트랙(없으면 주요사업)
   const track = filter.evalUnitId ? trackOfUnit(filter.evalUnitId) : (filter.track ?? DEFAULT_TRACK.id);
   let q = supabase.from("cards").select("id, uid, task_no, title, eval_unit_id, team_id, data_rev, outcome:data->outcome->quantitative, unit:eval_units!inner(track)").eq("status", "active").eq("unit.track", track);
@@ -231,11 +233,12 @@ export async function loadSubmitCards(supabase: SupabaseClient, year: number, fi
   const [{ data: outline }, { data: drafts }] = ids.length
     ? await Promise.all([
         supabase.from("report_outline").select("card_id, included, sort, pages").eq("year", year).in("card_id", ids),
-        supabase.from("card_report_drafts").select("card_id, spec, source_rev, unknown_numbers, outline").eq("year", year).in("card_id", ids),
+        // presence: 초안 있음·없음만 쓰는 화면(내 과제 할 일 띠) — 구성안·없는 숫자를 안 읽어 「구성안만」은 「초안 없음」으로 셈(둘 다 missing)
+        supabase.from("card_report_drafts").select(filter.presence ? "card_id, spec, source_rev" : "card_id, spec, source_rev, unknown_numbers, outline").eq("year", year).in("card_id", ids),
       ])
     : [{ data: [] as OutlineDbRow[] }, { data: [] as DraftDbRow[] }];
   const inc = new Map(((outline ?? []) as OutlineDbRow[]).map((o) => [o.card_id, o]));
-  const dr = new Map(((drafts ?? []) as DraftDbRow[]).map((d) => [d.card_id, d]));
+  const dr = new Map(((drafts ?? []) as unknown as DraftDbRow[]).map((d) => [d.card_id, d]));
   // 경영관리: 참고한 주요사업 초안이 그 뒤 바뀐 것(DB 함수가 읽을 수 있는 경영관리 카드만 돌려줌 — 주요사업은 부르지 않음)
   const bizStale = new Map<string, string[]>();
   if (track === "경영관리") {

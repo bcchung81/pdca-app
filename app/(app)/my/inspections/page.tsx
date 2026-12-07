@@ -8,7 +8,7 @@ import { requireUser } from "../../../../lib/auth/dal.ts";
 import { deptScope } from "../../../../lib/auth/scope.ts";
 import { fmtDate, monthLabel, periodLabel } from "../../../../lib/format.ts";
 import { STATUS_LABEL, forDept, needsCount, readResult, tally } from "../../../../lib/inspections/model.ts";
-import { receivedInspections } from "../../../../lib/inspections/queries.ts";
+import { inspectionDetail, receivedInspections } from "../../../../lib/inspections/queries.ts";
 import { withReturn } from "../../../../lib/nav/return-to.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { trackOfUnit } from "../../../../lib/tracks/index.ts";
@@ -48,6 +48,7 @@ export default async function MyInspectionsPage({ searchParams }: PageProps<"/my
   const shown = list.filter((i) => !tab || i.status === tab);
   const waiting = list.filter((i) => i.status === "sent").length;
   const peek = peekId ? list.find((i) => i.id === peekId) : undefined;
+  const peekDetail = peek ? await inspectionDetail(supabase, peek.id) : null;
   // 카드 전체 페이지로: 오른쪽 패널을 「점검 결과」 탭으로 연 채(옆 탭 「AI 작성지원」), 부서 화면 보기면 ?team= 유지, 닫으면 이 점검 결과 화면으로 돌아감
   const cardHref = (uid: string) => {
     const p = new URLSearchParams();
@@ -60,7 +61,7 @@ export default async function MyInspectionsPage({ searchParams }: PageProps<"/my
     <Screen
       header={<PageHeader title="점검 결과" />}
       peek={
-        peek && (
+        peek && peekDetail && (
           <Peek
             label="점검 결과"
             eyebrow={`${peek.card.group} · ${peek.card.taskNo} · ${periodLabel(peek.period)} 점검`}
@@ -76,7 +77,7 @@ export default async function MyInspectionsPage({ searchParams }: PageProps<"/my
               </>
             }
           >
-            <InspectionView result={user.role === "dept_user" ? forDept(readResult(peek.result)) : readResult(peek.result)} date={peek.updatedAt} />
+            <InspectionView result={user.role === "dept_user" ? forDept(readResult(peekDetail.result)) : readResult(peekDetail.result)} date={peekDetail.updatedAt} />
           </Peek>
         )
       }

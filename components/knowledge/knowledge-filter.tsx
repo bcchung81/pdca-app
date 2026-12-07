@@ -66,7 +66,7 @@ export function KnowledgeFilter({ groups, clearHref }: { groups: FilterGroup[]; 
         </span>
       </button>
       {active.map((a) => (
-        <Link key={a.key} href={a.href} scroll={false} title={`${a.label}: ${a.text} — 누르면 풀림`} className="flex h-8 max-w-[420px] min-w-0 items-center gap-1.5 rounded-full border border-navy bg-paper px-3 text-xs text-navy no-underline">
+        <Link prefetch={false} key={a.key} href={a.href} scroll={false} title={`${a.label}: ${a.text} — 누르면 풀림`} className="flex h-8 max-w-[420px] min-w-0 items-center gap-1.5 rounded-full border border-navy bg-paper px-3 text-xs text-navy no-underline">
           <span className="shrink-0 text-muted-2">{a.label}</span>
           <span className="truncate font-semibold">{a.text}</span>
           <span aria-hidden="true" className="shrink-0">
@@ -91,6 +91,7 @@ export function KnowledgeFilter({ groups, clearHref }: { groups: FilterGroup[]; 
                     return (
                       <li key={o.value || "all"}>
                         <Link
+                          prefetch={false}
                           href={o.href}
                           scroll={false}
                           title={o.title ?? o.label}

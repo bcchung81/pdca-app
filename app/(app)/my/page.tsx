@@ -52,7 +52,7 @@ export default async function MyTasksPage({ searchParams }: PageProps<"/my">) {
     peekUid ? workspaceData(user, peekUid, { preview: staff }) : null,
     versionStates(supabase, period),
     team ? receivedInspections(supabase, team.id) : [],
-    team ? loadSubmitCards(supabase, Number(period.slice(0, 4)), { teamId: team.id, track }) : null,
+    team ? loadSubmitCards(supabase, Number(period.slice(0, 4)), { teamId: team.id, track, presence: true }) : null,
   ]);
   const drafts: Record<string, string> = {};
   for (const r of rows) {

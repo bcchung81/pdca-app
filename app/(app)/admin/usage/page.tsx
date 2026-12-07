@@ -197,7 +197,7 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
                   <tr key={k} className="hover:bg-row-hover">
                     <td className="border-b border-row-line px-4 py-1.5 align-middle">
                       {link ? (
-                        <Link href={link(k)} className="block truncate text-ui text-navy no-underline hover:underline" title={`${sub ? `${name} · ${sub}` : name} — 이 조건으로 최근 AI 호출 탭에서 거르기`}>
+                        <Link prefetch={false} href={link(k)} className="block truncate text-ui text-navy no-underline hover:underline" title={`${sub ? `${name} · ${sub}` : name} — 이 조건으로 최근 AI 호출 탭에서 거르기`}>
                           {name}
                         </Link>
                       ) : (
@@ -388,11 +388,11 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
                         <td className={`${T.td} truncate`}>{nameOf(r.user_id)}</td>
                         <td className={`${T.td} truncate`}>
                           {c ? (
-                            <Link href={withReturn(`/cards/${c.uid}`, href({ n: 0 }))} className="text-navy no-underline hover:underline" title={c.title}>
+                            <Link prefetch={false} href={withReturn(`/cards/${c.uid}`, href({ n: 0 }))} className="text-navy no-underline hover:underline" title={c.title}>
                               {c.task_no} {c.title}
                             </Link>
                           ) : unitId ? (
-                            <Link href={withReturn(`/evals/${unitId}`, href({ n: 0 }))} className="text-navy no-underline hover:underline" title={unitText}>
+                            <Link prefetch={false} href={withReturn(`/evals/${unitId}`, href({ n: 0 }))} className="text-navy no-underline hover:underline" title={unitText}>
                               {unitText}
                             </Link>
                           ) : (

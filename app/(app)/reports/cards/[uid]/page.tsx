@@ -15,8 +15,6 @@ import { planMatch, readComposition } from "../../../../../lib/reports/compositi
 import { draftFileChangeLabel, draftFileChanges } from "../../../../../lib/reports/draft-changed.ts";
 import { LENS_LABEL } from "../../../../../lib/reports/lens.ts";
 import { loadBizRefs } from "../../../../../lib/reports/mg-biz-queries.ts";
-import { readDraftSpec, recountFailed } from "../../../../../lib/reports/draft-recount.ts";
-import { recountStored } from "../../../../../lib/reports/draft-recount-queries.ts";
 import { createClient } from "../../../../../lib/supabase/server.ts";
 import { bizChoicesOf, bizStaleLabel, bizStaleOf, cardCommentsOf, cardRefs, checkNeedsOf, menuOf, neighborsOf, outlineDataOf, priorChoices, sourceFilesOf, threadOf, usedOf } from "./derive.ts";
 import { loadCard, loadReportCardData } from "./load.ts";
@@ -24,7 +22,7 @@ import { fillAgainVisible } from "../../../../../lib/reports/mg-fill-again.ts";
 import { ReportCardPreview } from "./report-card-preview";
 import { ReportFontNotice } from "../../../../../components/reports/report-font-status";
 import { ReportToolbar, ReportToolbarEnd } from "./report-card-toolbar";
-import { imageCheckTodos, loadImagePending } from "../../../materials/image-pending-load.ts";
+import { imageCheckTodos } from "../../../materials/image-pending-load.ts";
 
 export const metadata: Metadata = { title: "과제별 초안 · 경평 초안 · 경평AI비서" };
 // Vercel Pro 최대 800초 — 과제별 초안은 판면 맞추기 두 번까지 돌면 300초에 가까움, Hobby 플랜(최대 300초)에서는 배포가 거절되므로 운영은 Pro
@@ -68,24 +66,15 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   // 경영관리 카드(2026-10-09 R3): 평가내용 → 대주제 → 절 — 구성안부터(바로 만들기 없음), 판면 어림·사업 조판 없음, 전년 절은 구성안이 평가내용으로 고름
   const mg = isMgmtCard(card.data);
   const year = Number(currentPeriod().slice(0, 4));
-  const { draft, report, matRows, sibs, outlineSort, locked, priorSections, lens, inspectionLabel, signed, reportMats, comments, edits, described } = await loadReportCardData(supabase, card, { year, staff, staffView });
+  // 경영관리 카드만: 참고할 주요사업 경평 초안 후보(그 카드를 읽을 수 있는 사람에게만 DB 함수가 돌려줌 — 없거나 오류면 빈 목록이라 주요사업 화면·권한 없는 사람은 그대로) — 카드만 있으면 되므로 재료 조회와 겹침
+  const bizP = timer.wrap("biz", mg ? loadBizRefs(supabase, card.id, year) : Promise.resolve([]));
+  const { draft, report, matRows, sibs, outlineSort, locked, priorSections, lens, inspectionLabel, signed, reportMats, comments, edits, described, spec, brokenSpec, stored, recount: recountP, imageFiles: imageP } = await loadReportCardData(supabase, card, { year, staff, staffView });
   timer.mark("data");
   const prior = priorChoices(card.data, priorSections);
   const { cardFiles, reportFiles } = sourceFilesOf({ matRows, signed, report, reportMats, described }, card.id);
 
-  // 초안 모양 검사(2026-11-17 3차): 앱 밖에서 깨뜨린 초안(빈 행 객체·null·글이 아닌 칸·한도를 크게 넘는 글)은 그리지 않고 「없는 숫자 확인 불가」 — 화면은 초안 없이 뜸
-  const { spec, issue: brokenSpec } = readDraftSpec(draft?.spec);
-  // 칠할 없는 숫자 = 저장값 ∪ 다시 센 값, 저장값에 없던 숫자가 있으면 경고의 없는 숫자 줄을 바꿔 알림(정상 초안은 저장값 그대로)
-  const stored = { unknown: draft?.unknown_numbers, warnings: Array.isArray(draft?.warnings) ? draft.warnings.map(String) : [] };
-  // 경영관리 카드만: 참고할 주요사업 경평 초안 후보(그 카드를 읽을 수 있는 사람에게만 DB 함수가 돌려줌 — 없거나 오류면 빈 목록이라 주요사업 화면·권한 없는 사람은 그대로)
-  // 없는 숫자 다시 세기(2026-11-16): 저장된 unknown_numbers·warnings는 앱 밖에서 비울 수 있어 저장 경로와 같은 근거로 다시 셈(lib/reports/draft-recount*.ts) — 근거 읽기·다시 세기가 실패하면 막힘(던지지 않음)
-  // 그림 수치 확인(2026-12-07 그림 판독): 이 초안 근거 자료(카드 전용 자료·추가자료) 중 판독 확인 전이 있는 파일 — spec만 있으면 되므로 같은 묶음에서 병렬(속도 P1)
-  const srcIds = (k: "card" | "report") => (spec?.sources ?? []).filter((s) => s.kind === k).map((s) => s.id);
-  const [bizRows, recount, imageFiles] = await Promise.all([
-    timer.wrap("biz", mg ? loadBizRefs(supabase, card.id, year) : Promise.resolve([])),
-    timer.wrap("recount", spec ? recountStored(supabase, card, spec, year, stored, { lens, priorSections, reportId: report?.id ?? null }) : Promise.resolve(brokenSpec ? recountFailed(stored, brokenSpec) : null)),
-    timer.wrap("image", spec ? loadImagePending(supabase, [{ table: "card_materials", ids: srcIds("card") }, { table: "report_materials", ids: srcIds("report") }]) : Promise.resolve([])),
-  ]);
+  // 칠할 없는 숫자 = 저장값 ∪ 다시 센 값(load.ts — 초안 행이 오면 시작해 재료 조회와 겹침, 여기 recount·image 시간은 재료 조회 뒤 남은 기다림), 저장값에 없던 숫자가 있으면 경고의 없는 숫자 줄을 바꿔 알림
+  const [bizRows, recount, imageFiles] = await Promise.all([bizP, timer.wrap("recount", recountP), timer.wrap("image", imageP)]);
   const biz = bizChoicesOf(bizRows, { spec, cardText: mg ? cardOutline(card.data as Record<string, unknown>) : "", unitId: card.eval_unit_id, linkIndex: mg ? mgLinkIndex() : [] });
   const bizStale = bizStaleLabel(bizStaleOf(spec, bizRows));
   // 집필 뒤 첨부가 바뀜(지워진 근거 파일·초안 뒤 올린 파일 — 참고 등급 칩, 두 트랙 같은 부품)

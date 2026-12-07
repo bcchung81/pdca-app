@@ -202,7 +202,7 @@ export default async function EvalsPage({ searchParams }: { searchParams: Promis
                 <tr key={r.u.id} className={r.u.id === open?.id ? T.rowOn : T.row}>
                   <td className={`${T.td} font-mono text-xs text-muted-2 ${T.stickTd}`}>{r.u.officialNo ?? r.u.id}</td>
                   <td className={T.td}>
-                    <Link href={withReturn(`/evals/${encodeURIComponent(r.u.id)}`, here)} title="눌러서 지표 초안 열기" className="flex min-w-0 items-center gap-1.5 no-underline hover:underline">
+                    <Link prefetch={false} href={withReturn(`/evals/${encodeURIComponent(r.u.id)}`, here)} title="눌러서 지표 초안 열기" className="flex min-w-0 items-center gap-1.5 no-underline hover:underline">
                       <span className="truncate font-semibold text-navy">{r.u.name}</span>
                       {r.priority && <Tag tone="warn" title="우선 작성 지표">우선</Tag>}
                       {r.u.itemMode === "project" && <Tag title="평가내용 하나가 사업 한 건">평가내용=사업</Tag>}
@@ -219,7 +219,7 @@ export default async function EvalsPage({ searchParams }: { searchParams: Promis
                     </Suspense>
                   </td>
                   <td className={`${T.td} font-mono text-ui`}>
-                    <Link href={matchBase(r.u.id)} scroll={false} title="눌러서 과제 매칭 열기" className="text-link no-underline hover:underline">
+                    <Link prefetch={false} href={matchBase(r.u.id)} scroll={false} title="눌러서 과제 매칭 열기" className="text-link no-underline hover:underline">
                       {r.matched}건
                     </Link>
                   </td>

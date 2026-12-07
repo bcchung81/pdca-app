@@ -10,6 +10,7 @@ import { after } from "next/server";
 import { unitMode, unitModePattern } from "../evals/subject.ts";
 import { createJobClient } from "../supabase/job-client.ts";
 import { runJob } from "./job-run.ts";
+import { withPhaseScope } from "./phase-scope.ts";
 import { JOB_KINDS, type JobKind, type JobOutcome, type JobRow, busyJobMessage } from "./jobs.ts";
 import { AI_LIMITS, type AiRequestStart, startAiRequest, startAiRequests } from "./request-log.ts";
 
@@ -78,7 +79,8 @@ export async function startAiJob(o: { userId: string; kind: JobKind; mode?: stri
 export function launchAiJob(s: AiJobStart, work: () => Promise<JobOutcome>): void {
   const feature = JOB_KINDS[s.kind].feature;
   after(() =>
-    runJob(work, {
+    // 작업 범위: API 스트림이 답을 쓰기 시작하면 이 작업 행에 단계 writing(lib/ai/phase-scope.ts)
+    runJob(() => withPhaseScope({ db: s.db, id: s.requestId, feature }, work), {
       save: async (result) => {
         const { error } = await s.db.from("ai_results").insert({ request_id: s.requestId, user_id: s.userId, card_id: s.cardId, feature, result });
         return error ? error.message : null;

@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 import { AI_PHASES, isAiPhase, markAiPhase } from "./request-phase.ts";
 import { saveFirstThenFill } from "../reports/mg-fill.ts";
 
-const MIGRATION = join(dirname(fileURLToPath(import.meta.url)), "../../supabase/migrations/20261125120000_ai_request_phase.sql");
+// 허용값은 마지막으로 바꾼 마이그레이션(20261208110000 — writing 추가)과 대조
+const MIGRATION = join(dirname(fileURLToPath(import.meta.url)), "../../supabase/migrations/20261208110000_ai_request_phase_writing.sql");
 
 /** 초안 행 하나 + rpc 기록(saveDraftRow의 updated_at 조건 update·insert만 흉내) */
 function fakeDb(initial: Record<string, any> | null, rpc: (fn: string, a: any) => Promise<{ data: unknown; error: { message: string } | null }> = async () => ({ data: true, error: null })) {
@@ -59,10 +60,14 @@ const key = { cardId: "c-1", year: 2026 };
 
 test("단계 허용값: AI_PHASES = DB check(ai_requests_phase_check)·rpc 허용값, 모르는 값은 isAiPhase가 거름", () => {
   const sql = readFileSync(MIGRATION, "utf8");
-  const check = /ai_requests_phase_check check \(([^;]*)\);/.exec(sql)?.[1] ?? "";
+  // 되돌리기 주석에도 옛 check가 적혀 있어 마지막(실제 적용) 것을 봄
+  const check = [...sql.matchAll(/ai_requests_phase_check check \(([^;]*)\);/g)].at(-1)?.[1] ?? "";
   assert.deepEqual([...check.matchAll(/'([^']+)'/g)].map((m) => m[1]), [...AI_PHASES], "표 check");
-  assert.match(sql, /p_phase <> 'first_saved'/, "rpc 허용값");
+  const allowed = /p_phase not in \(([^)]*)\)/.exec(sql)?.[1] ?? "";
+  assert.deepEqual([...allowed.matchAll(/'([^']+)'/g)].map((m) => m[1]), [...AI_PHASES], "rpc 허용값");
+  assert.match(sql, /and \(p_phase = 'first_saved' or phase is null\)/, "writing은 first_saved를 덮지 않음");
   assert.equal(isAiPhase("first_saved"), true);
+  assert.equal(isAiPhase("writing"), true);
   for (const v of ["fixing", "", null, undefined, 1]) assert.equal(isAiPhase(v), false, String(v));
 });
 

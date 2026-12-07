@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { AI_LIMITS } from "./request-log.ts";
-import { JOB_KINDS, JOB_STALE_MSG, type JobRow, busyJobMessage, elapsedLabel, finishedSince, firstSavedRunning, jobHref, jobNotice, jobOfKey, jobState, jobTitle, parseIds, shouldPoll, toAiJob } from "./jobs.ts";
+import { JOB_KINDS, JOB_POLL_HIDDEN_MS, JOB_POLL_HIDDEN_WAIT_MS, JOB_POLL_MS, JOB_STALE_MSG, type JobRow, busyJobMessage, elapsedLabel, finishedSince, firstSavedRunning, jobHref, jobNotice, jobOfKey, jobState, jobTitle, parseIds, pollDelay, shouldPoll, toAiJob } from "./jobs.ts";
 
 const NOW = Date.parse("2026-11-06T10:00:00Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -30,6 +30,8 @@ test("toAiJob: 작업 종류가 없거나 모르는 행은 null, 카드는 uid·
 test("작업 단계(2026-11-25 ⑤ — ai_requests.phase): 아는 값(first_saved)만 실어 보내고 모르는 값·빈 값·칸 없음은 버림, 「1차 저장 뒤 고치는 중」은 경평 초안 작업이 진행 중일 때만", () => {
   const plan = (o: Partial<JobRow> = {}) => row({ job: "plan", feature: "report_section", ...o });
   assert.equal(toAiJob(plan({ phase: "first_saved" }), NOW)!.phase, "first_saved");
+  assert.equal(toAiJob(plan({ phase: "writing" }), NOW)!.phase, "writing", "답 쓰기 시작(2026-12-08 A3)");
+  assert.equal(firstSavedRunning(toAiJob(plan({ phase: "writing" }), NOW)!), false, "writing은 1차 저장이 아님");
   for (const phase of ["fixing", "", null, undefined]) assert.equal("phase" in toAiJob(plan({ phase }), NOW)!, false, String(phase));
   assert.equal(firstSavedRunning(toAiJob(plan({ phase: "first_saved" }), NOW)!), true, "진행 중 + 1차 저장됨");
   assert.equal(firstSavedRunning(toAiJob(plan({ status: "ok", phase: "first_saved" }), NOW)!), true, "경영관리: 1차 호출을 ok로 끝맺었어도 결과 전이면 진행 중");
@@ -73,6 +75,14 @@ test("shouldPoll: 창이 보이면 진행 중 작업이 있거나 시작한 작�
   assert.equal(shouldPoll([done], [3], true), true, "막 시작해 아직 목록에 없음");
   assert.equal(shouldPoll([done], [2], true), false);
   assert.equal(shouldPoll([], [], true), false, "아무 작업 없으면 읽지 않음");
+});
+
+test("pollDelay(2026-12-08 A2): 보이는 창은 늘 JOB_POLL_MS, 숨은 창은 끝을 기다려 다음 일을 잇는 쪽(waitAiJob)이 있으면 10초 · 없으면 예전 30초", () => {
+  assert.equal(pollDelay(true, false), JOB_POLL_MS);
+  assert.equal(pollDelay(true, true), JOB_POLL_MS, "보이는 창은 기다림과 무관");
+  assert.equal(pollDelay(false, true), JOB_POLL_HIDDEN_WAIT_MS);
+  assert.equal(pollDelay(false, false), JOB_POLL_HIDDEN_MS, "기다리는 쪽 없음 → 지금처럼");
+  assert.deepEqual([JOB_POLL_MS, JOB_POLL_HIDDEN_WAIT_MS, JOB_POLL_HIDDEN_MS], [4_000, 10_000, 30_000]);
 });
 
 test("finishedSince: 전에 진행 중으로 본 것 중 지금 끝난 것만(처음 보는 끝난 작업은 알리지 않음)", () => {

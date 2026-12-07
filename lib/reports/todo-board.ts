@@ -5,7 +5,7 @@
 // 성과관리팀 「보고서 현황」과 부서 「경평 초안」 위쪽이 같은 모음을 씀(부서는 자기 팀 줄만 넘겨 받음).
 
 import { trackOfUnit } from "../tracks/index.ts";
-import { kpiGaps, needsIn, yearActuals } from "./actuals.ts";
+import { type YearActuals, kpiGaps, needsIn, yearActuals } from "./actuals.ts";
 import { needRequestsOf } from "./material-requests.ts";
 import { sectionText } from "./section.ts";
 import { type SubmitCard, cardSubmitRow } from "./submission.ts";
@@ -24,6 +24,8 @@ export interface TodoCard {
   teamId: number;
   /** 카드 원장 JSON(cards.data) — 계량 성과지표와 정량 성과 칸에서 올해 실적을 읽음 */
   data: unknown;
+  /** 화면이 같은 기준(today·트랙)으로 이미 읽은 올해 실적 — 있으면 다시 읽지 않음 */
+  actuals?: YearActuals;
   submit: SubmitCard;
 }
 
@@ -122,7 +124,7 @@ export function buildTodoBoard(input: TodoInput): TodoBoard {
     let kpiMissing = 0;
     const samples: string[] = [];
     for (const c of cs) {
-      const actuals = yearActuals(c.data, input.today, { wide: trackOfUnit(unitId) === "경영관리" });
+      const actuals = c.actuals ?? yearActuals(c.data, input.today, { wide: trackOfUnit(unitId) === "경영관리" });
       kpiTotal += actuals.kpi.length;
       kpiMissing += kpiGaps(actuals).length;
       if (!c.submit.included) continue; // 목차에서 뺀 과제는 초안·자리표시를 따지지 않음(제출 조건과 같음)

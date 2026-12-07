@@ -38,6 +38,7 @@ import { dataText } from "./envelope.ts";
 import { type DescribeInput, describeKindLabel } from "./describe.ts";
 import { type MatchResult, matchPrompt, matchShared } from "./match.ts";
 import { streamClock } from "./stream-timing.ts";
+import { writingSignal } from "./phase-scope.ts";
 import { API_TOTAL_MS, apiErrorKind, apiErrorMessage, deadlinePassed, remainingMs, shouldRetryApi, switchesKey } from "./api-errors.ts";
 import { canFixAgain, continueAfterFirst, draftScore, fixDeadlineMs, shouldFix } from "./fix-policy.ts";
 import { type AiFeature, type Effort, FEATURE_MAX_TOKENS, outlineEffortOverride, specForFeature } from "./models.ts";
@@ -156,6 +157,8 @@ async function structuredApi<T extends z.ZodType>(opts: {
   const startedAt = Date.now();
   // 첫 응답·첫 글 시각(시도마다 다시 시작 — 성공한 시도 기준)
   const clock = streamClock(Date.now);
+  // 첫 글 블록이 시작되면 작업 단계 writing(작업 안의 같은 기능 호출일 때만 — lib/ai/phase-scope.ts)
+  const writing = writingSignal(opts.feature);
   let response: Awaited<ReturnType<ReturnType<Anthropic["messages"]["stream"]>["finalMessage"]>> | undefined;
   for (let k = 0; !response; k++) {
     const key = keys[k];
@@ -169,7 +172,10 @@ async function structuredApi<T extends z.ZodType>(opts: {
         clock.start();
         response = await client.messages
           .stream(params, { signal: AbortSignal.timeout(remainingMs(startedAt, Date.now())) })
-          .on("streamEvent", (event) => clock.event(event))
+          .on("streamEvent", (event) => {
+            clock.event(event);
+            if (writing && event.type === "content_block_start" && event.content_block.type === "text") writing();
+          })
           .finalMessage();
         exhaustedKeys.delete(key);
         break;

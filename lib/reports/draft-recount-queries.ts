@@ -9,7 +9,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { loadCardBundle } from "../ai/context.ts";
+import { loadMethodChunks } from "../ai/context.ts";
 import { readImageChecks } from "../ai/image-reads.ts";
 import { withImageChecks } from "../ai/material-text.ts";
 import { runPool } from "../ai/pool.ts";
@@ -19,11 +19,13 @@ import { readCardLedgers, readKindSettingsRow, readUnitSettingsRow } from "../ev
 import { scopeOfRow, unitIdFor } from "../evals/scope.ts";
 import { type KindSettingsDbRow, type KindSettingsView, type UnitSettingsDbRow, type UnitSettingsView, toKindView, toUnitView } from "../evals/settings.ts";
 import { isoDay } from "../format.ts";
-import { relevantRefs } from "../knowledge/bundle.ts";
+import { buildBundle, relevantRefs } from "../knowledge/bundle.ts";
+import type { KnowledgeRef } from "../ai/writer.ts";
+import { loadScopeKeys } from "../prep/scope-queries.ts";
 import { yearActuals } from "./actuals.ts";
 import { type RecountView, evSourceIds, recountDraft, recountFailed, specIssue } from "./draft-recount.ts";
 import { specSources } from "./draft-sources.ts";
-import { loadLens } from "./lens-queries.ts";
+import { type LensPre, type LensScope, type LensShared, loadLens, loadLensScopes, loadLensShared, trackChunks } from "./lens-queries.ts";
 import type { LensRef } from "./lens.ts";
 import { fileRelation } from "./material-match.ts";
 import { bizMaterials } from "./mg-biz.ts";
@@ -42,11 +44,17 @@ export interface RecountCard {
   data: unknown;
 }
 
-/** 화면이 이미 읽은 값(같은 것을 다시 읽지 않음) — reportId는 이 카드가 속한 부서 보고서(없으면 null, 안 주면 여기서 찾음) */
+/**
+ * 화면이 이미 읽은 값(같은 것을 다시 읽지 않음) — reportId는 이 카드가 속한 부서 보고서(없으면 null, 안 주면 여기서 찾음).
+ * 약속(Promise)으로 주면 다른 읽기와 겹쳐 기다림(과제별 초안 화면이 평가 관점·전년 절을 다 읽기 전에 다시 세기를 시작 — 2026-12-08 속도 2단계).
+ * lensPre = lens를 안 줄 때 loadLens에 넘길 평가단위 공통 근거·대응표 키, linked = 이 과제 대응표 키(auto·confirmed, 유형 무관 — loadScopeKeys와 같은 값)
+ */
 export interface RecountPre {
-  lens?: LensRef[];
-  priorSections?: PriorSection[];
-  reportId?: number | null;
+  lens?: LensRef[] | Promise<LensRef[]>;
+  lensPre?: LensPre;
+  linked?: string[] | Promise<string[]>;
+  priorSections?: PriorSection[] | Promise<PriorSection[]>;
+  reportId?: number | null | Promise<number | null>;
   /** 경영관리: 그 지표 2025 보고서 숫자 근거(loadMgNumberEvidence — 같은 지표 과제 여럿을 셀 때 한 번만 읽음) */
   mgNumbers?: string;
 }
@@ -71,7 +79,7 @@ async function loadFiles(supabase: SupabaseClient, card: RecountCard, year: numb
   let reportRows: TextRow[] = [];
   let confirmed = new Set<string>();
   if (ids.report.length) {
-    const reportId = pre.reportId !== undefined ? pre.reportId : ((await supabase.from("reports").select("id").eq("eval_unit_id", card.eval_unit_id).eq("team_id", card.team_id).eq("year", year).maybeSingle()).data?.id ?? null);
+    const reportId = pre.reportId !== undefined ? await pre.reportId : ((await supabase.from("reports").select("id").eq("eval_unit_id", card.eval_unit_id).eq("team_id", card.team_id).eq("year", year).maybeSingle()).data?.id ?? null);
     if (reportId != null) {
       const [{ data: rows }, { data: links }] = await Promise.all([
         supabase.from("report_materials").select("id, file_name, parsed_text, parse_status, image_reads").eq("report_id", reportId).in("id", ids.report),
@@ -92,6 +100,19 @@ async function loadBizTexts(supabase: SupabaseClient, cardId: string, year: numb
   return out;
 }
 
+/**
+ * 이 과제에 연결된 공통 지식 조각(숫자 근거) — 만들 때(prepareDraft)의 relevantRefs(loadCardBundle(…, "report"))와 같은 값:
+ * relevantRefs는 층(buildBundle)에 든 조각 중 대응표 키만 고르고, 선별 방식(applySelection)도 선별 전 층·같은 키를 써서 선별 결과·과제 목록 행(task_map)·
+ * 외부 컨설팅 의견(층에 안 듦 — layerOf)은 값에 영향이 없어 읽지 않음. 대응표 키가 없으면 빈 목록이라 조각도 안 읽음(2026-12-08 속도 2단계)
+ */
+async function linkedRefs(supabase: SupabaseClient, ref: { id: string; evalUnitId: string; data: unknown }, linked: string[]): Promise<KnowledgeRef[]> {
+  if (!linked.length) return [];
+  const [chunks, method] = await Promise.all([trackChunks(supabase, ref.evalUnitId), loadMethodChunks(supabase)]);
+  // 트랙 조각 + 그 트랙 조각에 없는 작성 방법론 조각(loadCardBundle의 withMethod와 같음)
+  const have = new Set(chunks.map((c) => c.chunk_key));
+  return relevantRefs(buildBundle([...chunks, ...method.filter((c) => !have.has(c.chunk_key))], ref as Parameters<typeof buildBundle>[1], linked, null, "report"));
+}
+
 /** 저장된 초안 하나의 숫자 근거 글(known)과 그 초안의 첨부(files — 지금 연결 상태·그림 설명 판정) — draft-recount.ts recountDraft에 넘김 */
 export async function loadDraftKnown(supabase: SupabaseClient, card: RecountCard, spec: ReportSectionSpec, year: number, pre: RecountPre = {}): Promise<{ known: string; files: ReportFile[] }> {
   const src = specSources(spec.sources, spec.priorKeys);
@@ -99,10 +120,10 @@ export async function loadDraftKnown(supabase: SupabaseClient, card: RecountCard
   const mg = isMgmtCard(card.data);
   const bizIds = mg ? [...new Set(src.biz ?? [])] : [];
   const ref = { id: card.id, evalUnitId: card.eval_unit_id, data: card.data };
-  const [files, lens, kb, priorSections, mgNumbers, bizRefs] = await Promise.all([
+  const [files, lens, refs, priorSections, mgNumbers, bizRefs] = await Promise.all([
     loadFiles(supabase, card, year, ids, pre),
-    pre.lens ?? loadLens(supabase, ref),
-    loadCardBundle(supabase, ref, "report"),
+    pre.lens ?? loadLens(supabase, ref, pre.lensPre),
+    Promise.resolve(pre.linked ?? loadScopeKeys(supabase, card.id)).then((linked) => linkedRefs(supabase, ref, linked)),
     mg ? Promise.resolve([] as PriorSection[]) : (pre.priorSections ?? loadPriorSections(supabase as Parameters<typeof loadPriorSections>[0], card.eval_unit_id)),
     mg ? (pre.mgNumbers ?? loadMgNumberEvidence(supabase, card.eval_unit_id)) : Promise.resolve(""),
     bizIds.length ? loadBizTexts(supabase, card.id, year, bizIds) : Promise.resolve([] as BizRefText[]),
@@ -113,7 +134,7 @@ export async function loadDraftKnown(supabase: SupabaseClient, card: RecountCard
     .flatMap((key) => priorSections.filter((s) => s.key === key).slice(0, 1))
     .map((section) => ({ section, score: 0 }));
   const actuals = yearActuals(card.data, isoDay(), mg ? { wide: true } : {});
-  const ev = draftEvidence(files, prior, lens, actuals, relevantRefs(kb));
+  const ev = draftEvidence(files, prior, lens, actuals, refs);
   if (!mg) return { known: ev.known, files };
   const biz = bizRefs.length ? bizMaterials(bizRefs) : null;
   return { known: [ev.known, mgNumbers, ...(biz ? [biz.known] : [])].join("\n"), files: [...files, ...(biz?.docs ?? [])] };
@@ -211,15 +232,20 @@ export async function recountLayoutItems(supabase: SupabaseClient, unit: string,
   if (!drafted.length) return out;
   const mg = unit.startsWith("MG-");
   // 미리 읽기가 실패하면 null — 모든 장이 「근거 자료를 읽지 못함」(막힘)
-  let pre: { cardOf: Map<string, { team_id: number | string | null; data: unknown }>; reportOf: Map<string, number>; priorSections: PriorSection[]; mgNumbers?: string } | null;
+  // 평가 관점의 평가단위 공통 근거(평가 기준·집행 의견·유관기관 사례 등)와 과제별 대응표 키도 한 번씩(2026-12-08 속도 2단계 — 예전에는 과제마다 다시 읽음)
+  let pre: { cardOf: Map<string, { team_id: number | string | null; data: unknown }>; reportOf: Map<string, number>; priorSections: PriorSection[]; mgNumbers?: string; shared: LensShared; scopes: Map<string, LensScope> } | null;
   try {
-    const [{ data: cards }, { data: reports }, priorSections, mgNumbers] = await Promise.all([
+    const [{ data: cards }, { data: reports }, priorSections, mgNumbers, shared, scopes] = await Promise.all([
       supabase.from("cards").select("id, team_id, data").in("id", drafted.map((it) => it.cardId)),
       supabase.from("reports").select("id, team_id").eq("eval_unit_id", unit).eq("year", year),
       mg ? Promise.resolve([] as PriorSection[]) : loadPriorSections(supabase as Parameters<typeof loadPriorSections>[0], unit),
       mg ? loadMgNumberEvidence(supabase, unit) : Promise.resolve(undefined),
+      loadLensShared(supabase, unit),
+      loadLensScopes(supabase, drafted.map((it) => it.cardId)),
     ]);
     pre = {
+      shared,
+      scopes,
       cardOf: new Map(((cards ?? []) as Array<{ id: string; team_id: number | string | null; data: unknown }>).map((c) => [String(c.id), c])),
       reportOf: new Map(((reports ?? []) as Array<{ id: number; team_id: number | string | null }>).map((r) => [String(r.team_id), Number(r.id)])),
       priorSections,
@@ -238,7 +264,14 @@ export async function recountLayoutItems(supabase: SupabaseClient, unit: string,
       const row = pre.cardOf.get(it.cardId);
       if (!row) return recountFailed(stored, "카드 글을 읽지 못함");
       const card: RecountCard = { id: it.cardId, eval_unit_id: unit, team_id: row.team_id, data: row.data };
-      return recountStored(supabase, card, it.spec!, year, stored, { priorSections: pre.priorSections, reportId: pre.reportOf.get(String(row.team_id)) ?? null, ...(pre.mgNumbers !== undefined ? { mgNumbers: pre.mgNumbers } : {}) });
+      const scope = pre.scopes.get(it.cardId) ?? { all: [], lens: [] };
+      return recountStored(supabase, card, it.spec!, year, stored, {
+        priorSections: pre.priorSections,
+        reportId: pre.reportOf.get(String(row.team_id)) ?? null,
+        lensPre: { shared: pre.shared, scope },
+        linked: scope.all,
+        ...(pre.mgNumbers !== undefined ? { mgNumbers: pre.mgNumbers } : {}),
+      });
     },
     { onError: (e, i) => console.error("recountLayoutItems", drafted[i]?.cardId, e) },
   );

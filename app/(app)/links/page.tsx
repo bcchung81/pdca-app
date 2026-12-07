@@ -188,7 +188,7 @@ export default async function LinksPage({ searchParams }: PageProps<"/links">) {
         />
         <div className="flex flex-wrap gap-1.5 max-md:hidden">
           {filterTabs(tab === "tasks" ? "확정 전" : "확정·제외 전").map((f) => (
-            <Link key={f.label} href={f.href} className={`rounded-full border px-2.5 py-0.5 text-xs no-underline ${f.on ? "border-navy bg-navy text-white" : "border-field-line bg-paper text-muted-2 hover:border-navy"}`}>
+            <Link prefetch={false} key={f.label} href={f.href} className={`rounded-full border px-2.5 py-0.5 text-xs no-underline ${f.on ? "border-navy bg-navy text-white" : "border-field-line bg-paper text-muted-2 hover:border-navy"}`}>
               {f.label}
             </Link>
           ))}
@@ -229,7 +229,7 @@ export default async function LinksPage({ searchParams }: PageProps<"/links">) {
                         <td className={`${T.td} font-mono text-ui text-navy`}>{card?.taskNo ?? "—"}</td>
                         <td className={`${T.td} truncate`}>
                           {card ? (
-                            <Link href={href({ peek: card.uid })} scroll={false} className="block truncate font-semibold text-navy no-underline hover:underline" title={card.title}>
+                            <Link prefetch={false} href={href({ peek: card.uid })} scroll={false} className="block truncate font-semibold text-navy no-underline hover:underline" title={card.title}>
                               {card.title}
                             </Link>
                           ) : (
@@ -286,7 +286,7 @@ export default async function LinksPage({ searchParams }: PageProps<"/links">) {
                         <td className={`${T.td} font-mono text-ui text-navy`}>{card?.taskNo ?? "—"}</td>
                         <td className={`${T.td} truncate`}>
                           {card ? (
-                            <Link href={href({ peek: card.uid })} scroll={false} className="block truncate font-semibold text-navy no-underline hover:underline" title={card.title}>
+                            <Link prefetch={false} href={href({ peek: card.uid })} scroll={false} className="block truncate font-semibold text-navy no-underline hover:underline" title={card.title}>
                               {card.title}
                             </Link>
                           ) : (

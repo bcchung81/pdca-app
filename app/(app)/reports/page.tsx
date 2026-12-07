@@ -10,6 +10,7 @@ import { currentPeriod } from "../../../lib/cards/view.ts";
 import { fmtDate, isoDay } from "../../../lib/format.ts";
 import { withReturn } from "../../../lib/nav/return-to.ts";
 import { kpiGaps, yearActuals } from "../../../lib/reports/actuals.ts";
+import { CARD_PART_COLS, cardParts } from "../../../lib/reports/card-slim.ts";
 import { crossCardDuplicates } from "../../../lib/reports/cross-card.ts";
 import { orphanFindings } from "../../../lib/reports/finding-orphans.ts";
 import { REPORT_STATUS_LABEL, type ReportStatus } from "../../../lib/reports/model.ts";
@@ -40,10 +41,10 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
   const status = STATUSES.includes(one(sp.status) as ReportStatus) ? (one(sp.status) as ReportStatus) : null;
   const year = Number(currentPeriod().slice(0, 4));
   const supabase = await createClient();
-  const [allReports, { data: units }, { data: cards }, { data: teams }, submitCards, unitParts, evaluator25] = await Promise.all([
+  const [allReports, { data: units }, { data: cardRows }, { data: teams }, submitCards, unitParts, evaluator25] = await Promise.all([
     listReports(supabase, year),
     supabase.from("eval_units").select("id, name, card_group, lead_team_id").eq("track", track).order("sort").order("id"),
-    supabase.from("cards").select("id, uid, eval_unit_id, team_id, task_no, data, unit:eval_units!inner(track)").eq("status", "active").eq("unit.track", track),
+    supabase.from("cards").select(`id, uid, eval_unit_id, team_id, task_no, ${CARD_PART_COLS}, unit:eval_units!inner(track)`).eq("status", "active").eq("unit.track", track),
     supabase.from("teams").select("id, name").order("name"),
     loadSubmitCards(supabase, year, { track }),
     // 카드 밖 부분은 경영관리 지표에만 있음(주요사업은 부분 키 허용 목록이 비어 있어 빈 목록)
@@ -51,14 +52,20 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
     // 소관 카드 없는 '25 지적(경영관리) — 그 트랙 지표들의 평가위원 지적 원문을 한 번에
     mg ? supabase.from("knowledge_chunks").select("chunk_key, title, text, unit_type, meta").eq("unit_type", "evaluator_comment").like("chunk_key", "plan-2607/eval25/MG-%").order("seq") : Promise.resolve({ data: [] }),
   ]);
+  // 원장은 필요한 구역만(card-slim), 올해 실적은 카드마다 한 번 읽어 모음·표가 같이 씀
+  const today = isoDay();
+  const cards = ((cardRows ?? []) as unknown as Array<{ id: string; uid: string; eval_unit_id: string; team_id: number | null; task_no: string }>).map((c) => {
+    const data = cardParts(c);
+    return { ...c, data, actuals: yearActuals(data, today, { wide: mg }) };
+  });
   const unitIds = new Set((units ?? []).map((u) => u.id as string));
   const reports = allReports.filter((r) => unitIds.has(r.evalUnitId));
   const ids = reports.map((r) => r.id);
   const [materials, open] = await Promise.all([materialCounts(supabase, ids), openCommentCounts(supabase, ids)]);
   const count = (s: ReportStatus) => reports.filter((r) => r.status === s).length;
   const teamName = new Map((teams ?? []).map((t) => [t.id, t.name]));
-  const cardsOf = (unit: string, team: number) => (cards ?? []).filter((c) => c.eval_unit_id === unit && c.team_id === team);
-  const pairs = new Set((cards ?? []).filter((c) => c.team_id).map((c) => `${c.eval_unit_id}|${c.team_id}`));
+  const cardsOf = (unit: string, team: number) => cards.filter((c) => c.eval_unit_id === unit && c.team_id === team);
+  const pairs = new Set(cards.filter((c) => c.team_id).map((c) => `${c.eval_unit_id}|${c.team_id}`));
   const missingReports = [...pairs].filter((p) => !reports.some((r) => `${r.evalUnitId}|${r.teamId}` === p)).length;
   const filtered = status ? reports.filter((r) => r.status === status) : reports;
   const visibleUnits = (units ?? []).filter((u) => filtered.some((r) => r.evalUnitId === u.id));
@@ -67,16 +74,16 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
   const todo = buildTodoBoard({
     units: (units ?? []).map((u) => ({ id: u.id as string, name: u.name as string, cardGroup: (u.card_group as string | null) ?? null })),
     teams: (teams ?? []).map((t) => ({ id: t.id as number, name: t.name as string })),
-    cards: (cards ?? []).flatMap((c) => {
+    cards: cards.flatMap((c) => {
       const submit = submitById.get(c.id as string);
-      return submit && c.team_id ? [{ unitId: c.eval_unit_id as string, teamId: c.team_id as number, data: c.data, submit }] : [];
+      return submit && c.team_id ? [{ unitId: c.eval_unit_id as string, teamId: c.team_id as number, data: c.data, actuals: c.actuals, submit }] : [];
     }),
-    today: isoDay(),
+    today,
     reports: reports.map((r) => ({ id: r.id, unitId: r.evalUnitId, teamId: r.teamId })),
     parts: unitParts,
   });
   // 카드 간 점검(참고) — 이미 읽은 카드로 계산, 지적 원문만 더 읽음
-  const taskCards = (cards ?? []).map((c) => ({ id: c.id as string, unitId: c.eval_unit_id as string, taskNo: String(c.task_no ?? ""), status: "active", data: c.data }));
+  const taskCards = cards.map((c) => ({ id: c.id as string, unitId: c.eval_unit_id as string, taskNo: String(c.task_no ?? ""), status: "active", data: c.data }));
   const duplicates = crossCardDuplicates(taskCards.map((c) => ({ id: c.id, taskNo: c.taskNo, status: c.status, data: c.data })));
   const eval25ByUnit = new Map<string, UnitChunk[]>();
   for (const ch of (evaluator25.data ?? []) as UnitChunk[]) {
@@ -84,7 +91,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
     if (u) eval25ByUnit.set(u, [...(eval25ByUnit.get(u) ?? []), ch]);
   }
   const orphans = [...eval25ByUnit].flatMap(([u, chunks]) => orphanFindings(u, originalFindings(chunks), taskCards.filter((c) => c.unitId === u)));
-  const uidOf = new Map((cards ?? []).map((c) => [c.id as string, c.uid as string]));
+  const uidOf = new Map(cards.map((c) => [c.id as string, c.uid as string]));
   const unitNameOf = new Map((units ?? []).map((u) => [u.id as string, u.name as string]));
   // 검토 화면으로 가는 링크가 돌아올 이 목록 주소(상태 필터 포함)
   const selfHref = status ? `/reports?status=${status}` : "/reports";
@@ -131,7 +138,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
           ) : (
             visibleUnits.map((u) => {
               const list = filtered.filter((r) => r.evalUnitId === u.id);
-              const unitTeams = [...new Set((cards ?? []).filter((c) => c.eval_unit_id === u.id && c.team_id).map((c) => c.team_id as number))].map((id) => ({ id, name: teamName.get(id) ?? String(id) }));
+              const unitTeams = [...new Set(cards.filter((c) => c.eval_unit_id === u.id && c.team_id).map((c) => c.team_id as number))].map((id) => ({ id, name: teamName.get(id) ?? String(id) }));
               return (
                 <Panel
                   key={u.id}
@@ -166,7 +173,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
                         {list.map((r) => {
                           const cs = cardsOf(r.evalUnitId, r.teamId);
                           // 원장 기준: 지표 수 − 원장에 올해 실적(정량 성과 칸·예상 칸)이 없는 수
-                          const actuals = cs.map((c) => yearActuals(c.data, isoDay(), { wide: mg }));
+                          const actuals = cs.map((c) => c.actuals);
                           const kpiTotal = actuals.reduce((n, a) => n + a.kpi.length, 0);
                           const kpiDone = kpiTotal - actuals.reduce((n, a) => n + kpiGaps(a).length, 0);
                           const ready = submitReadiness(submitCards.get(submitKey(r.evalUnitId, r.teamId)) ?? []);

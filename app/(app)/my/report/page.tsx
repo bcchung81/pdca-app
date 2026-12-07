@@ -17,6 +17,7 @@ import { FIT_RANGE_TEXT, fitVerdict } from "../../../../lib/reports/fit.ts";
 import { buildMaterialRequests } from "../../../../lib/reports/material-requests.ts";
 import { type HubSteps, hubSteps } from "../../../../lib/reports/hub-steps.ts";
 import { kpiGaps, yearActuals } from "../../../../lib/reports/actuals.ts";
+import { CARD_PART_COLS, cardParts } from "../../../../lib/reports/card-slim.ts";
 import { REPORT_STATUS_LABEL } from "../../../../lib/reports/model.ts";
 import { outlineName } from "../../../../lib/reports/outline.ts";
 import { listMaterials, listReports, loadSubmitCards, loadTeamSubmitCards, openCommentCounts, submitKey } from "../../../../lib/reports/queries.ts";
@@ -25,7 +26,6 @@ import { buildTodoBoard } from "../../../../lib/reports/todo-board.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { getCardTrack, getTrack } from "../../../../lib/tracks/current.ts";
 import { CardTrackOnly } from "../../../../components/shell/track-gate";
-import { trackOfUnit } from "../../../../lib/tracks/index.ts";
 import { loadImagePending } from "../../materials/image-pending-load.ts";
 
 export const metadata: Metadata = { title: "경평 초안 · 경평AI비서" };
@@ -176,14 +176,13 @@ interface OutlineCtxRow {
   mine: boolean;
 }
 
-/** 이 화면이 읽는 활성 카드(select 열 그대로 — data는 카드 원장 JSON, 올해 실적을 읽음) */
+/** 이 화면이 읽는 활성 카드(select 열 — 원장은 CARD_PART_COLS 구역만) */
 interface HubCardRow {
   id: string;
   uid: string;
   eval_unit_id: string;
   task_no: string;
   title: string;
-  data: unknown;
 }
 
 /** 사업(경영관리는 지표) 목차에서 내 자리(rpc report_outline_context — 같은 평가단위 목차 줄만, 다른 부서 과제는 과제번호·과제명·부서·쪽만) */
@@ -252,7 +251,8 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
   const { data: units } = await supabase.from("eval_units").select("id, name, card_group").eq("track", track).order("sort").order("id");
   const unitIds = new Set((units ?? []).map((u) => u.id as string));
   const reports = scope.team ? (await listReports(supabase, year, scope.team.id)).filter((r) => unitIds.has(r.evalUnitId)) : [];
-  const [materials, cardMap, openComments, { data: cards }] = await Promise.all([
+  // 목차·확정 판정 rpc는 보고서 목록만 있으면 되므로 같은 묶음에서
+  const [materials, cardMap, openComments, { data: cardRows }, outlineData, teamData] = await Promise.all([
     listMaterials(
       supabase,
       reports.map((r) => r.id),
@@ -262,23 +262,24 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
       supabase,
       reports.map((r) => r.id),
     ),
-    scope.team ? supabase.from("cards").select("id, eval_unit_id, task_no, title, uid, data").eq("team_id", scope.team.id).eq("status", "active").order("task_no") : Promise.resolve({ data: [] as HubCardRow[] }),
+    scope.team ? supabase.from("cards").select(`id, eval_unit_id, task_no, title, uid, ${CARD_PART_COLS}, unit:eval_units!inner(track)`).eq("team_id", scope.team.id).eq("status", "active").eq("unit.track", track).order("task_no") : Promise.resolve({ data: [] }),
+    Promise.all(reports.map((r) => supabase.rpc("report_outline_context", { p_eval_unit: r.evalUnitId, p_year: year }))),
+    // 확정 판정 재료(rpc) — 보고서마다 그 평가단위 × 팀 과제 전부(지정 안 된 동료 과제 포함, 2026-11-03 §5-1). 실패하면 자기 과제로(서버 확정 검사가 다시 막음)
+    Promise.all(reports.map(async (r) => [r.id, await loadTeamSubmitCards(supabase, r.id)] as const)),
   ]);
+  // 원장 구역에서 올해 실적을 카드마다 한 번 — 「입력할 것」 모음과 근거 넣기가 같이 씀(트랙 = 보고서 평가단위의 트랙)
+  const today = isoDay();
+  const cards = ((cardRows ?? []) as unknown as HubCardRow[]).map((c) => {
+    const data = cardParts(c);
+    return { ...c, data, actuals: yearActuals(data, today, { wide: track === "경영관리" }) };
+  });
   const teamQs = scope.preview && scope.team ? `team=${scope.team.id}&` : "";
   // 이 화면 주소(부서 화면 보기면 team 쿼리 포함) — 과제별 초안·카드로 가는 링크가 돌아올 곳
   const selfHref = scope.preview && scope.team ? `/my/report?team=${scope.team.id}` : "/my/report";
-  // 사업 목차에서 내 자리(rpc) — 준비된 보고서마다 그 사업의 목차 줄(같은 사업에 카드가 있으면 받음, RLS)
-  const outlineCtx = new Map<number, OutlineCtxRow[]>(
-    await Promise.all(
-      reports.map(async (r): Promise<readonly [number, OutlineCtxRow[]]> => {
-        const { data } = await supabase.rpc("report_outline_context", { p_eval_unit: r.evalUnitId, p_year: year });
-        // rpc의 mine은 로그인한 사람의 부서로 셈 — 성과관리팀·관리자가 부서 화면 보기(?team=)로 볼 때는 부서가 없어 늘 거짓이므로 보는 부서 이름으로도 맞춤
-        return [r.id, ((data ?? []) as OutlineCtxRow[]).map((x) => ({ ...x, mine: x.mine || (scope.preview && x.team_name === scope.team?.name) }))] as const;
-      }),
-    ),
-  );
-  // 확정 판정 재료(rpc) — 보고서마다 그 평가단위 × 팀 과제 전부(지정 안 된 동료 과제 포함, 2026-11-03 §5-1). 실패하면 자기 과제로(서버 확정 검사가 다시 막음)
-  const teamCards = new Map(await Promise.all(reports.map(async (r) => [r.id, await loadTeamSubmitCards(supabase, r.id)] as const)));
+  // 사업 목차에서 내 자리(rpc) — 준비된 보고서마다 그 사업의 목차 줄(같은 사업에 카드가 있으면 받음, RLS).
+  // rpc의 mine은 로그인한 사람의 부서로 셈 — 성과관리팀·관리자가 부서 화면 보기(?team=)로 볼 때는 부서가 없어 늘 거짓이므로 보는 부서 이름으로도 맞춤
+  const outlineCtx = new Map<number, OutlineCtxRow[]>(reports.map((r, i) => [r.id, ((outlineData[i].data ?? []) as OutlineCtxRow[]).map((x) => ({ ...x, mine: x.mine || (scope.preview && x.team_name === scope.team?.name) }))]));
+  const teamCards = new Map(teamData);
   // 보고서가 아직 준비되지 않은 사업(과제는 있지만 reports 행이 없음) — 과제별 초안 표만
   const waiting = (units ?? [])
     .map((u) => ({ unit: u, cs: cardMap.get(submitKey(u.id, scope.team?.id ?? -1)) ?? [] }))
@@ -297,12 +298,12 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
     units: (units ?? []).map((u) => ({ id: u.id as string, name: u.name as string, cardGroup: (u.card_group as string | null) ?? null })),
     teams: scope.team ? [{ id: scope.team.id, name: scope.team.name }] : [],
     cards: scope.team
-      ? ((cards ?? []) as HubCardRow[]).flatMap((c) => {
+      ? cards.flatMap((c) => {
           const submit = submitById.get(c.id);
-          return submit ? [{ unitId: c.eval_unit_id, teamId: scope.team!.id, data: c.data, submit }] : [];
+          return submit ? [{ unitId: c.eval_unit_id, teamId: scope.team!.id, data: c.data, actuals: c.actuals, submit }] : [];
         })
       : [],
-    today: isoDay(),
+    today,
     reports: reports.map((r) => ({ id: r.id, unitId: r.evalUnitId, teamId: r.teamId })),
   });
 
@@ -359,10 +360,7 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
         const team = teamCards.get(r.id);
         const readiness = team ? submitReadiness(withTeamCards(team, cs)) : own;
         // 올해 실적은 카드 원장에서 읽음 — 원장에 없는 지표(지표 이름 · 과제번호·카드 링크)만 보여 줌
-        const wide = trackOfUnit(r.evalUnitId) === "경영관리";
-        const kpiGapRows = ((cards ?? []) as HubCardRow[])
-          .filter((c) => c.eval_unit_id === r.evalUnitId)
-          .map((c) => ({ c, a: yearActuals(c.data, isoDay(), { wide }) }));
+        const kpiGapRows = cards.filter((c) => c.eval_unit_id === r.evalUnitId).map((c) => ({ c, a: c.actuals }));
         const kpiTotal = kpiGapRows.reduce((n, x) => n + x.a.kpi.length, 0);
         const kpiGapList = kpiGapRows.flatMap(({ c, a }) => kpiGaps(a).map((k) => ({ name: k.name, taskNo: c.task_no, uid: c.uid })));
         const lead = r.leadTeamId === r.teamId;

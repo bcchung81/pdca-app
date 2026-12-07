@@ -269,7 +269,7 @@ test("카드 작성본 판 기록 표(card_version_edits — 20261127100000): �
   );
   assert.deepEqual(t.map((x) => [x.role, x.sel, x.ins, x.upd, x.del]), [["anon", false, false, false, false], ["authenticated", true, false, false, false]]);
   const policies = (await clientPolicies()).filter((p) => p.tbl === "card_version_edits").map((p) => `${p.name}:${p.cmd}:${p.qual}`);
-  assert.deepEqual(policies, ["card_version_edits_read:r:private.can_read_card(card_id)"], "읽기 정책 하나뿐(card_versions_read와 같은 판정)");
+  assert.deepEqual(policies, ["card_version_edits_read:r:(private.is_staff() OR (card_id = ANY (private.my_card_ids()::text[])))"], "읽기 정책 하나뿐(card_versions_read와 같은 판정 — 20261208100000 집합 꼴)");
   const seq = await rows<{ p: boolean }>("select has_sequence_privilege('authenticated', 'public.card_version_edits_id_seq', 'USAGE') or has_sequence_privilege('anon', 'public.card_version_edits_id_seq', 'USAGE') as p");
   assert.equal(seq[0].p, false, "시퀀스 권한 없음");
   const fn = await rows<{ definer: boolean; auth: boolean; anon: boolean }>(
@@ -661,6 +661,33 @@ test("정책 식(public·storage)의 행 독립 private 호출은 모두 (select
     // access_logs_read = (select private.is_admin()) — 행마다가 아니라 한 번(InitPlan)
     const plan = (await rows<{ "QUERY PLAN": string }>("explain (costs off) select * from public.access_logs")).map((r) => r["QUERY PLAN"]).join("\n");
     assert.match(plan, /InitPlan/, plan);
+  } finally {
+    await db.exec("reset role");
+  }
+});
+
+// ── 카드 판정은 집합으로(2026-12-08 속도 2단계 P1 — 20261208100000) ─────────────────────────────
+// 행 열을 받는 카드 판정 함수(can_read_card·can_write_card·can_read_consult·경로의 card_id_by_uid)를 정책에 쓰면 행마다 실행됨.
+// 정책은 (select private.is_staff()) OR 열 = ANY ((select private.my_card_ids())::text[]) 꼴로(옛 함수는 rpc·트리거용으로 남김). 같은 판정인지는 migrations.test.ts 「카드 판정 집합」.
+test("정책 식(public·storage)에 행마다 부르는 카드 판정 함수가 없고, 집합 함수 둘은 private security definer·로그인 사용자만 실행 — 카드 읽기 실행 계획은 InitPlan", async () => {
+  const left = await rows<{ k: string }>(
+    `select n.nspname || '.' || c.relname || '.' || p.polname as k
+       from pg_policy p join pg_class c on c.oid = p.polrelid join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname in ('public', 'storage')
+        and concat(pg_get_expr(p.polqual, p.polrelid), ' ', pg_get_expr(p.polwithcheck, p.polrelid)) ~ 'private\\.(can_read_card|can_write_card|can_read_consult|card_id_by_uid)\\('
+      order by 1`,
+  );
+  assert.deepEqual(left.map((r) => r.k), [], "카드 판정 함수를 행마다 부르는 정책");
+  const fns = await rows<{ f: string; definer: boolean; auth: boolean; anon: boolean }>(
+    `select p.proname as f, p.prosecdef as definer, has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth, has_function_privilege('anon', p.oid, 'EXECUTE') as anon
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname in ('my_card_ids', 'my_card_uids') order by 1`,
+  );
+  assert.deepEqual(fns.map((x) => [x.f, x.definer, x.auth, x.anon]), [["my_card_ids", true, true, false], ["my_card_uids", true, true, false]]);
+  await db.exec("set role authenticated");
+  try {
+    const plan = (await rows<{ "QUERY PLAN": string }>("explain (costs off) select id from public.cards")).map((r) => r["QUERY PLAN"]).join("\n");
+    assert.match(plan, /InitPlan/, plan);
+    assert.doesNotMatch(plan, /can_read_card/, plan);
   } finally {
     await db.exec("reset role");
   }

@@ -82,7 +82,7 @@ export async function TodoList({ kind, from }: { kind: string; from: string }) {
         return (
           <li key={u.id} className="flex min-w-0 flex-col gap-1.5">
             <div className="flex min-w-0 items-baseline gap-2">
-              <Link href={href} title="눌러서 지표 초안 열기" className="min-w-0 truncate text-sm font-semibold text-navy no-underline hover:underline">
+              <Link prefetch={false} href={href} title="눌러서 지표 초안 열기" className="min-w-0 truncate text-sm font-semibold text-navy no-underline hover:underline">
                 {u.label} {u.name}
               </Link>
               <span className={`ml-auto shrink-0 text-xs ${n ? "font-semibold text-warn" : "text-muted"}`}>{u.state === "none" ? "초안 없음" : u.state === "broken" ? "초안을 읽지 못함" : n ? `${n}곳` : "채울 것 없음"}</span>
@@ -95,7 +95,7 @@ export async function TodoList({ kind, from }: { kind: string; from: string }) {
                   </span>
                 )}
                 {g.places.map((p) => (
-                  <Link key={p.block ?? "rest"} href={href} className="block min-w-0 text-xs leading-5 text-muted-2 no-underline hover:text-navy">
+                  <Link prefetch={false} key={p.block ?? "rest"} href={href} className="block min-w-0 text-xs leading-5 text-muted-2 no-underline hover:text-navy">
                     <span className="font-medium break-keep">{p.block === null ? p.title : `${p.block}번 블록${p.title ? ` · ${p.title}` : ""}`}</span>
                     {p.needs.map((need) => (
                       <span key={need} className="block break-words">

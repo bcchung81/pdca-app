@@ -8,7 +8,7 @@ import { ASK_CLIP, type AssistTurn, CHAT_MODE, type TurnMode, askLines, assistKe
 import { ASSIST_FEATURES, type JobResultRow } from "../../lib/ai/jobs.ts";
 import { fetchAiResults, trackAiJob, useAiJobs } from "../workspace/ai-jobs";
 import { CHAT_LIMITS } from "../../lib/ai/chat.ts";
-import { assistProgress } from "../../lib/ai/progress.ts";
+import { type ProgressSpec, assistProgress, writingProgress } from "../../lib/ai/progress.ts";
 import { ASSIST_TEXT_MAX, ATTACH_ACCEPT, ATTACH_LABEL, type VerifiedSuggestion, WRITER_MODES, type WriterMode, isAttachableName } from "../../lib/ai/writer.ts";
 import { fmtDateTime } from "../../lib/format.ts";
 import { pathLabel } from "../../lib/cards/path-label.ts";
@@ -171,6 +171,8 @@ export function AiAssist(props: {
   const allJobs = useAiJobs();
   const cardJobs = allJobs.filter((j) => j.card?.uid === uid && (j.kind === "assist" || j.kind === "chat"));
   const jobsKey = cardJobs.map((j) => `${j.id}:${j.state}`).join(",");
+  // 서버가 답을 쓰기 시작했다고 남긴 차례(단계 writing — 2026-12-08 A3)는 진행 줄 제목 끝만 바꿈
+  const phased = (requestId: number | undefined, s: ProgressSpec) => (cardJobs.some((j) => j.id === requestId && j.state === "running" && j.phase === "writing") ? writingProgress(s) : s);
   // 결과를 받으러 간 작업 id(같은 결과를 두 번 받지 않게)
   const fetching = useRef(new Set<number>());
   // 열 때 서버 결과(최근 7일·본인)로 이 탭 기록을 채움 — 다른 PC·닫은 탭에서 받은 답도 같은 차례로(같은 requestId는 한 번만)
@@ -531,7 +533,7 @@ export function AiAssist(props: {
                 </div>
                 {t.status === "pending" && (
                   // 진행 줄: 경과 시간 · 넣은 근거(누르면 펼침). 질문의 「앞 대화」는 이 차례 전에 받은 답 수
-                  <AiProgress spec={preview ? assistProgress(progressMode(t.mode), { files: t.files ?? [], history: turns.slice(0, idx).filter((x) => x.status === "ok").length, selected: preview.selected[progressMode(t.mode)], selectNote: preview.notes?.[progressMode(t.mode)], inspection: preview.inspection, track: preview.track, consult }) : { ...assistProgress(progressMode(t.mode), { files: [] }), sources: [] }} startedAt={Date.parse(t.at)} />
+                  <AiProgress spec={phased(t.requestId, preview ? assistProgress(progressMode(t.mode), { files: t.files ?? [], history: turns.slice(0, idx).filter((x) => x.status === "ok").length, selected: preview.selected[progressMode(t.mode)], selectNote: preview.notes?.[progressMode(t.mode)], inspection: preview.inspection, track: preview.track, consult }) : { ...assistProgress(progressMode(t.mode), { files: [] }), sources: [] })} startedAt={Date.parse(t.at)} />
                 )}
                 {t.status === "error" && (
                   <p role="alert" className="rounded-md border border-error-line bg-error-bg px-3 py-2 text-ui text-error-strong">

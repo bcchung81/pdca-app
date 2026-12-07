@@ -767,6 +767,29 @@ test("AI 작업 단계 표시 rpc(mark_ai_request_phase, 20261125120000 — 경�
   }
 });
 
+
+test("AI 작업 단계 writing(20261208110000 — 답 쓰기 시작): 본인 작업 행에 쓰고, 이미 단계가 있으면(first_saved·writing) 덮지 않으며, first_saved는 writing 위에 씀", { skip: NO_SEED_CARDS }, async () => {
+  const mark = async (who: keyof typeof users, id: number, phase: string) =>
+    (await as(who, () => db.query<{ r: boolean }>("select public.mark_ai_request_phase($1, $2) as r", [id, phase]))).rows[0].r;
+  const phaseOf = async (id: number) => (await db.query<{ phase: string | null }>("select phase from public.ai_requests where id = $1", [id])).rows[0].phase;
+  try {
+    const k = aiKey("phase-writing");
+    const id = (await startAi("inspector", { feature: "report_section", job: "plan", hashes: [k.hash] })).ids![0];
+    assert.equal(await mark("license", id, "writing"), false, "남의 행");
+    assert.equal(await mark("inspector", id, "writing"), true);
+    assert.equal(await phaseOf(id), "writing");
+    assert.equal(await mark("inspector", id, "writing"), false, "이미 writing");
+    assert.equal(await mark("inspector", id, "first_saved"), true, "1차 저장은 writing 위에");
+    assert.equal(await phaseOf(id), "first_saved");
+    assert.equal(await mark("inspector", id, "writing"), false, "first_saved를 덮지 않음");
+    assert.equal(await phaseOf(id), "first_saved");
+    await db.query("update public.ai_requests set phase = 'writing' where id = $1", [id]);
+    await rejects(() => db.query("update public.ai_requests set phase = 'nope' where id = $1", [id]), /check constraint|violates/);
+  } finally {
+    await clearAi();
+  }
+});
+
 test("AI 호출 기록 값 상한(20261117100000): 기능 이름은 코드의 기능 목록(FEATURE_TIER)만, mode·model·토큰·소요 시간·단계 시간은 호출 한 번의 상식 범위로 자름", { skip: NO_SEED_CARDS }, async () => {
   try {
     for (const feature of Object.keys(FEATURE_TIER)) {
@@ -2612,6 +2635,92 @@ test("외부 컨설팅 의견 조각(20261120090000): 부서 담당자는 지정
     await db.exec("drop function if exists public.zz_consult_search(text)");
     await db.query("insert into public.card_assignees (card_id, user_id) values ($1, $2) on conflict do nothing", [own, users.inspector]);
     await db.query("delete from public.knowledge_documents where doc_id = 'consult-t'"); // 조각은 연쇄 삭제
+  }
+});
+
+test("카드 판정 집합(20261208100000 — 속도 2단계 P1): 옛 판정 함수(can_read_card·can_write_card·경로 card_id_by_uid·can_read_consult)와 바뀐 정책(is_staff 또는 my_card_ids·my_card_uids)이 모든 카드 × 사용자에서 같은 행 — 기본·담당 해제 직후·보관 카드·사용 중지 계정, 카드·과제 매칭표·저장소(원본 그림·전용 자료)·컨설팅 조각", { skip: NO_SEED_CARDS }, async () => {
+  const all = (await db.query<{ id: string; uid: string }>("select id, uid::text as uid from public.cards order by id")).rows;
+  const ids = all.map((r) => r.id);
+  // 저장소 객체: 모든 카드 폴더 + 없는 uid·uid 아닌 폴더·폴더 없음(옛 식은 card_id_by_uid가 null → 부서 거짓)
+  const names = [...all.map((r) => `${r.uid}/zz-eq.png`), "00000000-0000-0000-0000-00000000dead/zz-eq.png", "nouid/zz-eq.png", "zz-eq.png"];
+  // 컨설팅 조각 card_ids 표본(합성): 카드마다 하나 + 나뉜 과제 + 빈 배열·칸 없음·배열 아님(문자열·객체)·숫자·null 원소
+  const metas: Record<string, unknown> = Object.fromEntries(ids.map((id, i) => [`c${i}`, { card_ids: [id] }]));
+  Object.assign(metas, { split: { card_ids: [ids[0], ids[ids.length - 1]] }, none: { card_ids: [] }, bad: { round: 2 }, str: { card_ids: ids[0] }, obj: { card_ids: { [ids[0]]: 1 } }, num: { card_ids: [1] }, nul: { card_ids: [null, ids[0]] } });
+  await db.query("insert into storage.objects (bucket_id, name) select b, n from unnest($1::text[]) n cross join (values ('card-originals'), ('card-materials')) v(b)", [names]);
+  await db.query("insert into public.knowledge_documents (doc_id, title, file_name) values ('eq-t', '시험 동치', 'eq-t.xlsx')");
+  let seq = 0;
+  for (const [k, meta] of Object.entries(metas))
+    await db.query(
+      "insert into public.knowledge_chunks (chunk_key, doc_id, seq, unit_type, track, title, context_prefix, blocks, text, search_text, meta) values ($1, 'eq-t', $2, 'consult_comment', '경영관리', $1, '', '[]'::jsonb, '시험', '시험', $3::jsonb)",
+      [k, seq++, JSON.stringify(meta)],
+    );
+  const sorted = (xs: string[]) => [...xs].sort();
+  /** 한 사용자의 「옛 판정으로 보일 행」과 「지금 정책으로 보이는 행」 — 표마다 같아야 함 */
+  const judge = (u: keyof typeof users) =>
+    as(u, async () => {
+      const col = async (sql: string, p: unknown[] = []) => sorted((await db.query<{ x: string }>(sql, p)).rows.map((r) => r.x));
+      const oldRead = await col("select id as x from unnest($1::text[]) id where private.can_read_card(id)", [ids]);
+      const oldWrite = await col("select id as x from unnest($1::text[]) id where private.can_write_card(id)", [ids]);
+      const oldObj = await col("select n as x from unnest($1::text[]) n where private.can_read_card(private.card_id_by_uid((storage.foldername(n))[1])) or private.eval_card_original_ok(n)", [names]);
+      const oldMat = await col("select n as x from unnest($1::text[]) n where private.can_read_card(private.card_id_by_uid((storage.foldername(n))[1]))", [names]);
+      const oldConsult = await col("select k as x from jsonb_each($1::jsonb) e(k, m) where private.is_member() and private.can_read_consult(m -> 'card_ids')", [JSON.stringify(metas)]);
+      return {
+        oldRead,
+        pairs: [
+          ["카드 쓰기 함수 = 읽기 함수", oldWrite, oldRead],
+          ["cards", await col("select id as x from public.cards"), oldRead],
+          ["새 식(쓰기 정책 자리)", await col("select id as x from unnest($1::text[]) id where (select private.is_staff()) or id = any((select private.my_card_ids())::text[])", [ids]), oldWrite],
+          ["task_map", await col("select distinct card_id as x from public.task_map"), oldRead.filter((id) => taskMapIds.has(id))],
+          ["card-originals", await col("select name as x from storage.objects where bucket_id = 'card-originals' and name like '%zz-eq.png'"), oldObj],
+          ["card-materials", await col("select name as x from storage.objects where bucket_id = 'card-materials' and name like '%zz-eq.png'"), oldMat],
+          ["컨설팅 조각", await col("select chunk_key as x from public.knowledge_chunks where doc_id = 'eq-t'"), oldConsult],
+        ] as Array<[string, string[], string[]]>,
+      };
+    });
+  const taskMapIds = new Set((await db.query<{ id: string }>("select distinct card_id as id from public.task_map")).rows.map((r) => r.id));
+  const check = async (state: string) => {
+    const out: Record<string, number> = {};
+    for (const u of Object.keys(users) as Array<keyof typeof users>) {
+      const { oldRead, pairs } = await judge(u);
+      for (const [what, now, old] of pairs) assert.deepEqual(now, old, `${state} · ${u} · ${what}`);
+      out[u] = oldRead.length;
+    }
+    return out;
+  };
+  const insp = (await db.query<{ id: string }>("select c.id from public.cards c join public.card_assignees a on a.card_id = c.id where a.user_id = $1 and c.status = 'active' order by c.id", [users.inspector])).rows.map((r) => r.id);
+  assert.ok(insp.length >= 3, "검사기획팀 담당 카드가 셋 이상이어야 사례를 만듦");
+  try {
+    const base = await check("기본");
+    assert.ok(base.inspector > 0 && base.inspector < ids.length && base.license > 0, "부서 담당자는 일부만(시험이 뻔하지 않게)");
+    assert.equal(base.pmo, ids.length);
+    assert.equal(base.admin, ids.length);
+    // 담당 해제 직후 — 같은 팀이지만 지정 안 된 카드
+    await db.query("delete from public.card_assignees where card_id = $1 and user_id = $2", [insp[0], users.inspector]);
+    assert.equal((await check("담당 해제")).inspector, base.inspector - 1);
+    // 보관 카드(지정은 남아 있음)
+    await as("pmo", () => db.query("update public.cards set status = 'retired', retired_at = now(), retired_by = $2, retired_reason = '동치 시험' where id = $1", [insp[1], users.pmo]));
+    const retired = await check("보관 카드");
+    assert.equal(retired.inspector, base.inspector - 2);
+    assert.equal(retired.pmo, ids.length, "성과관리팀은 보관 카드도");
+    // 팀이 어긋난 지정(트리거가 막는 상태를 트리거를 끄고 만듦 — 카드 팀 = 내 팀 조건만 거름)
+    const lic = (await db.query<{ id: string }>("select card_id as id from public.card_assignees where user_id = $1 order by card_id limit 1", [users.license])).rows[0].id;
+    await db.exec("set session_replication_role = replica");
+    try {
+      await db.query("insert into public.card_assignees (card_id, user_id) values ($1, $2)", [lic, users.inspector]);
+    } finally {
+      await db.exec("set session_replication_role = origin");
+    }
+    assert.equal((await check("팀 어긋난 지정")).inspector, retired.inspector);
+    await db.query("delete from public.card_assignees where card_id = $1 and user_id = $2", [lic, users.inspector]);
+    // 사용 중지 계정(my_role·my_team이 null — 담당 지정은 트리거가 지움)
+    await db.query("update public.profiles set active = false where id = $1", [users.license]);
+    assert.equal((await check("사용 중지")).license, 0);
+  } finally {
+    await db.query("update public.profiles set active = true where id = $1", [users.license]);
+    await as("pmo", () => db.query("update public.cards set status = 'active', retired_at = null, retired_by = null, retired_reason = null where id = $1", [insp[1]]));
+    await assignTeams();
+    await db.query("delete from storage.objects where name like '%zz-eq.png'");
+    await db.query("delete from public.knowledge_documents where doc_id = 'eq-t'");
   }
 });
 

@@ -2,17 +2,20 @@
 
 // AI 백그라운드 작업 상태 저장소(브라우저 한 탭에 하나 — 머리띠 「AI 작업 N건」·과제원장 AI 작성지원·카드 리뷰어·경평 초안 대화가 함께 씀).
 // 진행 상태는 서버 액션이 아닌 GET /api/ai/requests로 읽음(서버 액션은 한 번에 하나씩 줄을 서서 자동 저장을 막음 — Next 07-mutating-data.md).
-// 창이 보이면 진행 중 작업이 있거나 막 시작한 작업을 아직 서버에서 못 봤을 때만 JOB_POLL_MS마다, 숨은 창은 이 탭이 기다리는 작업(watch)이 있을 때만 JOB_POLL_HIDDEN_MS마다
-// 다시 읽고(lib/ai/jobs.ts shouldPoll — 일괄 점검이 숨은 창에서도 다음 과제를 이어서 시작, 2026-11-22 Q2-01), 끝나면 멈춤.
+// 창이 보이면 진행 중 작업이 있거나 막 시작한 작업을 아직 서버에서 못 봤을 때만 JOB_POLL_MS마다, 숨은 창은 이 탭이 기다리는 작업(watch)이 있을 때만
+// 다시 읽고(lib/ai/jobs.ts shouldPoll — 일괄 점검이 숨은 창에서도 다음 과제를 이어서 시작, 2026-11-22 Q2-01), 끝나면 멈춤. 숨은 창 간격은 끝을 기다려 다음 일을 잇는 쪽(waitAiJob)이
+// 있으면 JOB_POLL_HIDDEN_WAIT_MS, 없으면 JOB_POLL_HIDDEN_MS(pollDelay — 2026-12-08 A2).
 // 창이 다시 보이면 한 번 읽음(다른 탭·다른 PC에서 시작한 작업도 이때 잡힘).
 
 import { useEffect, useSyncExternalStore } from "react";
-import { type AiJob, JOB_KINDS, JOB_POLL_HIDDEN_MS, JOB_POLL_MS, type JobKind, type JobResultRow, finishedSince, shouldPoll } from "../../lib/ai/jobs.ts";
+import { type AiJob, JOB_KINDS, type JobKind, type JobResultRow, finishedSince, pollDelay, shouldPoll } from "../../lib/ai/jobs.ts";
 
 const EMPTY: AiJob[] = [];
 let jobs: AiJob[] = EMPTY;
 /** 이 탭에서 시작했거나 기다리는 작업 id(창 밖이어도 그 id는 함께 물음) */
 const watch = new Set<number>();
+/** 그중 끝을 기다려 다음 일을 이어 가는 작업 id(waitAiJob — 숨은 창에서도 짧은 간격, lib/ai/jobs.ts pollDelay) */
+const waiters = new Set<number>();
 const listeners = new Set<() => void>();
 const doneListeners = new Set<(done: AiJob[]) => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -29,7 +32,7 @@ function schedule() {
   timer = null;
   const unseen = [...watch].filter((id) => !jobs.some((j) => j.id === id && j.state !== "running"));
   const shown = visible();
-  if (shouldPoll(jobs, unseen, shown)) timer = setTimeout(() => void refreshAiJobs(), shown ? JOB_POLL_MS : JOB_POLL_HIDDEN_MS);
+  if (shouldPoll(jobs, unseen, shown)) timer = setTimeout(() => void refreshAiJobs(), pollDelay(shown, waiters.size > 0));
 }
 
 /** 서버에서 다시 읽음(겹쳐 부르면 진행 중인 읽기를 기다림). 끝난 작업은 끝 알림 구독자에게 */
@@ -86,12 +89,14 @@ export function trackAiJob(id: number, kind: JobKind, card?: { uid: string; task
 /** 작업 하나가 끝날 때까지(끝난 작업을 돌려줌) — 부르는 화면이 사라져도 폴링은 저장소가 계속함 */
 export function waitAiJob(id: number): Promise<AiJob> {
   watch.add(id);
+  waiters.add(id);
   boot();
   return new Promise((resolve) => {
     const check = () => {
       const j = jobs.find((x) => x.id === id);
       if (j && j.state !== "running") {
         listeners.delete(check);
+        waiters.delete(id);
         resolve(j);
       }
     };

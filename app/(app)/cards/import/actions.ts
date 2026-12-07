@@ -174,7 +174,8 @@ export async function parseCardImport(importId: number): Promise<{ ok: boolean; 
     // 묶음은 카드마다(card.group): 주요사업은 카드 앞의 가장 가까운 묶음 표지(묶음 여럿을 합친 파일도 — parseCardGroups), 경영관리는 지표 묶음
     const bizGroups = [...new Set(read.cards.map((c) => String(c.group ?? "")).filter((g) => /^주요사업\d+$/.test(g)))];
     f.group = bizGroups.length ? bizGroups.join("·") : null;
-    let seq = 0;
+    // 카드마다 매칭·폴더를 먼저 정함 — 원본 배치 그림을 올릴 기존 카드 폴더의 목록을 카드마다 차례로 부르지 않고 한꺼번에 받으려고
+    const plans: Array<{ ci: number; cardGroup: string | null; m: MatchResult; folder: string; fresh: boolean }> = [];
     let others = 0;
     for (const [ci, card] of read.cards.entries()) {
       const cardGroup: string | null = isMgmtCard(card) || /^주요사업\d+$/.test(String(card.group ?? "")) ? card.group : null;
@@ -186,8 +187,21 @@ export async function parseCardImport(importId: number): Promise<{ ok: boolean; 
         }
         m = { kind: "uncertain", cardId: target.id, candidates: [target.id], reason: `파일의 과제(${card.taskNo ?? "번호 없음"} ${card.title ?? ""})가 이 카드와 다름 — 같은 과제가 맞는지 확인` };
       }
-      seq += 1;
-      const folder = m.kind === "exact" || target ? uidOf.get(m.cardId ?? target!.id)! : crypto.randomUUID();
+      const fresh = !(m.kind === "exact" || target);
+      plans.push({ ci, cardGroup, m, folder: fresh ? crypto.randomUUID() : uidOf.get(m.cardId ?? target!.id)!, fresh });
+    }
+    // 새 폴더(무작위 uid)는 비어 있어 목록이 필요 없음. 같은 폴더가 다시 나오면 앞 카드가 올린 그림을 아래에서 더해 둠(카드마다 목록을 받던 때와 같은 결과)
+    const listed = new Map(
+      await Promise.all(
+        [...new Set(plans.filter((p) => !p.fresh && layouts.get(p.ci)?.images.length).map((p) => p.folder))].map(async (folder) => {
+          const { data } = await supabase.storage.from("card-originals").list(folder, { limit: 1000 });
+          return [folder, new Set((data ?? []).map((o) => o.name))] as const;
+        }),
+      ),
+    );
+    for (const [i, { ci, cardGroup, m, folder }] of plans.entries()) {
+      const card = read.cards[ci];
+      const seq = i + 1;
       // 그림: 확정 매칭은 바뀐 블록에 든 것만(원본을 다시 올리면 0건), 그 밖(불확실·미존재)은 모두 — 반영·등록 때 쓰임
       const ledgerRow = m.kind === "exact" && m.cardId ? dataOf.get(m.cardId) : null;
       const wanted = ledgerRow
@@ -208,8 +222,7 @@ export async function parseCardImport(importId: number): Promise<{ ok: boolean; 
       const built = layouts.get(ci);
       let layoutOk = Boolean(built);
       if (built?.images.length) {
-        const { data: listed } = await supabase.storage.from("card-originals").list(folder, { limit: 1000 });
-        const have = new Set((listed ?? []).map((o) => o.name));
+        const have = listed.get(folder) ?? new Set<string>();
         for (const im of built.images) {
           // 저장 이름은 hwp-<해시>.<허용 확장자>만(파일 글이 서명 주소·CSS url()로 가지 않게)
           if (!isLayoutImageKey(im.key)) {
@@ -219,6 +232,7 @@ export async function parseCardImport(importId: number): Promise<{ ok: boolean; 
           if (have.has(im.key)) continue;
           const { error: upErr } = await supabase.storage.from("card-originals").upload(`${folder}/${im.key}`, im.data, { contentType: im.mime, upsert: staff });
           if (upErr && !/exist/i.test(upErr.message)) layoutOk = false;
+          else have.add(im.key);
         }
       }
       items.push({

@@ -37,6 +37,14 @@ export const JOB_WINDOW_MS = 30 * 60_000;
 export const JOB_POLL_MS = 4_000;
 /** 숨은 창의 읽기 간격(이 탭이 기다리는 작업이 있을 때만 — 일괄 점검이 숨은 창에서도 다음 과제를 이어서 시작, 2026-11-22 Q2-01) */
 export const JOB_POLL_HIDDEN_MS = 30_000;
+/**
+ * 숨은 창이라도 끝을 받아 다음 일을 이어 가는 쪽(waitAiJob — 일괄 점검·경평 초안 단추·리뷰어)이 기다리면 이 간격(2026-12-08 속도 2단계 A2).
+ * 30초면 일괄 점검 레인마다 다음 과제가 평균 15초 늦게 시작함(45건 ÷ 4레인 ≈ 11번 → 약 2.8분). 10초면 평균 5초 — 읽기는 탭 하나에 1분 6번(레인 수와 무관)
+ */
+export const JOB_POLL_HIDDEN_WAIT_MS = 10_000;
+
+/** 다음 읽기까지 간격: 보이는 창 JOB_POLL_MS, 숨은 창은 기다리는 쪽(waiting)이 있으면 JOB_POLL_HIDDEN_WAIT_MS, 없으면 JOB_POLL_HIDDEN_MS */
+export const pollDelay = (visible: boolean, waiting: boolean): number => (visible ? JOB_POLL_MS : waiting ? JOB_POLL_HIDDEN_WAIT_MS : JOB_POLL_HIDDEN_MS);
 /** after 작업이 던졌을 때 사용자에게 보일 글(자세한 오류는 서버 로그) */
 export const JOB_CRASH_MSG = "AI 작업이 중간에 멈췄습니다. 잠시 뒤 다시 시도해 주세요.";
 /** 결과 행이 끝내 안 생긴 작업(함수가 시간 제한에서 끊김 추정) */
@@ -80,7 +88,7 @@ export interface AiJob {
   card: { uid: string; taskNo: string; title: string } | null;
   /** 평가구분 지표 작업(card_id null + mode 앞머리 「unit:<지표 id>|」 — lib/evals/subject.ts)만: 지표 id·이름. 카드 작업에는 열쇠가 없음 */
   unit?: { id: string; name: string } | null;
-  /** 작업 단계(아는 값만 — 경평 집필 first_saved: 1차 초안을 저장했고 자동 고치기·분량 보강이 남음). 없으면 단계 없음 */
+  /** 작업 단계(아는 값만 — writing: API 스트림에서 첫 글 블록이 시작됨(생각을 마치고 답을 쓰는 중), 경평 집필 first_saved: 1차 초안을 저장했고 자동 고치기·분량 보강이 남음). 없으면 단계 없음 */
   phase?: AiPhase;
 }
 

@@ -143,48 +143,55 @@ export default async function KnowledgePage({ searchParams }: PageProps<"/knowle
   const typeCounts = new Map<string, number>();
   for (const f of facets ?? []) if (inScope(f)) typeCounts.set(f.unit_type, (typeCounts.get(f.unit_type) ?? 0) + 1);
 
-  let results: ChunkListRow[] = [];
-  let total = 0;
-  let loose = false;
-  if (q) {
-    const filters = { doc_ids: doc ? [doc] : null, unit_types: type ? [type] : null, businesses: biz ? [biz] : null, max_rows: mine ? 100 : 60 }; // 내 과제 보기는 결과를 내 조각으로 거르므로 DB가 허용하는 최대(100)로 받음
-    let { data } = await supabase.rpc("search_knowledge", { query: buildSearchQuery(q, "all"), ...filters });
-    if (!data?.length) {
-      ({ data } = await supabase.rpc("search_knowledge", { query: buildSearchQuery(q, "any"), ...filters }));
-      loose = Boolean(data?.length);
+  // 목록은 옆 창 조각과 서로 상관없어 같이 읽음
+  const loadList = async () => {
+    let results: ChunkListRow[] = [];
+    let total = 0;
+    let loose = false;
+    if (q) {
+      const filters = { doc_ids: doc ? [doc] : null, unit_types: type ? [type] : null, businesses: biz ? [biz] : null, max_rows: mine ? 100 : 60 }; // 내 과제 보기는 결과를 내 조각으로 거르므로 DB가 허용하는 최대(100)로 받음
+      let { data } = await supabase.rpc("search_knowledge", { query: buildSearchQuery(q, "all"), ...filters });
+      if (!data?.length) {
+        ({ data } = await supabase.rpc("search_knowledge", { query: buildSearchQuery(q, "any"), ...filters }));
+        loose = Boolean(data?.length);
+      }
+      const keys = ((data as Array<{ chunk_key: string }> | null) ?? []).map((r) => r.chunk_key);
+      // 부서 담당자에게는 외부 컨설팅 의견을 뺌(자기 카드 의견도 — 카드 화면에서만)
+      let byKey = supabase.from("knowledge_chunks").select(COLS).in("chunk_key", keys);
+      if (!staff) byKey = byKey.neq("unit_type", CONSULT_UNIT_TYPE);
+      const rows = keys.length ? ((await byKey).data ?? []) : [];
+      results = keys.map((k) => rows.find((r) => r.chunk_key === k)).filter((r) => r && (!mine || myKeys.has(r.chunk_key))) as ChunkListRow[];
+      total = results.length;
+    } else if (mine) {
+      // 내 조각은 집계 행(chunk_key·seq 포함)에서 걸러 쪽 나눔 — 그 쪽 40건만 본문을 읽음
+      const picked = filterMine(facets, myKeys, { doc, type, biz });
+      total = picked.length;
+      const keys = picked.slice((page - 1) * PAGE, page * PAGE).map((c) => c.chunk_key);
+      const rows = keys.length ? ((await supabase.from("knowledge_chunks").select(COLS).in("chunk_key", keys)).data ?? []) : [];
+      results = keys.map((k) => rows.find((r) => r.chunk_key === k)).filter(Boolean) as ChunkListRow[];
+    } else {
+      let query = supabase.from("knowledge_chunks").select(COLS, { count: "exact" });
+      if (!staff) query = query.neq("unit_type", CONSULT_UNIT_TYPE);
+      if (doc) query = query.eq("doc_id", doc);
+      if (type) query = query.eq("unit_type", type);
+      if (biz) query = query.eq("business", biz);
+      const { data, count } = await query.order("doc_id").order("seq").range((page - 1) * PAGE, page * PAGE - 1);
+      results = data ?? [];
+      total = count ?? 0;
     }
-    const keys = ((data as Array<{ chunk_key: string }> | null) ?? []).map((r) => r.chunk_key);
-    // 부서 담당자에게는 외부 컨설팅 의견을 뺌(자기 카드 의견도 — 카드 화면에서만)
-    let byKey = supabase.from("knowledge_chunks").select(COLS).in("chunk_key", keys);
-    if (!staff) byKey = byKey.neq("unit_type", CONSULT_UNIT_TYPE);
-    const rows = keys.length ? ((await byKey).data ?? []) : [];
-    results = keys.map((k) => rows.find((r) => r.chunk_key === k)).filter((r) => r && (!mine || myKeys.has(r.chunk_key))) as ChunkListRow[];
-    total = results.length;
-  } else if (mine) {
-    // 내 조각은 집계 행(chunk_key·seq 포함)에서 걸러 쪽 나눔 — 그 쪽 40건만 본문을 읽음
-    const picked = filterMine(facets, myKeys, { doc, type, biz });
-    total = picked.length;
-    const keys = picked.slice((page - 1) * PAGE, page * PAGE).map((c) => c.chunk_key);
-    const rows = keys.length ? ((await supabase.from("knowledge_chunks").select(COLS).in("chunk_key", keys)).data ?? []) : [];
-    results = keys.map((k) => rows.find((r) => r.chunk_key === k)).filter(Boolean) as ChunkListRow[];
-  } else {
-    let query = supabase.from("knowledge_chunks").select(COLS, { count: "exact" });
-    if (!staff) query = query.neq("unit_type", CONSULT_UNIT_TYPE);
-    if (doc) query = query.eq("doc_id", doc);
-    if (type) query = query.eq("unit_type", type);
-    if (biz) query = query.eq("business", biz);
-    const { data, count } = await query.order("doc_id").order("seq").range((page - 1) * PAGE, page * PAGE - 1);
-    results = data ?? [];
-    total = count ?? 0;
-  }
+    return { results, total, loose };
+  };
   let peekQuery = supabase.from("knowledge_chunks").select(`${COLS}, dept_resp, dept_coop, eval_item, measure, q_type, meta`).eq("chunk_key", chunkKey);
   if (!staff) peekQuery = peekQuery.neq("unit_type", CONSULT_UNIT_TYPE);
-  const [{ data: peek }, { data: linked }] = chunkKey
-    ? await Promise.all([
+  const [{ results, total, loose }, [{ data: peek }, { data: linked }]] = await Promise.all([
+    loadList(),
+    chunkKey
+      ? Promise.all([
         peekQuery.maybeSingle(),
         supabase.from("card_knowledge_scope").select("status, score, card:cards!inner(uid, task_no, title)").eq("chunk_key", chunkKey).eq("card.status", "active").neq("status", "rejected"),
       ])
-    : [{ data: null }, { data: null }];
+      : [{ data: null }, { data: null }],
+  ]);
 
   // 조각의 그림(원본 그 쪽 — meta.images, lib/knowledge/images.ts): 비공개 버킷 knowledge/<doc_id>/images/<이름>을 로그인 사용자 권한으로 서명(1시간)
   const peekImageNames = peek ? metaImages(peek.meta) : [];
@@ -255,7 +262,7 @@ export default async function KnowledgePage({ searchParams }: PageProps<"/knowle
                       return c ? (
                         <li key={c.uid} className="flex min-w-0 items-center gap-2">
                           <span className="w-10 shrink-0 font-mono text-navy">{c.task_no}</span>
-                          <Link href={staff ? `/links?peek=${c.uid}` : withReturn(`/cards/${c.uid}`, href({}))} className="min-w-0 truncate text-ink no-underline hover:underline" title={c.title}>
+                          <Link prefetch={false} href={staff ? `/links?peek=${c.uid}` : withReturn(`/cards/${c.uid}`, href({}))} className="min-w-0 truncate text-ink no-underline hover:underline" title={c.title}>
                             {c.title}
                           </Link>
                           <span className="ml-auto shrink-0">
@@ -324,7 +331,7 @@ export default async function KnowledgePage({ searchParams }: PageProps<"/knowle
           <ul className="flex flex-col">
             {results.map((r) => (
               <li key={r.chunk_key} className={`border-b border-row-line last:border-b-0 ${r.chunk_key === chunkKey ? "bg-row-hover" : ""}`}>
-                <Link href={href({ chunk: r.chunk_key })} scroll={false} className="flex min-w-0 flex-col gap-1 px-5 py-3 no-underline hover:bg-row-hover">
+                <Link prefetch={false} href={href({ chunk: r.chunk_key })} scroll={false} className="flex min-w-0 flex-col gap-1 px-5 py-3 no-underline hover:bg-row-hover">
                   <span className="flex min-w-0 items-center gap-2">
                     <Tag tone="link">{UNIT_LABEL[r.unit_type] ?? r.unit_type}</Tag>
                     <span className="truncate text-sm font-semibold text-navy" title={r.title}>

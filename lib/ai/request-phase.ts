@@ -5,8 +5,11 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-/** 단계 허용값(DB check ai_requests_phase_check와 같은 목록) */
-export const AI_PHASES = ["first_saved"] as const;
+/**
+ * 단계 허용값(DB check ai_requests_phase_check와 같은 목록 — 20261208110000). writing = API 스트림에서 첫 글 블록이 시작됨(생각을 마치고 답을 쓰는 중 — lib/ai/phase-scope.ts,
+ * 2026-12-08 속도 2단계 A3, 작업마다 한 번·first_saved를 덮지 않음), first_saved = 경평 집필 1차 초안 저장됨
+ */
+export const AI_PHASES = ["first_saved", "writing"] as const;
 export type AiPhase = (typeof AI_PHASES)[number];
 export const isAiPhase = (v: unknown): v is AiPhase => typeof v === "string" && (AI_PHASES as readonly string[]).includes(v);
 

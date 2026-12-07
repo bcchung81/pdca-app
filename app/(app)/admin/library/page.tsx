@@ -168,7 +168,7 @@ export default async function LibraryPage({ searchParams }: PageProps<"/admin/li
                   return (
                     <tr key={d.doc_id} className={d.doc_id === docId ? T.rowOn : T.row}>
                       <td className={`${T.td} truncate`}>
-                        <Link href={`/admin/library?doc=${d.doc_id}`} scroll={false} className="font-semibold text-navy no-underline hover:underline" title={d.title}>
+                        <Link prefetch={false} href={`/admin/library?doc=${d.doc_id}`} scroll={false} className="font-semibold text-navy no-underline hover:underline" title={d.title}>
                           {d.title}
                         </Link>
                         {UPLOADED_ID.test(d.doc_id) && (

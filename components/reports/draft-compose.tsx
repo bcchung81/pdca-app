@@ -8,7 +8,7 @@ import { finishCardMaterialUpload, startCardMaterialUpload } from "../../app/(ap
 import { getCardConsultTitles } from "../../app/(app)/cards/actions";
 import { fillReportDraftAgain, runReportSectionDraft } from "../../app/(app)/reports/cards/actions";
 import { runReportOutline } from "../../app/(app)/reports/cards/outline-actions";
-import { type DraftRunKind, type ProgressSpec, draftExpect, draftProgress, firstSavedProgress, rangeText, remoteDraftProgress } from "../../lib/ai/progress.ts";
+import { type DraftRunKind, type ProgressSpec, draftExpect, draftProgress, firstSavedProgress, rangeText, remoteDraftProgress, writingProgress } from "../../lib/ai/progress.ts";
 import type { SelectNote } from "../../lib/knowledge/select.ts";
 import { type AiJob, JOB_KINDS, type JobKind, firstSavedRunning, jobOfKey } from "../../lib/ai/jobs.ts";
 import { markAiJobSeen, seenAiJob, settleAiJob, useAiJobs, useAiJobsDone } from "../workspace/ai-jobs";
@@ -237,7 +237,8 @@ export function DraftCompose(props: {
     router.refresh();
   }, [firstSavedId, router]);
   // 경영관리 카드·평가구분 지표(mg)는 분량 보강, 주요사업은 자동 고치기
-  const phased = (s: ProgressSpec) => (firstSaved ? firstSavedProgress(s, props.mg) : s);
+  // 1차 저장 전이라도 API 스트림이 답을 쓰기 시작했으면(서버 단계 writing — 2026-12-08 A3) 제목 끝만 바꿈
+  const phased = (s: ProgressSpec) => (firstSaved ? firstSavedProgress(s, props.mg) : watched?.state === "running" && watched.phase === "writing" ? writingProgress(s) : s);
 
   const running = live?.state === "run" ? live : null;
   const blocked = Boolean(running) || Boolean(busy) || Boolean(uploading) || serverJob?.state === "running";
