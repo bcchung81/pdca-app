@@ -180,6 +180,52 @@ test("적재 계획: 파일 값이 바뀌면 그 칸만 바뀜으로 보고", ()
   assert.ok(plan.lines.includes("지표 SG-2 설정 바뀜: evals"));
 });
 
+test("적재 계획: 화면에서 고친 평가내용 대주제·착안사항·쪽, 평가구분 판형·원문 칸은 지키고 「화면 수정이라 건너뜀」 줄, --force면 파일 값 · 비어 있던 칸·파일만 바뀐 칸은 파일 값", () => {
+  const j = base();
+  const first = apply(emptyDb(), planLoad(j, emptyDb()));
+  const sg2 = first.unitSettings.find((r) => r.eval_unit_id === "SG-2")!;
+  const items = sg2.evals as Array<Record<string, unknown>>;
+  const editedEvals = items.map((e, i) => (i === 0 ? { ...e, themes: ["화면 대주제 가", "화면 대주제 나"], points: ["화면 착안"], pages: 1 } : e));
+  const kind = first.kindSettings[0];
+  const meta = kind.meta as Record<string, unknown>;
+  const edited: DbEvalState = {
+    ...first,
+    unitSettings: first.unitSettings.map((r) => (r.eval_unit_id === "SG-2" ? { ...r, evals: editedEvals } : r)),
+    kindSettings: [{ ...kind, page_format: { paper: { name: "A4", widthMm: 210, heightMm: 297 }, body: { pt: 13 } }, meta: { ...meta, draftDue: { raw: "화면 기한", date: "2026-12-18" } } }],
+  };
+  const keep = planLoad(j, edited);
+  assert.deepEqual(keep.unitSettings, [], "화면 값만 다르면 쓸 행이 없음");
+  assert.deepEqual(keep.kindSettings, []);
+  assert.deepEqual(keep.kept, [
+    { id: "동반성장", field: "page_format" },
+    { id: "동반성장", field: "meta.draftDue" },
+    { id: "SG-2", field: "evals.1.themes" },
+    { id: "SG-2", field: "evals.1.points" },
+    { id: "SG-2", field: "evals.1.pages" },
+  ]);
+  assert.ok(keep.lines.includes("SG-2 evals.1.themes: 화면 수정이라 건너뜀(DB 값을 지킴 — 파일 값과 다름, 덮으려면 --force)"));
+  assert.ok(keep.lines.some((l) => l.startsWith("동반성장 meta.draftDue: 화면 수정이라 건너뜀")));
+
+  // 파일에서 화면이 안 고치는 칸(제목·비고·평가의견)이 바뀌면 그 칸은 파일 값, 화면 칸은 그대로 지킴
+  const renamed = { ...j, units: j.units.map((u) => (u.id === "SG-2" ? { ...u, evals: u.evals.map((e) => ({ ...e, note: "새 비고" })) } : u)) };
+  const mixed = planLoad(renamed, edited).unitSettings.find((r) => r.eval_unit_id === "SG-2")!;
+  const e1 = (mixed.evals as Array<Record<string, unknown>>)[0];
+  assert.deepEqual([e1.note, e1.themes, e1.points, e1.pages], ["새 비고", ["화면 대주제 가", "화면 대주제 나"], ["화면 착안"], 1]);
+
+  const forced = planLoad(j, edited, { force: true });
+  assert.deepEqual(forced.kept, []);
+  assert.deepEqual(forced.unitSettings.find((r) => r.eval_unit_id === "SG-2")!.evals, j.units.find((u) => u.id === "SG-2")!.evals);
+  assert.deepEqual(forced.kindSettings[0].page_format, { paper: { name: "A4", widthMm: 210, heightMm: 297 } });
+  assert.deepEqual((forced.kindSettings[0].meta as Record<string, unknown>).draftDue, meta.draftDue);
+
+  // DB 판형이 비어 있었거나 원문 칸이 없던 행이면 파일 값을 실음(지킬 화면 값 없음)
+  const bare: DbEvalState = { ...first, kindSettings: [{ ...kind, page_format: {}, meta: { findings: [] } }] };
+  const fill = planLoad(j, bare);
+  assert.deepEqual(fill.kept, []);
+  assert.deepEqual(fill.kindSettings[0].page_format, j.kinds[0].pageFormat);
+  assert.deepEqual((fill.kindSettings[0].meta as Record<string, unknown>).draftDue, meta.draftDue);
+});
+
 test("실적표 내보내기: 지표마다 '25 실적(①)·'26 목표(③) 두 파일, 값이 없는 쪽·작성 대상 아닌 지표는 안 만듦", () => {
   const files = emitActuals(base());
   assert.deepEqual(files.map((f) => [f.fileName, f.materialType]), [["SG-1-2025-actual.md", 1], ["SG-1-2026-target.md", 3], ["SG-2-2026-target.md", 3]]);

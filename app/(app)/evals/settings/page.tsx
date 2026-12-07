@@ -3,13 +3,13 @@ import { redirect } from "next/navigation";
 import { Facts } from "../../../../components/evals/facts";
 import { FileArea } from "../../../../components/evals/file-area";
 import { GuideView } from "../../../../components/evals/guide-view";
-import { KindGuideForm, UnitGuideForm } from "../../../../components/evals/settings-forms";
+import { KindFactsForm, KindGuideForm, KindPageFormatForm, UnitGuideForm } from "../../../../components/evals/settings-forms";
 import { Empty, PageHeader, Panel, Screen, Tag, Toolbar } from "../../../../components/ui/kit";
 import { requireUser } from "../../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../../lib/evals/access.ts";
 import { KIND_GUIDE, UNIT_GUIDE } from "../../../../lib/evals/guide-view.ts";
 import { EVAL_KINDS, EVAL_YEAR, isEvalKind } from "../../../../lib/evals/kinds.ts";
-import { GUIDE_MAX, PAGES_MAX, TITLE_MAX, loadKindSettings, loadUnitSettings } from "../../../../lib/evals/settings.ts";
+import { GUIDE_MAX, PAGES_MAX, TITLE_MAX, kindFactInputs, loadKindSettings, loadUnitSettings, pageFormatInputs } from "../../../../lib/evals/settings.ts";
 import { getView, visibleEvalKinds } from "../../../../lib/tracks/current.ts";
 import { fmtDateTime } from "../../../../lib/format.ts";
 import { fileAreaUnitOf } from "../[unit]/derive.ts";
@@ -21,7 +21,7 @@ export const metadata: Metadata = { title: "평가구분 설정 · 경평AI비�
 const LIMITS = { pagesMax: PAGES_MAX, guideMax: GUIDE_MAX, titleMax: TITLE_MAX };
 
 /**
- * 평가구분 설정 — 평가구분 공통만(공통 지침·지표 작성 지침 목록·판형·공통·여러 지표 자료 파일·실적 기간). 지표 하나의 일(지표 설정·과제 매칭)은
+ * 평가구분 설정 — 평가구분 공통만(공통 지침·지표 작성 지침 목록·판형·공통·여러 지표 자료 파일·실적 기간 등 원문 칸 — 평가담당·관리자는 판형·원문 칸도 여기서 고침). 지표 하나의 일(지표 설정·과제 매칭)은
  * 지표 초안 작업대(/evals/<지표>)의 옆 창, 지표 목록은 /evals 하나(2026-11-26). 옛 탭 주소는 legacySettingsTarget이 새 자리로 넘김
  */
 export default async function EvalSettingsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -100,24 +100,35 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
               )}
             </div>
           </Panel>
-          <Panel title="판형·분량">
+          <Panel title="판형·분량" aside={canManage ? "비운 칸은 값 없음 — 다 비우면 지금 판면 그대로" : undefined}>
+            {canManage ? (
+              <>
+                {kindView.pageFormatBroken && <p className="px-5 pt-4 text-sm text-error max-md:px-4">판형 값의 모양이 틀려 빈 칸으로 보입니다. 다시 적어 저장하면 바로잡힙니다.</p>}
+                <KindPageFormatForm key={`pf:${kindView.kind}:${kindView.updatedAt}`} kind={kindView.kind} groups={pageFormatInputs(kindView.pageFormat)} />
+              </>
+            ) : (
             <div className="p-5 max-md:p-4">
               {kindView.pageFormatBroken ? (
-                <p className="text-sm text-error">판형 값의 모양이 틀립니다. 다시 적재해 주세요(화면에서는 고치지 않습니다).</p>
+                <p className="text-sm text-error">판형 값의 모양이 틀립니다. 평가담당·관리자가 이 화면에서 다시 적으면 바로잡힙니다.</p>
               ) : kindView.pageRows.length ? (
                 <Facts rows={[...kindView.pageRows, { label: "출처", value: kindView.source }, { label: "확인", value: kindView.asOf }].filter((r) => r.value)} />
               ) : (
                 <p className="text-sm text-muted">판형 값이 없습니다(지금 판면 그대로 씀).</p>
               )}
             </div>
+            )}
           </Panel>
           <Panel title="공통·여러 지표 자료 파일" aside="공통은 모든 지표에, 지표 지정은 고른 지표에만 쓰입니다">
             <div className="p-5 max-md:p-4">
               <FileArea kind={kind} unit={null} units={units.map(fileAreaUnitOf)} items={materials.items} canEdit={canManage} />
             </div>
           </Panel>
-          <Panel title="실적 기간·기한 등" aside="적재 원문">
-            <div className="p-5 max-md:p-4">{kindView.facts.length ? <Facts rows={kindView.facts} /> : <p className="text-sm text-muted">적재된 값이 없습니다.</p>}</div>
+          <Panel title="실적 기간·기한 등" aside={canManage ? "원문과 날짜·값을 함께 고침" : "원문"}>
+            {canManage ? (
+              <KindFactsForm key={`facts:${kindView.kind}:${kindView.updatedAt}`} kind={kindView.kind} groups={kindFactInputs(kindView.fields)} />
+            ) : (
+              <div className="p-5 max-md:p-4">{kindView.facts.length ? <Facts rows={kindView.facts} /> : <p className="text-sm text-muted">적재된 값이 없습니다.</p>}</div>
+            )}
           </Panel>
         </div>
       ) : (

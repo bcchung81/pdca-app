@@ -294,7 +294,7 @@ test("evSourceIds: 자료 파일은 spec.sources의 eval만(중복 없이·순�
   const s = {
     ...richMg(),
     sources: [{ kind: "eval", id: "f1", name: "가짜 계획.pdf" }, { kind: "card", id: "m1", name: "x" }, { kind: "eval", id: "f2", name: "y" }, { kind: "eval", id: "f1", name: "z" }],
-    ev: { cards: [{ id: "c1", rev: 3 }, { id: "c2", rev: 1, evalNo: 2 }, { id: "c1", rev: 9 }], pages: 8, guides: { kind: "a".repeat(64), unit: "b".repeat(64) } },
+    ev: { cards: [{ id: "c1", rev: 3 }, { id: "c2", rev: 1, evalNo: 2 }, { id: "c1", rev: 9 }], pages: 8, guides: { kind: "a".repeat(64), unit: "b".repeat(64) }, items: [{ no: 1, pages: 3, themes: ["가"] }, { no: 2, themes: [] }] },
   } as unknown as ReportSectionSpec;
   assert.equal(specIssue(s), null, "근거 목록이 든 지표 초안은 모양 검사를 지남");
   assert.deepEqual(evSourceIds(s), { files: ["f1", "f2"], cards: [{ id: "c1", rev: 3 }, { id: "c2", rev: 1, evalNo: 2 }] });
@@ -304,7 +304,7 @@ test("evSourceIds: 자료 파일은 spec.sources의 eval만(중복 없이·순�
 test("specIssue: spec.ev가 앱이 쓰는 꼴이 아니면 막힘, 없으면(카드 초안·옛 초안) 그대로 통과", () => {
   assert.equal(specIssue(rich()), null);
   assert.equal(specIssue(richMg()), null);
-  for (const ev of [null, [], "x", { cards: null }, { cards: [{ id: 1, rev: 1 }] }, { cards: [{ id: "c", rev: "1" }] }, { cards: [], pages: "8" }, { cards: [], guides: { kind: 1 } }, { cards: [{ id: "c", rev: 1, evalNo: "2" }] }]) {
+  for (const ev of [null, [], "x", { cards: null }, { cards: [{ id: 1, rev: 1 }] }, { cards: [{ id: "c", rev: "1" }] }, { cards: [], pages: "8" }, { cards: [], guides: { kind: 1 } }, { cards: [{ id: "c", rev: 1, evalNo: "2" }] }, { cards: [], items: {} }, { cards: [], items: [{ no: "1", themes: [] }] }, { cards: [], items: [{ no: 1, themes: [1] }] }, { cards: [], items: [{ no: 1, pages: "3", themes: [] }] }]) {
     assert.equal(specIssue({ ...richMg(), ev } as unknown as ReportSectionSpec), "초안 칸 「ev」의 형식이 앱이 쓰는 꼴과 다름", JSON.stringify(ev));
   }
 });

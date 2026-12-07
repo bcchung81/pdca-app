@@ -8,7 +8,8 @@ const ICON = { guide: BookOpen, match: Link2, files: Files } as const;
 
 /**
  * 지표 작업대 머리의 옆 창 단추(지침 · 과제 매칭 N · 자료 N) — 경평 초안 작업대 머리의 단추 자리(DraftWorkspace actions)에 들어가 「수정 이력」과 같은 모양.
- * 모두 주소로 여는 옆 창(derive.ts unitHeadButtons — 열려 있는 창은 눌린 모양, 다시 누르면 닫음). 서버 부품(링크만)
+ * 모두 주소로 여는 옆 창(derive.ts unitHeadButtons — 열려 있는 창은 눌린 모양, 다시 누르면 닫음). 서버 부품(링크만).
+ * 1680px 미만에서는 이름을 감추고 아이콘 + 수만(머리 한 줄에서 긴 지표 이름이 잘리지 않게 — 이름은 aria-label·title)
  */
 export function UnitHeadLinks({ buttons }: { buttons: readonly UnitHeadButton[] }) {
   return (
@@ -27,7 +28,7 @@ export function UnitHeadLinks({ buttons }: { buttons: readonly UnitHeadButton[] 
             className={`${T.iconLabelBtn} ${b.on ? "border-navy bg-navy text-white" : "border-field-line text-ink hover:border-navy"}`}
           >
             <Icon size={16} aria-hidden />
-            <span className={T.deskOnly}>{b.label}</span>
+            <span className="max-[1679px]:hidden">{b.label}</span>
             {b.count !== null && <span className={`font-mono ${b.on ? "text-white" : "text-muted-2"}`}>{b.count}</span>}
           </Link>
         );

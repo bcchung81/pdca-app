@@ -507,7 +507,8 @@ export function DraftWorkspace(
         <div className="relative flex min-w-0 grow flex-col">
           {/* 휴대폰 폭: 칩 줄·보기·확대·저장·BP·내려받기 도구줄을 그리지 않음(초안|구성안·점검은 머리 한 줄로, 배율은 폭 맞춤) */}
           <div className="flex min-h-14 shrink-0 items-center gap-x-2 border-b border-line bg-thead px-5 py-2 max-md:hidden">
-            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto [scrollbar-width:thin]">{props.toolbar}</div>
+            {/* 칩은 자르거나 가로로 밀지 않고 다음 줄로(2026-12-07) */}
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">{props.toolbar}</div>
             <span className="ml-auto flex shrink-0 items-center gap-2">
               {outline && props.hasSpec && (
                 <span role="group" aria-label="보는 판" className="inline-flex overflow-hidden rounded-md border border-field-line">

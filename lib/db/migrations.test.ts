@@ -3443,7 +3443,7 @@ test("평가구분 판정 함수(20261123100000 ④): 역할 3 × 평가담당 �
   });
 });
 
-test("평가구분 설정(20261123110000): 읽기는 성과관리팀·관리자·그 평가구분 평가담당, 평가담당·관리자는 쪽수·지침·평가내용 메모만 고치고(평가내용 목록·칸 나눔·전년 지적·메타·판형·순서·사용 여부·키는 열 권한으로 거절), 로그인 사용자는 설정 행을 넣거나 지우지 못함, 성과관리팀·다른 평가구분 평가담당은 고치기 0행 — 적재 스크립트(서비스 키)는 다 씀", { skip: NO_SEED_CARDS }, async () => {
+test("평가구분 설정(20261123110000): 읽기는 성과관리팀·관리자·그 평가구분 평가담당, 평가담당·관리자는 쪽수·지침·평가내용 메모만 고치고(칸 나눔·전년 지적·지표 메타·순서·사용 여부·키는 열 권한으로 거절 — 평가내용 목록·판형·평가구분 메타는 20261207100000부터 화면 편집), 로그인 사용자는 설정 행을 넣거나 지우지 못함, 성과관리팀·다른 평가구분 평가담당은 고치기 0행 — 적재 스크립트(서비스 키)는 다 씀", { skip: NO_SEED_CARDS }, async () => {
   await withEvalUnits(async () => {
     await db.exec(`
       insert into public.eval_unit_settings (eval_unit_id, year, pages, evals, meta, sort) values
@@ -3483,10 +3483,12 @@ test("평가구분 설정(20261123110000): 읽기는 성과관리팀·관리자�
 
     // 적재 스크립트 칸은 평가담당·관리자도 못 고침(열 권한)
     for (const who of ["inspector", "admin"] as const) {
-      for (const set of ["evals = '[]'", "parts = '[]'", "findings = '[]'", "meta = '{}'", "sort = 2", "active = false", "year = 2027", "eval_unit_id = 'SG-91'"]) {
+      // evals는 20261207100000부터 화면 편집 칸(아래 시험) — 이 목록에서 뺌
+      for (const set of ["parts = '[]'", "findings = '[]'", "meta = '{}'", "sort = 2", "active = false", "year = 2027", "eval_unit_id = 'SG-91'"]) {
         await rejects(() => as(who, () => db.query(`update public.eval_unit_settings set ${set} where eval_unit_id = 'SG-91'`)), /permission denied/);
       }
-      for (const set of ["page_format = '{}'", "meta = '{}'", "kind = '동반성장'", "year = 2027"]) {
+      // page_format·meta는 20261207100000부터 화면 편집 칸(아래 시험) — 이 목록에서 뺌
+      for (const set of ["kind = '동반성장'", "year = 2027"]) {
         await rejects(() => as(who, () => db.query(`update public.eval_kind_settings set ${set} where kind = '동반성장'`)), /permission denied/);
       }
       // 설정 행 넣기·지우기 없음
@@ -3514,6 +3516,49 @@ test("평가구분 설정(20261123110000): 읽기는 성과관리팀·관리자�
     await rejects(() => db.query("delete from public.eval_units where id = 'SG-91'"), /foreign key/);
     // 평가구분 값 check
     await rejects(() => db.query("insert into public.eval_kind_settings (kind, year) values ('경영관리', 2026)"), /eval_kind_settings_kind_check/);
+  });
+});
+
+test("평가구분 설정 화면 편집(20261207100000): 평가내용 목록(evals)·판형(page_format)·평가구분 메타(meta)는 그 평가구분 평가담당·관리자만 1행, 다른 평가구분 평가담당·성과관리팀·부서 담당자는 0행, 앱 서버 표지 없는 직접 호출은 거절 — 모양 check는 그대로, 지표 메타는 여전히 열 권한 거절", { skip: NO_SEED_CARDS }, async () => {
+  await withEvalUnits(async () => {
+    await db.exec(`
+      insert into public.eval_unit_settings (eval_unit_id, year, pages, evals, meta, sort) values
+        ('SG-91', 2026, 6, '[{"no": 1, "title": "더미 평가내용", "themes": ["옛 대주제"], "points": [], "pages": 6}]', '{}', 1), ('CE-91', 2026, 2, '[]', '{}', 1);
+      insert into public.eval_kind_settings (kind, year, page_format, meta) values ('동반성장', 2026, '{}', '{"findings": []}'), ('기관장평가', 2026, '{}', '{}');
+    `);
+    await grantEval("동반성장", "inspector");
+    const evals = `'[{"no": 1, "title": "더미 평가내용", "themes": ["새 대주제 가", "새 대주제 나"], "points": ["새 착안"], "pages": 5.5}]'`;
+    const editEvals = `update public.eval_unit_settings set evals = ${evals}, updated_by = auth.uid(), updated_at = now() where eval_unit_id = $1`;
+    const editKind = `update public.eval_kind_settings set page_format = '{"paper": {"name": "A4", "widthMm": 210, "heightMm": 297}}', meta = '{"findings": [], "draftDue": {"raw": "더미 기한", "date": "2026-12-18"}}', updated_by = auth.uid() where kind = $1`;
+    // 평가담당(동반성장): 자기 평가구분만
+    assert.equal((await as("inspector", () => db.query(editEvals, ["SG-91"]))).affectedRows, 1, "평가담당 ○");
+    assert.equal((await as("inspector", () => db.query(editEvals, ["CE-91"]))).affectedRows, 0, "다른 평가구분 지표 ×");
+    assert.equal((await as("inspector", () => db.query(editKind, ["동반성장"]))).affectedRows, 1);
+    assert.equal((await as("inspector", () => db.query(editKind, ["기관장평가"]))).affectedRows, 0, "다른 평가구분 ×");
+    // 성과관리팀·부서 담당자는 0행, 관리자는 둘 다
+    for (const who of ["pmo", "license"] as const) {
+      assert.equal((await as(who, () => db.query(editEvals, ["SG-91"]))).affectedRows, 0, who);
+      assert.equal((await as(who, () => db.query(editKind, ["동반성장"]))).affectedRows, 0, who);
+    }
+    assert.equal((await as("admin", () => db.query(editEvals, ["CE-91"]))).affectedRows, 1, "관리자 ○");
+    assert.equal((await as("admin", () => db.query(editKind, ["기관장평가"]))).affectedRows, 1);
+    // 표지 없는 직접 호출은 평가담당·관리자도 거절
+    for (const who of ["inspector", "admin"] as const) {
+      await rejects(() => as(who, () => db.query(editEvals, ["SG-91"]), null), /row-level security/);
+      await rejects(() => as(who, () => db.query(editKind, ["동반성장"]), null), /row-level security/);
+    }
+    const row = (await db.query<{ themes: unknown; pages: unknown; paper: unknown; due: unknown; findings: unknown }>(
+      "select s.evals->0->'themes' themes, s.evals->0->'pages' pages, k.page_format->'paper'->'name' paper, k.meta->'draftDue'->'date' due, k.meta->'findings' findings from public.eval_unit_settings s, public.eval_kind_settings k where s.eval_unit_id = 'SG-91' and k.kind = '동반성장'",
+    )).rows[0];
+    assert.deepEqual({ ...row }, { themes: ["새 대주제 가", "새 대주제 나"], pages: 5.5, paper: "A4", due: "2026-12-18", findings: [] });
+    // 모양 check는 그대로(배열·객체)
+    await rejects(() => as("inspector", () => db.query("update public.eval_unit_settings set evals = '{}' where eval_unit_id = 'SG-91'")), /eval_unit_settings_evals_shape/);
+    await rejects(() => as("inspector", () => db.query("update public.eval_kind_settings set page_format = '[]' where kind = '동반성장'")), /eval_kind_settings_page_format_shape/);
+    await rejects(() => as("inspector", () => db.query("update public.eval_kind_settings set meta = '[]' where kind = '동반성장'")), /eval_kind_settings_meta_shape/);
+    // 지표 메타·칸 나눔·전년 지적은 여전히 적재 스크립트만
+    for (const set of ["meta = '{}'", "parts = '[]'", "findings = '[]'"]) {
+      await rejects(() => as("admin", () => db.query(`update public.eval_unit_settings set ${set} where eval_unit_id = 'SG-91'`)), /permission denied/);
+    }
   });
 });
 
@@ -3585,6 +3630,8 @@ test("앱 서버 경유 표지 — 평가구분 표(20261123100000·202611231100
       },
       { name: "지표 설정 고치기(평가담당)", table: "eval_unit_settings", who: "inspector", update: "update public.eval_unit_settings set guide = '표지 시험' where eval_unit_id = 'SG-91'", cleanup: "" },
       { name: "평가구분 설정 고치기(평가담당)", table: "eval_kind_settings", who: "inspector", update: "update public.eval_kind_settings set guide = '표지 시험' where kind = '동반성장'", cleanup: "" },
+      { name: "평가내용 목록 고치기(평가담당 — 20261207100000)", table: "eval_unit_settings", who: "inspector", update: "update public.eval_unit_settings set evals = '[{\"no\": 1, \"themes\": [\"표지 시험\"]}]' where eval_unit_id = 'SG-91'", cleanup: "" },
+      { name: "판형·원문 칸 고치기(평가담당 — 20261207100000)", table: "eval_kind_settings", who: "inspector", update: "update public.eval_kind_settings set page_format = '{\"refPt\": 11}', meta = '{\"owner\": \"표지 시험\"}' where kind = '동반성장'", cleanup: "" },
       {
         name: "과제 매칭(평가담당)", table: "eval_unit_cards", who: "inspector",
         setup: `insert into public.eval_unit_cards (eval_unit_id, year, card_id, eval_no) values ('SG-91', 2026, ${c}, 1)`,

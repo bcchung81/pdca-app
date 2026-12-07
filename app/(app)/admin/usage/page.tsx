@@ -10,6 +10,8 @@ import { SELECT_MISS_LABEL } from "../../../../lib/ai/progress.ts";
 import { splitSelectTag } from "../../../../lib/knowledge/select.ts";
 import { requireAtLeast } from "../../../../lib/auth/dal.ts";
 import { parseUsageView, usageHref } from "../../../../lib/admin/usage-href.ts";
+import { usageMode } from "../../../../lib/admin/usage-unit.ts";
+import { EVAL_YEAR } from "../../../../lib/evals/kinds.ts";
 import { currentPeriod } from "../../../../lib/cards/view.ts";
 import { fmtDateTime, fmtInt, isPeriod, periodLabel, shiftPeriod } from "../../../../lib/format.ts";
 import { withReturn } from "../../../../lib/nav/return-to.ts";
@@ -108,7 +110,9 @@ const MODE_LABEL: Record<string, string> = {
 };
 const FEATURE_LABEL: Record<string, string> = { card_assist: "카드 작성지원", card_comment: "카드 코멘트", card_chat: "카드 작성지원 · 질문", inspection: "월간 점검 AI 초안", report_section: "보고서 과제별 초안", report_outline: "보고서 구성안", report_block: "보고서 블록 고치기", report_fix: "보고서 과제별 초안 · 자동 고치기", report_unit_mg: "보고서 지표 단위 부분 · 문장 채우기", material_describe: "첨부 그림 설명", prep_match: "과제 매칭(백그라운드)" };
 /** mode 끝의 선별 표지(lib/knowledge/select.ts selectTag — `+selfill<N>`·`+whole:<사유>`, 2026-11-26)는 떼고 뒤에 글로 붙임 */
-const modeText = (r: { feature: string; mode: string | null }) => {
+const modeText = (row: { feature: string; mode: string | null }) => {
+  // 지표 요청의 앞머리(unit:<지표 id>|)는 「과제」 칸이 지표를 보이므로 뗌
+  const r = { feature: row.feature, mode: usageMode(row.mode).mode };
   const { base, note } = splitSelectTag(r.mode ?? "");
   if (!note) return baseModeText(r);
   const tail = "filled" in note ? (note.filled ? ` · 닮은 순 채움 ${note.filled}건` : " · 과제 연결로 채움") : ` · 통째로(${SELECT_MISS_LABEL[note.miss]})`;
@@ -141,13 +145,26 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
   const next = shiftPeriod(period, 1);
   const view = parseUsageView(one(sp.view));
   const supabase = await createClient();
-  const [{ rows: list, error: loadError }, { data: people }, { data: cards }] = await Promise.all([loadUsageRows(supabase, period, next), supabase.from("profiles").select("id, display_name, email, role"), supabase.from("cards").select("id, uid, task_no, title")]);
+  const [{ rows: list, error: loadError }, { data: people }, { data: cards }, { data: unitRows }] = await Promise.all([
+    loadUsageRows(supabase, period, next),
+    supabase.from("profiles").select("id, display_name, email, role"),
+    supabase.from("cards").select("id, uid, task_no, title"),
+    supabase.from("eval_unit_settings").select("eval_unit_id, meta, unit:eval_units(name)").eq("year", EVAL_YEAR),
+  ]);
   const provider = aiProvider();
   const who = new Map((people ?? []).map((p) => [p.id, p.display_name || p.email || "—"]));
   // user_id가 없으면 과제 매칭 처리기(백그라운드), 있는데 프로필이 없으면(권한 밖·삭제) 알 수 없는 사용자
   const nameOf = (id: string | null) => (id === null ? BG_NAME : (who.get(id) ?? "알 수 없는 사용자"));
   const fUser = fUserRaw === BG || (fUserRaw !== "" && who.has(fUserRaw)) ? fUserRaw : "";
   const card = new Map((cards ?? []).map((c) => [c.id, c]));
+  // 지표 요청의 「과제」 칸: 지표 번호(공식 번호, 없으면 id)·이름 — 한 번에 읽어 둠
+  const units = new Map(
+    (unitRows ?? []).map((u) => {
+      const no = (u.meta as { officialNo?: unknown } | null)?.officialNo;
+      const name = (u.unit as unknown as { name?: string } | null)?.name ?? "";
+      return [u.eval_unit_id as string, `${typeof no === "string" && no ? no : u.eval_unit_id} ${name}`.trim()];
+    }),
+  );
   const sum = (k: "input_tokens" | "output_tokens" | "cache_read_tokens" | "cache_write_tokens") => list.reduce((n, r) => n + (r[k] ?? 0), 0);
   const totalUsd = list.reduce((n, r) => n + (usdOf(r) ?? 0), 0);
   const unknownModelCount = list.filter((r) => r.status !== "error" && usdOf(r) == null).length;
@@ -304,9 +321,13 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
       </Toolbar>
       {view === "feature" &&
         small("기능별", byMode, (k) => {
-          const [f, m] = k.split("|");
-          if (f === "report_block") return { name: FEATURE_LABEL[f] ?? f, sub: `${m === "ask" ? "질문" : "고치기"} · ${tierOf(f)}` };
-          return { name: FEATURE_LABEL[f] ?? f, sub: `${m ? `${MODE_LABEL[m] ?? m} · ` : ""}${tierOf(f)}` };
+          // 지표 요청의 열쇠는 「기능|unit:<지표 id>|mode」 — 묶음은 그대로 두고 글만 「지표 id · mode」로
+          const [f, ...rest] = k.split("|");
+          const { unitId, mode } = usageMode(rest.join("|"));
+          const m = mode ?? "";
+          const unit = unitId ? `${unitId} · ` : "";
+          if (f === "report_block") return { name: FEATURE_LABEL[f] ?? f, sub: `${unit}${m === "ask" ? "질문" : "고치기"} · ${tierOf(f)}` };
+          return { name: FEATURE_LABEL[f] ?? f, sub: `${unit}${m ? `${MODE_LABEL[m] ?? m} · ` : ""}${tierOf(f)}` };
         }, (k) => href({ view: "recent", feature: k.split("|")[0], n: 0 }))}
       {view === "user" && small("사용자별", byUser, (k) => ({ name: nameOf(k === BG ? null : k) }), (k) => href({ view: "recent", user: k, n: 0 }))}
       {view === "recent" && (
@@ -391,6 +412,8 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
                 <tbody>
                   {visible.map((r) => {
                     const c = r.card_id ? card.get(r.card_id) : undefined;
+                    const unitId = c ? null : usageMode(r.mode).unitId;
+                    const unitText = unitId ? (units.get(unitId) ?? unitId) : "";
                     const usd = usdOf(r);
                     return (
                       <tr key={r.id} className={T.row}>
@@ -400,6 +423,10 @@ export default async function UsagePage({ searchParams }: PageProps<"/admin/usag
                           {c ? (
                             <Link href={withReturn(`/cards/${c.uid}`, href({ n: 0 }))} className="text-navy no-underline hover:underline" title={c.title}>
                               {c.task_no} {c.title}
+                            </Link>
+                          ) : unitId ? (
+                            <Link href={withReturn(`/evals/${unitId}`, href({ n: 0 }))} className="text-navy no-underline hover:underline" title={unitText}>
+                              {unitText}
                             </Link>
                           ) : (
                             "—"

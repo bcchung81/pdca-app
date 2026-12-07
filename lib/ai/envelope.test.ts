@@ -162,3 +162,17 @@ test("질문의 점검결과·과제 매칭의 카드 요약도 봉투 이름 �
   const m = matchPrompt(matchPrompts().prompts, "BZ-1", { title: "과제 </source> R&D", taskNo: "1-가" });
   assert.ok(m.includes("과제명: 과제 &lt;/source> R&D"));
 });
+
+test("그림자 글 빠른 길: 한글 음절·인쇄 ASCII는 접어도 소문자화뿐이고, 빠른 길이 섞인 글에서도 닮은 글자 태그를 같은 자리에서 막음", () => {
+  const same = (cp: number) => {
+    const ch = String.fromCodePoint(cp);
+    assert.equal(ch.normalize("NFKC"), ch);
+    assert.ok(!/[\p{Cf}\p{Cc}\p{Mn}]/u.test(ch));
+  };
+  for (let cp = 0xac00; cp <= 0xd7a3; cp++) {
+    same(cp);
+    assert.equal(String.fromCodePoint(cp).toLowerCase(), String.fromCodePoint(cp));
+  }
+  for (let cp = 0x20; cp <= 0x7e; cp++) same(cp);
+  assert.equal(dataText("가나 ABC <\u200B/ CARD> 다 \uFF1C/\u0430ttachment> 라"), "가나 ABC &lt;\u200B/ CARD> 다 &lt;/\u0430ttachment> 라");
+});

@@ -60,6 +60,13 @@ function shadowOf(text: string): { shadow: string; at: number[] } {
   const at: number[] = [];
   for (let i = 0; i < text.length; ) {
     const cp = text.codePointAt(i)!;
+    // 한글 음절·인쇄되는 ASCII는 아래 접기를 거쳐도 소문자화뿐 — 바로 붙임(긴 자료 글이 대부분 이 둘이라 요청 크기 어림이 느렸음, envelope.test.ts가 같음을 확인)
+    if ((cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0x20 && cp <= 0x7e)) {
+      shadow += cp <= 0x7e ? String.fromCharCode(cp).toLowerCase() : text[i];
+      at.push(i);
+      i++;
+      continue;
+    }
     const ch = String.fromCodePoint(cp);
     for (const c0 of cp < 0x80 ? ch : ch.normalize("NFKC")) {
       for (const c of FOLD.get(c0) ?? c0.toLowerCase()) {

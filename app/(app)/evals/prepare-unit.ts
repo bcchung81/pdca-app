@@ -18,7 +18,7 @@ import { type AiRequestStart, startAiRequest } from "../../../lib/ai/request-log
 import type { MgEngineInput, MgEngineSets } from "../../../lib/ai/run.ts";
 import type { CurrentUser } from "../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../lib/evals/access.ts";
-import { changedLines, type UnitNow } from "../../../lib/evals/changed.ts";
+import { changedLines, evItemsMeta, type UnitNow } from "../../../lib/evals/changed.ts";
 import { type EvMinShape, evItemVolumeWarnings, evLimits, evMinTableWarnings, evTitleTimingWarnings } from "../../../lib/evals/engine.ts";
 import { guideHash } from "../../../lib/evals/guide.ts";
 import type { EvFileView, EvSibling } from "../../../lib/evals/file-sections.ts";
@@ -30,7 +30,7 @@ import { evAssemble, fileStamp } from "../../../lib/evals/assemble.ts";
 import type { EvalLedgerRow } from "../../../lib/evals/match.ts";
 import type { PageFormat } from "../../../lib/evals/page-format.ts";
 import { ledgerTargetDoneWarnings, otherItemNumberWarnings, planDoneWarnings } from "../../../lib/evals/plan-check.ts";
-import { type KindSettingsDbRow, type UnitSettingsDbRow, type UnitSettingsView, toKindView, toUnitView } from "../../../lib/evals/settings.ts";
+import { type KindSettingsDbRow, type UnitSettingsDbRow, type UnitSettingsView, readEvalItems, toKindView, toUnitView } from "../../../lib/evals/settings.ts";
 import { subjectOf, unitModePattern, unitMode } from "../../../lib/evals/subject.ts";
 import { type EvLedger, type EvalMatchRow, confirmedLedgers, evCardJson, evItemPages, evThemeCount, missingLedgers } from "../../../lib/evals/unit-card.ts";
 import { isoDay } from "../../../lib/format.ts";
@@ -474,7 +474,7 @@ export async function loadUnitChanges(supabase: SupabaseClient, unitId: string, 
     const [{ data: fileRows }, { data: matchRows }, { data: unitRow }, { data: kindRow }] = await Promise.all([
       files.length ? supabase.from("eval_materials").select("id, file_name, parser_version, parsed_chars, ai_excluded, eval_unit_id, unit_ids").in("id", files) : Promise.resolve({ data: [] }),
       supabase.from("eval_unit_cards").select("card_id, eval_no, status").eq("eval_unit_id", unitId).eq("year", year),
-      supabase.from("eval_unit_settings").select("pages, guide").eq("eval_unit_id", unitId).eq("year", year).maybeSingle(),
+      supabase.from("eval_unit_settings").select("pages, guide, evals").eq("eval_unit_id", unitId).eq("year", year).maybeSingle(),
       supabase.from("eval_kind_settings").select("guide").eq("kind", evalKind).eq("year", year).maybeSingle(),
     ]);
     const conf = await confirmedOf(supabase, (matchRows ?? []) as EvalMatchRow[]);
@@ -490,6 +490,7 @@ export async function loadUnitChanges(supabase: SupabaseClient, unitId: string, 
       ledgers: conf.ledgers.map((l) => ({ id: l.id, taskNo: l.taskNo, title: l.title, dataRev: Number(l.dataRev ?? 0) })),
       pages: unitRow?.pages === null || unitRow?.pages === undefined ? null : Number(unitRow.pages),
       guides: { kind: guideHash(kindRow?.guide), unit: guideHash(unitRow?.guide) },
+      ...(unitRow ? { items: evItemsMeta(readEvalItems(unitRow.evals)) } : {}),
     };
     return changedLines(spec, now);
   } catch (e) {

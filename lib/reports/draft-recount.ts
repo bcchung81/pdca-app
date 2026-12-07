@@ -106,7 +106,8 @@ const part = (p: Obj) =>
   strs(p, "key", "evalTitle", "themeTitle", "mark", "title") && isNum(p.evalNo) && isNum(p.themeNo) && optStrs(p, "story", "why", "subStory", "chip") && opt(isObj)(p.frame);
 // 평가구분 지표 초안의 근거 목록(spec.ev — EvDraftMeta): 매칭 카드는 id·쓸 때 data_rev·평가내용 번호, 쪽수·지침 해시는 있으면 타입만
 const evCard = (c: Obj) => strs(c, "id") && isNum(c.rev) && opt(isNum)(c.evalNo);
-const evMeta = (m: Obj) => objList(evCard)(m.cards) && opt(isNum)(m.pages) && opt(obj((g) => optStrs(g, "kind", "unit")))(m.guides);
+const evItem = (it: Obj) => isNum(it.no) && opt(isNum)(it.pages) && strList(it.themes);
+const evMeta = (m: Obj) => objList(evCard)(m.cards) && opt(isNum)(m.pages) && opt(obj((g) => optStrs(g, "kind", "unit")))(m.guides) && opt(objList(evItem))(m.items);
 const mgMeta = (m: Obj) =>
   strs(m, "indicator") && objList(part)(m.parts) && strList(m.at) && opt(isNum)(m.pages) && opt(strList)(m.finding) && opt(objList((c) => strs(c, "item", "drop", "keep", "why")))(m.conflicts);
 
@@ -182,6 +183,15 @@ export interface EvDraftMeta {
   pages?: number;
   /** 지침 해시(쓸 때 — 평가구분 공통 kind·지표 unit) */
   guides?: { kind?: string; unit?: string };
+  /** 평가내용별 대주제·쪽(쓸 때 설정 — 2026-12-07부터. 없는 옛 초안은 「대주제·평가내용 쪽 바뀜」을 견주지 않음, lib/evals/changed.ts evItemsMeta) */
+  items?: EvDraftItem[];
+}
+
+/** 지표 초안에 남는 평가내용 하나의 설정(쓸 때 값 — 쪽이 없으면 열쇠 없음) */
+export interface EvDraftItem {
+  no: number;
+  pages?: number;
+  themes: string[];
 }
 
 /** 지표 초안의 근거 id: 자료 파일(spec.sources의 eval, 중복 없이)·매칭 원장(spec.ev.cards, 같은 id는 처음 것). 모양 검사(specIssue)를 지난 spec에 씀 */

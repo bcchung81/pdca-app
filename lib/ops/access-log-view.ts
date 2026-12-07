@@ -22,6 +22,8 @@ export const DOWNLOAD_NAME: Record<string, string> = {
   report_html: "경평 초안 HTML",
   unit_hwpx: "지표 한 파일 한글",
   unit_hwpx_screen: "사업 조판 한글(화면 그대로)",
+  eval_hwpx_screen: "지표 초안 한글(화면 그대로)",
+  eval_kind_hwpx_screen: "평가구분 한 권 한글(화면 그대로)",
   inspection_summary_md: "월간 점검 취합 보고(MD)",
   cards_csv: "과제 원장 목록(CSV)",
   inspections_csv: "월간 점검 결과(CSV)",

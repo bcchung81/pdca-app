@@ -56,5 +56,6 @@ test("detailText: 내려받기 종류·이름·줄 수, 사용자 관리 작업�
   assert.equal(detailText("login", null), "");
   assert.equal(detailText("download", "글"), "");
   assert.equal(detailText("download", { kind: "unit_hwpx_screen", name: "지표9_조직.hwpx" }), "사업 조판 한글(화면 그대로) · 지표9_조직.hwpx");
-  assert.ok(Object.keys(DOWNLOAD_NAME).length === 10);
+  assert.equal(detailText("download", { kind: "eval_kind_hwpx_screen", name: "동반성장_2026년도 지표 초안.hwpx" }), "평가구분 한 권 한글(화면 그대로) · 동반성장_2026년도 지표 초안.hwpx");
+  assert.ok(Object.keys(DOWNLOAD_NAME).length === 12);
 });

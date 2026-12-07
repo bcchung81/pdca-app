@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CHANGED_HEAD, type UnitNow, changedLines } from "./changed.ts";
+import { CHANGED_HEAD, type UnitNow, changedLines, evItemsMeta } from "./changed.ts";
 import type { ReportSectionSpec } from "../reports/section.ts";
 import { warningLevel } from "../reports/warning-levels.ts";
 
@@ -92,4 +92,32 @@ test("재료 바뀜: 근거 파일이 이 지표 범위에서 빠지면 한 줄(
 
 test("재료 바뀜: 참고 등급(초안을 막지 않음)", () => {
   assert.equal(warningLevel(`${CHANGED_HEAD}: 지표 작성 지침이 집필 뒤 바뀌었습니다.`), "info");
+});
+
+test("재료 바뀜: 평가내용별 대주제·쪽 — 쓸 때 기록(spec.ev.items)과 지금 값이 다르면 갈래마다 한 줄(쪽수 뒤·지침 앞), 기록이 없는 옛 초안·지금 값이 없으면 견주지 않음", () => {
+  const items = evItemsMeta([
+    { no: 1, pages: 3, themes: ["추진 배경", " 추진성과 ", ""] },
+    { no: 2, pages: null, themes: [] },
+  ]);
+  assert.deepEqual(items, [{ no: 1, pages: 3, themes: ["추진 배경", "추진성과"] }, { no: 2, themes: [] }], "빈 대주제는 빼고 쪽이 없으면 열쇠 없음");
+  const withItems = spec({ ev: { cards: [{ id: "c1", rev: 3 }, { id: "c2", rev: 0, evalNo: 2 }], pages: 6, guides: { kind: "aaaa1111", unit: "" }, items } } as Partial<ReportSectionSpec>);
+  assert.deepEqual(changedLines(withItems, { ...same, items }), [], "같으면 없음");
+  const now = evItemsMeta([
+    { no: 1, pages: 2.5, themes: ["추진성과", "추진 배경"] },
+    { no: 2, pages: 3, themes: ["새 대주제"] },
+  ]);
+  assert.deepEqual(changedLines(withItems, { ...same, pages: 5, guides: { kind: "bbbb2222", unit: "" }, items: now }), [
+    "재료 바뀜: 배정 쪽수가 6쪽에서 5쪽으로 바뀌었습니다.",
+    "재료 바뀜: 평가내용 1·2의 대주제가 집필 뒤 바뀌었습니다(구성안을 다시 짜면 새 대주제로 나눔).",
+    "재료 바뀜: 평가내용별 쪽이 집필 뒤 바뀌었습니다 — 평가내용 1 3쪽 → 2.5쪽 · 평가내용 2 없음 → 3쪽.",
+    "재료 바뀜: 평가구분 공통 지침이 집필 뒤 바뀌었습니다.",
+  ]);
+  // 순서만 바뀐 대주제도 바뀜, 이름 앞뒤 공백만 다른 것은 같음
+  assert.equal(changedLines(withItems, { ...same, items: evItemsMeta([{ no: 1, pages: 3, themes: ["추진성과", "추진 배경"] }, { no: 2, pages: null, themes: [] }]) }).length, 1);
+  assert.deepEqual(changedLines(withItems, { ...same, items: evItemsMeta([{ no: 1, pages: 3, themes: [" 추진 배경", "추진성과 "] }, { no: 2, pages: null, themes: [] }]) }), []);
+  // 옛 초안(items 기록 없음)은 지금 값이 달라도 알리지 않음 · 지금 값을 못 읽었으면(items 없음) 견주지 않음 · 한쪽에만 있는 번호는 건너뜀
+  assert.deepEqual(changedLines(spec(), { ...same, items: now }), []);
+  assert.deepEqual(changedLines(withItems, same), []);
+  assert.deepEqual(changedLines(withItems, { ...same, items: [{ no: 1, pages: 3, themes: ["추진 배경", "추진성과"] }, { no: 3, themes: ["x"] }] }), []);
+  for (const l of changedLines(withItems, { ...same, items: now })) assert.equal(warningLevel(l), "info", l);
 });

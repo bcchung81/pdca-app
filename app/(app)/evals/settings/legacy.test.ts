@@ -55,7 +55,8 @@ test("지표 설정 저장(saveUnitSettings)은 지침(guide)을 읽지도 보�
   const unit = body("saveUnitSettings");
   assert.ok(unit.length > 100);
   assert.ok(!/guide/.test(unit), "saveUnitSettings 본문에 guide가 없음");
-  assert.match(unit, /\.update\(\{ pages: pages\.value, item_notes: itemNotes, updated_by/);
+  // 2026-12-07(EVS F1): 평가내용 칸(evals)도 보냄 — 양식에 평가내용 칸이 있을 때만, 지침은 여전히 안 보냄
+  assert.match(unit, /\.update\(\{ pages: pages\.value, item_notes: itemNotes, \.\.\.\(evals !== undefined \? \{ evals \} : \{\}\), updated_by/);
   assert.match(body("saveUnitGuide"), /\.update\(\{ guide: guide\.value, updated_by/);
   const form = src("../../../../components/evals/settings-forms.tsx");
   const unitForm = form.slice(form.indexOf("export function UnitSettingsForm"), form.indexOf("export function UnitGuideForm"));

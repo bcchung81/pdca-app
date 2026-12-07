@@ -72,7 +72,7 @@ export function ReportToolbar({
   const unitChip = unit ? unitUsedChip(spec.sources) : null;
   return (
     <>
-      {/* 막힘 경고 칩은 맨 앞 — 도구줄이 한 줄 띠라 칩이 많으면 끝이 잘려 안 보일 수 있음 */}
+      {/* 막힘 경고 칩은 맨 앞 — 칩이 많아 줄이 바뀌어도 첫 줄에 */}
       {failTag}
       {stale && (
         <Tag tone="warnSolid" title="초안을 만든 뒤 원장 카드가 바뀌었습니다">

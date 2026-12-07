@@ -1,7 +1,7 @@
 // 평가구분 지표 적재 JSON — 타입·검증·자체 검산·덮어쓰기 합치기·적재 계획·실적표 내보내기(순수). 계획 §3.3·§4.6, 핸드오프 §4.4·§10.4.
 // 입력은 회신 엑셀을 바꾼 것(reply-xlsx.ts) 또는 손으로 쓴 JSON. 파일·DB 입출력은 scripts/evals/load.ts만 합니다.
 // 원문 글 칸과 파생 칸(쪽·배점·날짜)을 함께 둡니다 — 파생을 못 하면 null로 두고 경고(추측하지 않음).
-// 화면이 고치는 칸(지표 pages·guide·item_notes, 평가구분 guide)은 --force가 아니면 DB의 지금 값을 지킵니다.
+// 화면이 고치는 칸(지표 pages·guide·item_notes·평가내용별 themes·points·pages, 평가구분 guide·page_format·meta 원문 칸)은 --force가 아니면 DB의 지금 값을 지킵니다.
 
 import { z } from "zod";
 import { canonicalJson } from "../cards/fixed.ts";
@@ -9,6 +9,7 @@ import { compareUnitId } from "../cards/view.ts";
 import type { LooseJson } from "../loose-json.ts";
 import { EVAL_KINDS, EVAL_KIND_PREFIX, EVAL_YEAR, type EvalKind, evalKindOfUnit, isEvalUnitId } from "./kinds.ts";
 import { PageFormatSchema } from "./page-format.ts";
+import { KIND_FIELDS } from "./settings.ts";
 
 export const LOAD_VERSION = 1;
 
@@ -398,6 +399,32 @@ function unitMeta(u: EvalLoadUnit) {
   };
 }
 
+/** 비었다고 볼 값(지킬 화면 값이 없음 — 처음 싣는 칸) */
+const blankValue = (v: LooseJson | undefined) => v === undefined || v === null || (typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 0);
+const asObj = (v: LooseJson | undefined): Record<string, LooseJson> => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, LooseJson>) : {});
+
+/** 평가내용에서 화면이 고치는 칸(설정 화면 — lib/evals/settings.ts mergeEvalItems) */
+const SCREEN_ITEM_FIELDS = ["themes", "points", "pages"] as const;
+
+/**
+ * 파일 평가내용에 DB의 화면 값을 얹음: 번호가 같은 DB 항목의 themes·points·pages가 파일과 다르면 DB 값(지킨 칸은 kept에 「evals.<번호>.<칸>」).
+ * 번호·제목·비고 등 나머지 칸과 항목 수는 파일 그대로. DB 항목에 칸이 없으면 파일 값
+ */
+function keepItemEdits(id: string, items: EvalLoadUnit["evals"], prev: LooseJson, kept: LoadPlan["kept"]): EvalLoadUnit["evals"] {
+  const before = new Map((Array.isArray(prev) ? prev : []).map((p) => asObj(p)).filter((p) => typeof p.no === "number").map((p) => [p.no as number, p]));
+  return items.map((e) => {
+    const p = before.get(e.no);
+    if (!p) return e;
+    let out = e;
+    for (const f of SCREEN_ITEM_FIELDS) {
+      if (p[f] === undefined || same(p[f], e[f] as LooseJson)) continue;
+      out = { ...out, [f]: p[f] };
+      kept.push({ id, field: `evals.${e.no}.${f}` });
+    }
+    return out;
+  });
+}
+
 export function planLoad(json: EvalLoad, db: DbEvalState, opts: { force?: boolean } = {}): LoadPlan {
   const force = !!opts.force;
   const plan: LoadPlan = { units: [], kindSettings: [], unitSettings: [], unitCards: [], deactivate: [], droppedCards: [], kept: [], lines: [] };
@@ -413,7 +440,22 @@ export function planLoad(json: EvalLoad, db: DbEvalState, opts: { force?: boolea
       plan.kept.push({ id: k.kind, field: "guide" });
       guide = prev.guide;
     }
-    const row: KindSettingsRow = { kind: k.kind, year, guide, page_format: k.pageFormat, meta: kindMeta(k, json) };
+    // 판형은 통째로, meta는 화면이 고치는 원문 칸(KIND_FIELDS)마다 — DB에 값이 있고 파일과 다르면 DB 값
+    let pageFormat: LooseJson = k.pageFormat;
+    const meta: Record<string, LooseJson> = kindMeta(k, json) as unknown as Record<string, LooseJson>;
+    if (prev && !force) {
+      if (!blankValue(prev.page_format) && !same(prev.page_format, pageFormat)) {
+        plan.kept.push({ id: k.kind, field: "page_format" });
+        pageFormat = prev.page_format;
+      }
+      const prevMeta = asObj(prev.meta);
+      for (const { key } of KIND_FIELDS) {
+        if (prevMeta[key] === undefined || same(prevMeta[key], meta[key])) continue;
+        plan.kept.push({ id: k.kind, field: `meta.${key}` });
+        meta[key] = prevMeta[key];
+      }
+    }
+    const row: KindSettingsRow = { kind: k.kind, year, guide, page_format: pageFormat, meta };
     const diff = changed(row as unknown as Record<string, LooseJson>, prev as unknown as Record<string, LooseJson> | undefined);
     if (diff.length) {
       plan.kindSettings.push(row);
@@ -435,7 +477,9 @@ export function planLoad(json: EvalLoad, db: DbEvalState, opts: { force?: boolea
     const prev = db.unitSettings.find((r) => r.eval_unit_id === u.id && r.year === year);
     let pages: number | null = u.pages;
     let guide = u.guide;
+    let evals = u.evals;
     if (prev && !force) {
+      evals = keepItemEdits(u.id, evals, prev.evals, plan.kept);
       if (!same(prev.pages, pages)) {
         plan.kept.push({ id: u.id, field: "pages" });
         pages = prev.pages;
@@ -450,7 +494,7 @@ export function planLoad(json: EvalLoad, db: DbEvalState, opts: { force?: boolea
       year,
       pages,
       parts: u.parts.items,
-      evals: u.evals,
+      evals,
       guide,
       // 사람이 적는 칸(평가내용별 사업명·메모) — 회신에 칸이 없어 --force여도 지금 값을 둠
       item_notes: prev?.item_notes ?? {},
@@ -489,7 +533,7 @@ export function planLoad(json: EvalLoad, db: DbEvalState, opts: { force?: boolea
     plan.deactivate.push(r.eval_unit_id);
     plan.lines.push(`지표 ${r.eval_unit_id} 끔(active = false — 이번 자료에 없음)`);
   }
-  for (const k of plan.kept) plan.lines.push(`${k.id} ${k.field}: 화면에서 고친 값을 지킴(파일 값과 다름 — 덮으려면 --force)`);
+  for (const k of plan.kept) plan.lines.push(`${k.id} ${k.field}: 화면 수정이라 건너뜀(DB 값을 지킴 — 파일 값과 다름, 덮으려면 --force)`);
   return plan;
 }
 

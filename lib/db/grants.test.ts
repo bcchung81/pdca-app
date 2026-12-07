@@ -123,9 +123,9 @@ const TABLE_WRITES = [
   // 평가담당 지정(관리자만 — 정책 is_admin + 표지, 지정 가드·감사 트리거 — 20261123100000)
   "authenticated INSERT public.eval_managers",
   "authenticated DELETE public.eval_managers",
-  // 평가구분 설정(20261123110000): 행·나머지 칸은 적재 스크립트(서비스 키)만, 평가담당은 지침·쪽수·평가내용 메모만 고침. 매칭은 평가담당이 행 전체
-  "authenticated UPDATE(guide,updated_at,updated_by) public.eval_kind_settings",
-  "authenticated UPDATE(guide,item_notes,pages,updated_at,updated_by) public.eval_unit_settings",
+  // 평가구분 설정(20261123110000 · 화면 편집 20261207100000): 행·나머지 칸은 적재 스크립트(서비스 키)만, 평가담당은 지침·쪽수·평가내용 메모·평가내용 목록(대주제·착안사항·쪽)·판형·원문 칸만 고침. 매칭은 평가담당이 행 전체
+  "authenticated UPDATE(guide,meta,page_format,updated_at,updated_by) public.eval_kind_settings",
+  "authenticated UPDATE(evals,guide,item_notes,pages,updated_at,updated_by) public.eval_unit_settings",
   "authenticated INSERT public.eval_unit_cards",
   "authenticated UPDATE public.eval_unit_cards",
   "authenticated DELETE public.eval_unit_cards",

@@ -15,6 +15,7 @@ import type { ReportSource } from "../reports/section.ts";
 import type { LooseJson } from "../loose-json.ts";
 import { type EvMinShape, evFillVolume, evLimits, evMinShape } from "./engine.ts";
 import { type EvFileView, type EvSibling, evFileViews, evViewFiles } from "./file-sections.ts";
+import { evItemsMeta } from "./changed.ts";
 import { guideFillLead, guideHash } from "./guide.ts";
 import { type EvFile, type EvKnown, evBuild, evKnown } from "./known.ts";
 import { evalLens } from "./lens.ts";
@@ -115,6 +116,7 @@ export function evAssemble(input: EvAssembleInput): EvAssembled {
     cards: ledgers.map((l) => ({ id: l.id, rev: Number(l.dataRev ?? 0), ...(l.evalNos[0] ? { evalNo: l.evalNos[0] } : {}) })),
     ...(view.pages !== null ? { pages: view.pages } : {}),
     guides: { kind: guideHash(kindView?.guide), unit: guideHash(view.guide) },
+    items: evItemsMeta(view.evals),
   };
   // 엔진 첨부(요청 「[첨부 N]」 순서 = 재료 글 순서). kind는 AI 호출 글에 안 쓰여 card로 둠(draft-prepare.ts mgAiFiles와 같음) — 초안 근거 목록은 sources(eval)
   const draftFiles = evDraftFiles(files, view.planSubject).map((f) => ({ ...f, kind: "card" as const }));

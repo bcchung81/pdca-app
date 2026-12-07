@@ -1,8 +1,9 @@
-// 「집필 뒤 재료가 바뀜」 알림(순수 — 핸드오프 D6): 평가구분 지표 초안이 쓸 때 남긴 근거(spec.sources의 자료 파일·읽은 판, spec.ev의 매칭 원장 data_rev·설정 쪽수·지침 해시)와
+// 「집필 뒤 재료가 바뀜」 알림(순수 — 핸드오프 D6): 평가구분 지표 초안이 쓸 때 남긴 근거(spec.sources의 자료 파일·읽은 판, spec.ev의 매칭 원장 data_rev·설정 쪽수·지침 해시·평가내용별 대주제·쪽)와
 // 지금 값을 견줘 바뀐 것을 갈래마다 한 줄씩 냄. 참고 등급(앞머리 「재료 바뀜」 — lib/reports/warning-levels.ts WARNING_HEADS). 초안 글은 바꾸지 않음.
 // 확정본이 근거로 쓴 파일은 DB가 지우기를 막고(20261123140000), 그 밖의 재료(매칭·쪽수·지침·원장)는 막지 않고 이 알림만 띄움.
 // 지금 값 읽기는 app/(app)/evals/prepare-unit.ts loadUnitChanges(사용자 권한).
 
+import type { EvDraftItem } from "../reports/draft-recount.ts";
 import type { ReportSectionSpec } from "../reports/section.ts";
 
 /** 알림 앞머리 */
@@ -21,6 +22,13 @@ export interface UnitNow {
   pages: number | null;
   /** 지금 지침 해시(lib/evals/guide.ts guideHash — 비면 빈 글) */
   guides: { kind: string; unit: string };
+  /** 지금 평가내용별 대주제·쪽(evItemsMeta — 없으면 그 갈래를 건너뜀) */
+  items?: readonly EvDraftItem[];
+}
+
+/** 평가내용별 대주제·쪽 기록(초안 spec.ev.items·지금 값 공용 — 빈 대주제는 빼고, 쪽이 없으면 열쇠 없음) */
+export function evItemsMeta(evals: ReadonlyArray<{ no: number; pages: number | null; themes: readonly string[] }>): EvDraftItem[] {
+  return evals.map((e) => ({ no: e.no, ...(e.pages !== null ? { pages: e.pages } : {}), themes: e.themes.map((t) => t.trim()).filter(Boolean) }));
 }
 
 /** 이름 목록 한 줄(앞 5개, 나머지는 「외 N건」) */
@@ -28,8 +36,8 @@ const names = (xs: readonly string[]) => `${xs.slice(0, 5).join(" · ")}${xs.len
 const taskName = (l: { taskNo: string; title: string }) => `${l.taskNo} ${l.title.length > 24 ? `${l.title.slice(0, 24)}…` : l.title}`.trim();
 
 /**
- * 바뀐 재료 줄(갈래 순서: 지운 파일 → AI 제외로 바뀐 파일 → 범위에서 빠진 파일(AI 제외가 아닌 것) → 다시 읽은 파일 → 원장 고침 → 매칭 빠짐 → 새 매칭 → 쪽수 → 평가구분 공통 지침 → 지표 지침). 바뀐 것이 없으면 빈 목록.
- * spec.ev가 없는 초안(근거 기록 전)은 대조하지 않음. 쓸 때 기록이 없는 칸(stamp·pages·guides)은 그 갈래를 건너뜀
+ * 바뀐 재료 줄(갈래 순서: 지운 파일 → AI 제외로 바뀐 파일 → 범위에서 빠진 파일(AI 제외가 아닌 것) → 다시 읽은 파일 → 원장 고침 → 매칭 빠짐 → 새 매칭 → 쪽수 → 평가내용 대주제 → 평가내용 쪽 → 평가구분 공통 지침 → 지표 지침). 바뀐 것이 없으면 빈 목록.
+ * spec.ev가 없는 초안(근거 기록 전)은 대조하지 않음. 쓸 때 기록이 없는 칸(stamp·pages·guides·items)은 그 갈래를 건너뜀(items는 양쪽에 있는 평가내용 번호만 견줌)
  */
 export function changedLines(spec: ReportSectionSpec, now: UnitNow): string[] {
   const ev = spec.ev;
@@ -62,6 +70,18 @@ export function changedLines(spec: ReportSectionSpec, now: UnitNow): string[] {
   if (added.length) line(`집필 뒤 새로 확정한 매칭 과제 ${added.length}건이 초안에 없습니다 — ${names(added.map(taskName))}.`);
   // 설정
   if (ev.pages !== undefined && (now.pages ?? null) !== ev.pages) line(now.pages === null ? `${ev.pages}쪽이던 배정 쪽수가 없어졌습니다.` : `배정 쪽수가 ${ev.pages}쪽에서 ${now.pages}쪽으로 바뀌었습니다.`);
+  if (ev.items && now.items) {
+    const nowItems = new Map(now.items.map((it) => [it.no, it]));
+    const pairs = ev.items.flatMap((was) => {
+      const is = nowItems.get(was.no);
+      return is ? [{ was, is }] : [];
+    });
+    const themed = pairs.filter(({ was, is }) => was.themes.join("\u0000") !== is.themes.join("\u0000")).map(({ was }) => was.no);
+    const paged = pairs.filter(({ was, is }) => (was.pages ?? null) !== (is.pages ?? null));
+    const pg = (p: number | undefined) => (p === undefined ? "없음" : `${p}쪽`);
+    if (themed.length) line(`평가내용 ${themed.join("·")}의 대주제가 집필 뒤 바뀌었습니다(구성안을 다시 짜면 새 대주제로 나눔).`);
+    if (paged.length) line(`평가내용별 쪽이 집필 뒤 바뀌었습니다 — ${names(paged.map(({ was, is }) => `평가내용 ${was.no} ${pg(was.pages)} → ${pg(is.pages)}`))}.`);
+  }
   if (ev.guides?.kind !== undefined && ev.guides.kind !== now.guides.kind) line("평가구분 공통 지침이 집필 뒤 바뀌었습니다.");
   if (ev.guides?.unit !== undefined && ev.guides.unit !== now.guides.unit) line("지표 작성 지침이 집필 뒤 바뀌었습니다.");
   return out;

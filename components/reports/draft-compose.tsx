@@ -598,7 +598,8 @@ export function DraftCompose(props: {
           }
           attachments={
             (fileChips.length > 0 || uploading || excluded.length > 0) && (
-              <div aria-label="첨부" className="flex min-w-0 flex-wrap items-center gap-1.5">
+              // 칩이 많아도 두 줄(62px)까지만 — 넘치면 안에서 스크롤해 요청 칸이 화면 밖으로 밀리지 않게(2026-12-07)
+              <div aria-label="첨부" className="flex max-h-[62px] min-w-0 shrink-0 flex-wrap items-center gap-1.5 overflow-y-auto">
                 {fileChips.map(({ key, f, report }) => (
                   <span key={key} className="flex h-7 max-w-[240px] min-w-0 items-center gap-1 rounded-md border border-navy/40 bg-paper pr-1 pl-2 text-xs text-ink" title={`${isUnit ? unitFileKind(report) : report ? "보고서 추가자료" : "카드 전용 자료"} · ${f.fileName} · ${kb(f.bytes)}`}>
                     <FileText size={13} aria-hidden="true" className="shrink-0 text-navy" />
