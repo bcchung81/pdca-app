@@ -238,7 +238,7 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
     ok: true,
     me,
     supabase,
-    card: { id: unitId, eval_unit_id: unitId, data: a.card, status: "active", data_rev: null, team_id: null, edition: null, updated_at: null },
+    card: { id: unitId, eval_unit_id: unitId, task_no: null, data: a.card, status: "active", data_rev: null, team_id: null, edition: null, updated_at: null },
     year,
     picked: [],
     files: a.draftFiles,

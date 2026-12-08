@@ -6,6 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { MGMT_TRACK, type UnitPartKey } from "../tracks/index.ts";
 import { isoDay } from "../format.ts";
 import { readDraftSpec } from "./draft-recount.ts";
+import { reportCardsOf, reportUnitSources } from "./mg-items.ts";
 import type { MgUnitMaterials, UnitChunk, UnitPartsSource } from "./unit-parts-mg.ts";
 import type { LooseJson } from "../loose-json.ts";
 
@@ -46,13 +47,14 @@ const CHUNK_COLS = "chunk_key, title, text, unit_type, meta";
  */
 export async function loadUnitMaterials(supabase: SupabaseClient, unit: string, year: number): Promise<{ materials: MgUnitMaterials; uids: Record<string, string> }> {
   const [cards, outline, report2025, evaluator, handbook] = await Promise.all([
-    supabase.from("cards").select("id, uid, task_no, title, status, data_rev, data").eq("eval_unit_id", unit).eq("status", "active"),
+    // 그 지표의 경평 카드(옮긴 카드는 옮긴 지표 — mg-items.ts reportCardsOf, 2026-12-08)
+    supabase.from("cards").select("id, uid, task_no, title, status, data_rev, data, eval_unit_id").in("eval_unit_id", reportUnitSources(unit)).eq("status", "active"),
     supabase.from("report_outline").select("card_id, section, subsection, included, sort").eq("year", year).eq("eval_unit_id", unit),
     supabase.from("knowledge_chunks").select(CHUNK_COLS).like("doc_id", "rpt25-mg-%").eq("business", unit).order("seq"),
     supabase.from("knowledge_chunks").select(CHUNK_COLS).eq("unit_type", "evaluator_comment").like("chunk_key", `plan-2607/eval25/${unit}/%`).order("seq"),
     supabase.from("knowledge_chunks").select(CHUNK_COLS).like("chunk_key", `%/handbook26/${unit}/%`).order("seq"),
   ]);
-  const cardRows = (cards.data ?? []) as UnitCardDbRow[];
+  const cardRows = reportCardsOf(unit, (cards.data ?? []) as Array<UnitCardDbRow & { eval_unit_id: string }>);
   const ids = cardRows.map((c) => String(c.id));
   const { data: drafts } = ids.length ? await supabase.from("card_report_drafts").select("card_id, spec, updated_at").eq("year", year).in("card_id", ids).not("spec", "is", null) : { data: [] as UnitDraftDbRow[] };
   return {

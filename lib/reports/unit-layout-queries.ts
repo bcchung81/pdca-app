@@ -9,6 +9,7 @@ import { type BusinessItem, type BusinessLayout, layoutBusiness } from "./busine
 import { readDraftSpec } from "./draft-recount.ts";
 import { recountLayoutItems } from "./draft-recount-queries.ts";
 import { buildMgOutline, mgCardPages } from "./mg-page-plan.ts";
+import { reportUnitSources } from "./mg-items.ts";
 import { loadMgPageRefs } from "./mg-queries.ts";
 import type { MgPageRef } from "./mg-page-plan.ts";
 import { MG_FRONT_PAGE_2025, findingRemarks, unitPartsOutside } from "./unit-parts-layout.ts";
@@ -59,7 +60,8 @@ export async function loadBusinessItems(supabase: SupabaseClient, unit: string, 
       .eq("eval_unit_id", unit)
       .eq("card.status", "active")
       .order("sort"),
-    supabase.from("card_report_drafts").select("card_id, spec, unknown_numbers, source_rev, card:cards!inner(eval_unit_id)").eq("year", year).eq("card.eval_unit_id", unit).not("spec", "is", null),
+    // 목차 행(그 지표 — 옮겨 온 카드 포함)의 초안만 쓰므로 옮겨 오는 카드의 원래 지표까지 읽음(mg-items.ts reportUnitSources)
+    supabase.from("card_report_drafts").select("card_id, spec, unknown_numbers, source_rev, card:cards!inner(eval_unit_id)").eq("year", year).in("card.eval_unit_id", reportUnitSources(unit)).not("spec", "is", null),
   ]);
   const draftOf = new Map(((drafts ?? []) as LayoutDraftDbRow[]).map((d) => [d.card_id, d]));
   const items = ((rows ?? []) as LayoutOutlineDbRow[]).map((r): LayoutItem => {
@@ -114,7 +116,8 @@ export interface MgUnitLayout {
 export async function loadMgUnitLayout(supabase: SupabaseClient, unit: string, year: number, view: UnitPartsMg | null, startQuery?: number | null, opts: { recount?: boolean } = {}): Promise<MgUnitLayout> {
   const [items, refs] = await Promise.all([loadBusinessItems(supabase, unit, year, opts), loadMgPageRefs(supabase)]);
   const ref = refs.get(unit);
-  const budget = ref ? mgCardPages(ref, buildMgOutline(unit, ref, items.map((it) => ({ id: it.cardId, taskNo: it.taskNo }))).orphan) : 0;
+  const plan = ref ? buildMgOutline(unit, ref, items.map((it) => ({ id: it.cardId, taskNo: it.taskNo }))) : null;
+  const budget = ref && plan ? mgCardPages(ref, plan.orphan, plan.open) : 0;
   const outside = view
     ? unitPartsOutside(view, {
         ...(ref ? { pages2025: Math.max(0, ref.content - (ref.direction ?? 0)) } : {}),
@@ -126,7 +129,7 @@ export async function loadMgUnitLayout(supabase: SupabaseClient, unit: string, y
   const start = startQuery && startQuery > 0 ? startQuery : (MG_FRONT_PAGE_2025[unit] ?? null);
   let remarks: Record<string, string> = {};
   if (view?.findings?.rows.length && start) {
-    const { data: cards } = await supabase.from("cards").select("id, data").eq("eval_unit_id", unit).eq("status", "active");
+    const { data: cards } = await supabase.from("cards").select("id, data").in("eval_unit_id", reportUnitSources(unit)).eq("status", "active");
     remarks = findingRemarks(view.findings, {
       start,
       layout,

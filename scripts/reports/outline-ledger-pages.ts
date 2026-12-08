@@ -12,7 +12,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
-import { MG_OUTSIDE_REPORT } from "../../lib/reports/mg-items.ts";
+import { MG_OUTSIDE_REPORT, reportCardsOf, reportUnitOf } from "../../lib/reports/mg-items.ts";
 import { buildMgOutline } from "../../lib/reports/mg-page-plan.ts";
 import { loadMgPageRefs } from "../../lib/reports/mg-queries.ts";
 import { type OutlineCard, buildOutline, outlineMemo } from "../../lib/reports/outline.ts";
@@ -99,8 +99,9 @@ async function main() {
   const outside = mgCards.filter((c) => MG_OUTSIDE_REPORT[c.task_no]);
   const refs = outside.length ? await loadMgPageRefs(db) : new Map();
   for (const c of outside) {
-    const unit = c.eval_unit_id;
-    const plan = buildMgOutline(unit, refs.get(unit) ?? { total: 0, body: 0, common: 0, content: 0, evals: [] }, mgCards.filter((x) => x.eval_unit_id === unit).map((x) => ({ id: String(x.id), taskNo: x.task_no })));
+    // 경평 보고서 지표(옮긴 카드는 옮긴 지표 — reportUnitOf, 2026-12-08)
+    const unit = reportUnitOf(c);
+    const plan = buildMgOutline(unit, refs.get(unit) ?? { total: 0, body: 0, common: 0, content: 0, evals: [] }, reportCardsOf(unit, mgCards).map((x) => ({ id: String(x.id), taskNo: x.task_no })));
     const row = plan.rows.find((r) => r.card_id === String(c.id))!;
     const now = have.get(String(c.id));
     if (!now) {

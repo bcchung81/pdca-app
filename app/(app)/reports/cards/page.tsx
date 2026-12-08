@@ -7,6 +7,7 @@ import { fmtDate } from "../../../../lib/format.ts";
 import { withReturn } from "../../../../lib/nav/return-to.ts";
 import { readDraftSpec } from "../../../../lib/reports/draft-recount.ts";
 import { readSection } from "../../../../lib/reports/section.ts";
+import { reportUnitOf } from "../../../../lib/reports/mg-items.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { getCardTrack, getTrack } from "../../../../lib/tracks/current.ts";
 import { CardTrackOnly } from "../../../../components/shell/track-gate";
@@ -71,7 +72,8 @@ export default async function ReportCardsPage({ searchParams }: PageProps<"/repo
     const k = repOf.get(String(m.report_id));
     if (k) repMatCount.set(k, (repMatCount.get(k) ?? 0) + 1);
   }
-  const pickable = (c: ListCardRow) => ({ card: matCount.get(c.id) ?? 0, report: repMatCount.get(`${c.eval_unit_id}|${c.team_id}`) ?? 0 });
+  // 보고서 = 경평 보고서 지표 × 부서(옮긴 카드는 옮긴 지표 — reportUnitOf, 2026-12-08)
+  const pickable = (c: ListCardRow) => ({ card: matCount.get(c.id) ?? 0, report: repMatCount.get(`${reportUnitOf(c)}|${c.team_id}`) ?? 0 });
   const state = (c: LooseJson): Exclude<Filter, "all"> => {
     const d = draftOf.get(c.id);
     if (!d || !readSection(d.spec)) return "none";
@@ -102,7 +104,7 @@ export default async function ReportCardsPage({ searchParams }: PageProps<"/repo
         <span className="text-xs text-muted">첨부 = 초안에 넣은 자료 / 고를 수 있는 자료(카드 전용 자료 + 그 보고서 추가자료)</span>
       </Toolbar>
       {(units ?? []).map((u) => {
-        const list = all.filter((c) => c.eval_unit_id === u.id && shown(c)).sort((a, b) => compareTaskNo(a.task_no, b.task_no));
+        const list = all.filter((c) => reportUnitOf(c) === u.id && shown(c)).sort((a, b) => compareTaskNo(a.task_no, b.task_no));
         if (!list.length) return null;
         return (
           <Panel key={u.id} title={track === "경영관리" ? u.name : `${u.card_group ?? ""} · ${u.name}`} aside={<span>{list.length}개</span>}>

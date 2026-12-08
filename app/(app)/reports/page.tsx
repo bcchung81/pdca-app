@@ -15,6 +15,7 @@ import { CARD_PART_COLS, cardParts } from "../../../lib/reports/card-slim.ts";
 import { crossCardDuplicates } from "../../../lib/reports/cross-card.ts";
 import { orphanFindings } from "../../../lib/reports/finding-orphans.ts";
 import { REPORT_STATUS_LABEL, type ReportStatus } from "../../../lib/reports/model.ts";
+import { reportUnitOf } from "../../../lib/reports/mg-items.ts";
 import { listReports, loadSubmitCards, materialCounts, openCommentCounts, submitKey } from "../../../lib/reports/queries.ts";
 import { submitReadiness } from "../../../lib/reports/submission.ts";
 import { buildTodoBoard } from "../../../lib/reports/todo-board.ts";
@@ -61,7 +62,8 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
   const today = isoDay();
   const cards = ((cardRows ?? []) as unknown as Array<{ id: string; uid: string; eval_unit_id: string; team_id: number | null; task_no: string }>).map((c) => {
     const data = cardParts(c);
-    return { ...c, data, actuals: yearActuals(data, today, { wide: mg }) };
+    // ru = 경평 보고서 지표(옮긴 카드는 옮긴 지표 — reportUnitOf). 카드 간 점검(지적 소관)은 원장 지표(eval_unit_id) 그대로
+    return { ...c, ru: reportUnitOf(c), data, actuals: yearActuals(data, today, { wide: mg }) };
   });
   const unitIds = new Set((units ?? []).map((u) => u.id as string));
   const reports = allReports.filter((r) => unitIds.has(r.evalUnitId));
@@ -70,8 +72,8 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
   timer.mark("counts");
   const count = (s: ReportStatus) => reports.filter((r) => r.status === s).length;
   const teamName = new Map((teams ?? []).map((t) => [t.id, t.name]));
-  const cardsOf = (unit: string, team: number) => cards.filter((c) => c.eval_unit_id === unit && c.team_id === team);
-  const pairs = new Set(cards.filter((c) => c.team_id).map((c) => `${c.eval_unit_id}|${c.team_id}`));
+  const cardsOf = (unit: string, team: number) => cards.filter((c) => c.ru === unit && c.team_id === team);
+  const pairs = new Set(cards.filter((c) => c.team_id).map((c) => `${c.ru}|${c.team_id}`));
   const missingReports = [...pairs].filter((p) => !reports.some((r) => `${r.evalUnitId}|${r.teamId}` === p)).length;
   const filtered = status ? reports.filter((r) => r.status === status) : reports;
   const visibleUnits = (units ?? []).filter((u) => filtered.some((r) => r.evalUnitId === u.id));
@@ -82,7 +84,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
     teams: (teams ?? []).map((t) => ({ id: t.id as number, name: t.name as string })),
     cards: cards.flatMap((c) => {
       const submit = submitById.get(c.id as string);
-      return submit && c.team_id ? [{ unitId: c.eval_unit_id as string, teamId: c.team_id as number, data: c.data, actuals: c.actuals, submit }] : [];
+      return submit && c.team_id ? [{ unitId: c.ru, teamId: c.team_id as number, data: c.data, actuals: c.actuals, submit }] : [];
     }),
     today,
     reports: reports.map((r) => ({ id: r.id, unitId: r.evalUnitId, teamId: r.teamId })),
@@ -146,7 +148,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
           ) : (
             visibleUnits.map((u) => {
               const list = filtered.filter((r) => r.evalUnitId === u.id);
-              const unitTeams = [...new Set(cards.filter((c) => c.eval_unit_id === u.id && c.team_id).map((c) => c.team_id as number))].map((id) => ({ id, name: teamName.get(id) ?? String(id) }));
+              const unitTeams = [...new Set(cards.filter((c) => c.ru === u.id && c.team_id).map((c) => c.team_id as number))].map((id) => ({ id, name: teamName.get(id) ?? String(id) }));
               return (
                 <Panel
                   key={u.id}

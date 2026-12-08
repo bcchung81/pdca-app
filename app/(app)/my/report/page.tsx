@@ -19,6 +19,7 @@ import { type HubSteps, hubSteps } from "../../../../lib/reports/hub-steps.ts";
 import { kpiGaps, yearActuals } from "../../../../lib/reports/actuals.ts";
 import { CARD_PART_COLS, cardParts } from "../../../../lib/reports/card-slim.ts";
 import { REPORT_STATUS_LABEL } from "../../../../lib/reports/model.ts";
+import { reportUnitOf } from "../../../../lib/reports/mg-items.ts";
 import { outlineName } from "../../../../lib/reports/outline.ts";
 import { listMaterials, listReports, loadSubmitCards, loadTeamSubmitCards, openCommentCounts, submitKey } from "../../../../lib/reports/queries.ts";
 import { DRAFT_STATE_LABEL, SUBMIT_OVER, type CardSubmitRow, type DraftState, type SubmitCard, missingLabel, submitBlockedReason, submitReadiness, withTeamCards } from "../../../../lib/reports/submission.ts";
@@ -271,7 +272,8 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
   const today = isoDay();
   const cards = ((cardRows ?? []) as unknown as HubCardRow[]).map((c) => {
     const data = cardParts(c);
-    return { ...c, data, actuals: yearActuals(data, today, { wide: track === "경영관리" }) };
+    // ru = 경평 보고서 지표(옮긴 카드는 옮긴 지표 — reportUnitOf, 2026-12-08)
+    return { ...c, ru: reportUnitOf(c), data, actuals: yearActuals(data, today, { wide: track === "경영관리" }) };
   });
   const teamQs = scope.preview && scope.team ? `team=${scope.team.id}&` : "";
   // 이 화면 주소(부서 화면 보기면 team 쿼리 포함) — 과제별 초안·카드로 가는 링크가 돌아올 곳
@@ -300,7 +302,7 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
     cards: scope.team
       ? cards.flatMap((c) => {
           const submit = submitById.get(c.id);
-          return submit ? [{ unitId: c.eval_unit_id, teamId: scope.team!.id, data: c.data, actuals: c.actuals, submit }] : [];
+          return submit ? [{ unitId: c.ru, teamId: scope.team!.id, data: c.data, actuals: c.actuals, submit }] : [];
         })
       : [],
     today,
@@ -360,7 +362,7 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
         const team = teamCards.get(r.id);
         const readiness = team ? submitReadiness(withTeamCards(team, cs)) : own;
         // 올해 실적은 카드 원장에서 읽음 — 원장에 없는 지표(지표 이름 · 과제번호·카드 링크)만 보여 줌
-        const kpiGapRows = cards.filter((c) => c.eval_unit_id === r.evalUnitId).map((c) => ({ c, a: c.actuals }));
+        const kpiGapRows = cards.filter((c) => c.ru === r.evalUnitId).map((c) => ({ c, a: c.actuals }));
         const kpiTotal = kpiGapRows.reduce((n, x) => n + x.a.kpi.length, 0);
         const kpiGapList = kpiGapRows.flatMap(({ c, a }) => kpiGaps(a).map((k) => ({ name: k.name, taskNo: c.task_no, uid: c.uid })));
         const lead = r.leadTeamId === r.teamId;

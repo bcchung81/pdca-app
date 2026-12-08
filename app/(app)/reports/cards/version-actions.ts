@@ -9,6 +9,7 @@ import { type DraftVersionItem, type DraftVersionListRow, DRAFT_VERSION_KEEP, RE
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { loadMgRenumberCtx } from "../../../../lib/reports/mg-queries.ts";
 import { renumberDraftRow } from "../../../../lib/reports/mg-renumber.ts";
+import { reportUnitOf } from "../../../../lib/reports/mg-items.ts";
 import { refresh } from "./draft-prepare.ts";
 import { requireEvalManager } from "../../../../lib/evals/access.ts";
 import { EVAL_YEAR } from "../../../../lib/evals/kinds.ts";
@@ -25,7 +26,7 @@ const thisYear = () => Number(currentPeriod().slice(0, 4));
 async function restoreScope(uid: string, year: number) {
   const me = await requireUser("/reports/cards");
   const supabase = await createClient();
-  const { data: card } = await supabase.from("cards").select("id, eval_unit_id, team_id, status").eq("uid", uid).maybeSingle();
+  const { data: card } = await supabase.from("cards").select("id, eval_unit_id, task_no, team_id, status").eq("uid", uid).maybeSingle();
   if (!card) return null;
   const staff = me.role !== "dept_user";
   const canWrite = staff || card.team_id === me.team?.id;
@@ -99,7 +100,8 @@ export async function restoreDraftVersion(uid: string, year: number, versionId: 
   const r = restoreRow(v);
   if (!r.ok) return { ok: false, message: r.message };
   // 2025 연번으로 저장된 옛 판(상생 MG-7 — 2026-11-19 '26 편람 번호로 옮기기 전)은 되돌릴 때 같은 변환을 적용(mg-renumber.ts — 이미 옮긴 판은 그대로)
-  const rn = await loadMgRenumberCtx(s.supabase, String(s.card.eval_unit_id ?? ""));
+  // 번호는 경평 보고서 지표 기준(옮긴 카드는 옮긴 지표 — reportUnitOf, 2026-12-08)
+  const rn = await loadMgRenumberCtx(s.supabase, reportUnitOf(s.card));
   if (rn) {
     const x = renumberDraftRow({ outline: r.row.outline as never, spec: r.row.spec as never }, rn);
     if (x.outline) r.row.outline = x.outline;

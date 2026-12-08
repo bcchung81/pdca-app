@@ -193,18 +193,18 @@ test("다시 세기 숫자 근거(연결 조각) = 만들 때 relevantRefs(loadC
       const c = cardOf(id, unit);
       const kb = await loadCardBundle(db, c as never, "report");
       const want = draftEvidence([], [], [], yearActuals(c.data, isoDay(), unit.startsWith("MG-") ? { wide: true } : {}), relevantRefs(kb)).known;
-      const card = { id, eval_unit_id: unit, team_id: 7, data: c.data };
+      const card = { id, eval_unit_id: unit, task_no: null, team_id: 7, data: c.data };
       const got = await loadDraftKnown(db, card, spec, 2026, { lens: [], priorSections: [], mgNumbers: "" });
       assert.equal(got.known, want, `${id} ${unit}`);
       const pre = (await loadLensScopes(db, [id])).get(id)!;
       assert.equal((await loadDraftKnown(db, card, spec, 2026, { lens: [], priorSections: [], mgNumbers: "", linked: Promise.resolve(pre.all) })).known, want, `${id} ${unit} 약속`);
     }
   }
-  const card1 = await loadDraftKnown(richDb(), { id: "card-1", eval_unit_id: "BZ-1", team_id: 7, data: cardOf("card-1").data }, spec, 2026, { lens: [], priorSections: [] });
+  const card1 = await loadDraftKnown(richDb(), { id: "card-1", eval_unit_id: "BZ-1", task_no: null, team_id: 7, data: cardOf("card-1").data }, spec, 2026, { lens: [], priorSections: [] });
   assert.match(card1.known, /120건/, "연결한 2025 절의 숫자는 근거");
   clearChunkCache();
   const log: string[] = [];
-  await loadDraftKnown(richDb(log), { id: "card-3", eval_unit_id: "BZ-1", team_id: 7, data: {} }, spec, 2026, { lens: [], priorSections: [], linked: [] });
+  await loadDraftKnown(richDb(log), { id: "card-3", eval_unit_id: "BZ-1", task_no: null, team_id: 7, data: {} }, spec, 2026, { lens: [], priorSections: [], linked: [] });
   assert.deepEqual(log, [], "연결 없음 + 다 넘김 → 아무것도 안 읽음");
 });
 
@@ -231,7 +231,7 @@ test("사업 조판 다시 세기(recountLayoutItems): 과제마다 따로 센 �
     assert.deepEqual([...got.keys()], ["card-1", "card-2", "card-3"]);
     for (const it of items) {
       if (!it.spec) continue;
-      const card = { id: it.cardId, eval_unit_id: "BZ-1", team_id: 7, data: cardOf(it.cardId).data };
+      const card = { id: it.cardId, eval_unit_id: "BZ-1", task_no: null, team_id: 7, data: cardOf(it.cardId).data };
       const one = await recountStored(fakeDb(tables), card, it.spec, 2026, { unknown: it.unknownNumbers, warnings: [] }, { reportId: 11 });
       assert.deepEqual(got.get(it.cardId), one, it.cardId);
     }

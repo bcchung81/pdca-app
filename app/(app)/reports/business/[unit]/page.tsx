@@ -20,6 +20,7 @@ import { REPORT_CSS, UNIT_PARTS_CSS } from "../../../../../lib/reports/section-c
 import { loadUnitLayout } from "../../../../../lib/reports/unit-layout-queries.ts";
 import { unitPartChapterHtml } from "../../../../../lib/reports/unit-parts-html.ts";
 import { pageTimer } from "../../../../../lib/ops/page-timing.ts";
+import { reportCardsOf, reportUnitSources } from "../../../../../lib/reports/mg-items.ts";
 import { createClient } from "../../../../../lib/supabase/server.ts";
 import { loadUnitParts } from "./parts/actions";
 
@@ -68,7 +69,8 @@ export default async function BusinessLayoutPage({ params, searchParams }: PageP
   // 경영관리 지표: 카드 밖 부분(저장된 부분 또는 재료로 만든 초안)을 앞·뒤에 끼움(R5d) — 읽기 실패해도 본문 조판은 그대로
   const [{ data: unitRows }, { data: unitCards }, partsR] = await Promise.all([
     supabase.from("eval_units").select("id, name, card_group").eq("track", u.track).not("card_group", "is", null),
-    supabase.from("cards").select("id").eq("eval_unit_id", unit).eq("status", "active"),
+    // 그 지표의 경평 카드(옮긴 카드는 옮긴 지표 — reportCardsOf, 2026-12-08)
+    supabase.from("cards").select("id, eval_unit_id, task_no").in("eval_unit_id", reportUnitSources(unit)).eq("status", "active").then((r) => ({ data: r.data && reportCardsOf(unit, r.data) })),
     mg ? loadUnitParts(unit) : Promise.resolve(null),
   ]);
   timer.mark("unit");

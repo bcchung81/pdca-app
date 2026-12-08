@@ -28,8 +28,8 @@ test("전년 골격: 세부평가내용별 장의 절·절 없는 대주제 본�
   assert.deepEqual(skeletonLines([PRIOR[2], PRIOR[0], PRIOR[1]]), ["평가내용 1. 평가내용 1 제목", "  대주제 1. 대주제 1-1 — 절 없이 대주제 본문", "  대주제 2. 대주제 1-2", "    가. 가 절", "    나. 나 절"]);
 });
 
-test("추천 평가내용: 분석 §5 첫 대응(9-3 → 3·4) 중 전년 골격에 있는 번호만, 대응이 없거나 골격에 없으면 그 지표의 평가내용 모두", () => {
-  assert.deepEqual(defaultEvals("9-3", PRIOR), [3, 4]);
+test("추천 평가내용: 대응(9-3 → 3 — 2026-12-08 연계표, 예전 분석 §5는 3·4) 중 전년 골격에 있는 번호만, 대응이 없거나 골격에 없으면 그 지표의 평가내용 모두", () => {
+  assert.deepEqual(defaultEvals("9-3", PRIOR), [3]);
   assert.deepEqual(defaultEvals("9-1", PRIOR), [1]);
   assert.deepEqual(defaultEvals("12-1", PRIOR), [1, 3, 4, 5], "가점은 대응 없음 → 모두");
   assert.deepEqual(defaultEvals("9-2", PRIOR), [1, 3, 4, 5], "평가내용 2가 골격에 없으면 모두");
@@ -807,7 +807,8 @@ test("2025 조각 '26 번호로(D1 안 2): 지표를 주면 상생 평가내용 
   assert.equal(toMgPriorSection(mg7Row(2, 4, "가", "x"))!.evalNo, 2);
   assert.equal("evalNo2025" in toMgPriorSection(mg7Row(2, 4, "가", "x"))!, false);
   assert.deepEqual(defaultEvals("7-4", MG7_PRIOR, MG7_ITEMS), [3]);
-  assert.deepEqual(defaultEvals("7-3", MG7_PRIOR, MG7_ITEMS), [1, 2], "신설 ② 담당(2026-11-20)도 추천 기본값에");
+  assert.deepEqual(defaultEvals("7-3", MG7_PRIOR, MG7_ITEMS), [1], "7-3은 ①만(2026-12-08 연계표 — 신설 ②는 7-1)");
+  assert.deepEqual(defaultEvals("7-1", MG7_PRIOR, MG7_ITEMS), [1, 2], "신설 ② 담당도 추천 기본값에");
 });
 
 test("골격 줄(항목표): 평가내용 줄은 '26 번호·제목·[신설·수정]·(2025 평가내용 N), 2025에 없는 신설은 「대주제 하나를 새로」·2025 참고 절(옮긴 번호)", () => {
@@ -937,7 +938,7 @@ test("구성안 요청 「'26 편람 평가 항목」: 항목 id·제목·표지
   const text = mgItemsPrompt(p, MG7_ITEMS, { evals: [3], taskNo: "7-4" });
   const lines = text.split("\n");
   assert.match(lines[0], /^「'26 편람 평가 항목\(11\.13 수정 반영\)」 — .*평가내용 4개/);
-  assert.ok(lines.includes("- [E2] 평가내용 2. 지역업체 발주 [신설(11.13 수정)] · 추천 카드 7-1·7-3 · 2025 참고 절: 평가내용 3 · 대주제 4 · 나. 지역산업 성장 지원(짜임 참고일 뿐 근거 아님)"), text);
+  assert.ok(lines.includes("- [E2] 평가내용 2. 지역업체 발주 [신설(11.13 수정)] · 추천 카드 7-1 · 2025 참고 절: 평가내용 3 · 대주제 4 · 나. 지역산업 성장 지원(짜임 참고일 뿐 근거 아님)"), text);
   // 담당 미정 항목(후보만)의 표지 — 지금 항목표에는 없어 손으로 만든 항목으로 확인
   const orphan = MG7_ITEMS.map((x) => (x.no === 2 ? { ...x, cards: [], candidates: ["7-3"] } : x));
   assert.ok(mgItemsPrompt(p, orphan, { evals: [3], taskNo: "7-4" }).split("\n").includes("- [E2] 평가내용 2. 지역업체 발주 [신설(11.13 수정)] · 담당 미정(후보 7-3) · 2025 참고 절: 평가내용 3 · 대주제 4 · 나. 지역산업 성장 지원(짜임 참고일 뿐 근거 아님)"));

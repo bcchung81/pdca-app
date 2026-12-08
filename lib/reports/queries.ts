@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { compareTaskNo } from "../cards/view.ts";
 import { undatedOutcomeLines } from "./actuals.ts";
 import { loadBizStale } from "./mg-biz-queries.ts";
+import { reportCardsOf, reportUnitOf, reportUnitSources } from "./mg-items.ts";
 import type { MaterialMatch } from "./material-match.ts";
 import type { ReportStatus } from "./model.ts";
 import { readSection } from "./section.ts";
@@ -225,10 +226,11 @@ export async function loadSubmitCards(supabase: SupabaseClient, year: number, fi
   // 트랙: 평가단위를 주면 그 단위의 트랙(경영관리 MG-N — 2026-10-09 R3), 아니면 머리띠에서 고른 트랙(없으면 주요사업)
   const track = filter.evalUnitId ? trackOfUnit(filter.evalUnitId) : (filter.track ?? DEFAULT_TRACK.id);
   let q = supabase.from("cards").select("id, uid, task_no, title, eval_unit_id, team_id, data_rev, outcome:data->outcome->quantitative, unit:eval_units!inner(track)").eq("status", "active").eq("unit.track", track);
-  if (filter.evalUnitId) q = q.eq("eval_unit_id", filter.evalUnitId);
+  // 경평 보고서 지표로 묶음(옮긴 카드는 옮긴 지표 — mg-items.ts reportUnitOf): 지표를 주면 옮겨 오는 카드의 원래 지표까지 읽고 거름
+  if (filter.evalUnitId) q = q.in("eval_unit_id", reportUnitSources(filter.evalUnitId));
   if (filter.teamId) q = q.eq("team_id", filter.teamId);
   const { data: cards } = await q.order("task_no");
-  const cardRows: SubmitCardDbRow[] = cards ?? [];
+  const cardRows: SubmitCardDbRow[] = filter.evalUnitId ? reportCardsOf(filter.evalUnitId, cards ?? []) : (cards ?? []);
   const ids = cardRows.map((c) => c.id);
   const [{ data: outline }, { data: drafts }] = ids.length
     ? await Promise.all([
@@ -260,7 +262,7 @@ export async function loadSubmitCards(supabase: SupabaseClient, year: number, fi
       ...(track === "경영관리" ? { undatedOutcome: undatedOutcomeLines({ outcome: { quantitative: c.outcome } }, year) } : {}),
       draft: d ? { spec: d.spec ? readDraftSpec(d.spec).spec : null, sourceRev: d.source_rev ?? null, unknownNumbers: Array.isArray(d.unknown_numbers) ? d.unknown_numbers : [], outlineOnly: !d.spec && Boolean(d.outline), outline: d.outline ?? null } : null,
     };
-    const k = submitKey(c.eval_unit_id, c.team_id);
+    const k = submitKey(reportUnitOf(c), c.team_id);
     out.set(k, [...(out.get(k) ?? []), row]);
   }
   return out;
@@ -305,9 +307,9 @@ export async function loadTeamSubmitCards(supabase: SupabaseClient, reportId: nu
   });
 }
 
-/** 이 카드의 부서 보고서가 제출·승인 중인가(부서 잠금 안내 — 최종 판정은 DB 트리거 guard_card_report_draft) */
-export async function reportLockedFor(supabase: SupabaseClient, card: { eval_unit_id: string; team_id: number | null }, year: number): Promise<boolean> {
+/** 이 카드의 부서 보고서(경평 보고서 지표 — reportUnitOf)가 제출·승인 중인가(부서 잠금 안내 — 최종 판정은 DB 트리거 guard_card_report_draft) */
+export async function reportLockedFor(supabase: SupabaseClient, card: { eval_unit_id: string; task_no: string | null; team_id: number | null }, year: number): Promise<boolean> {
   if (!card.team_id) return false;
-  const { data } = await supabase.from("reports").select("status").eq("eval_unit_id", card.eval_unit_id).eq("team_id", card.team_id).eq("year", year).maybeSingle();
+  const { data } = await supabase.from("reports").select("status").eq("eval_unit_id", reportUnitOf(card)).eq("team_id", card.team_id).eq("year", year).maybeSingle();
   return data?.status === "submitted" || data?.status === "approved";
 }

@@ -12,6 +12,7 @@ import { type MaterialMatch, planMaterialSelection } from "../../../lib/reports/
 import { COMMENT_KINDS, type ReportStatus, canMove, cleanBlocks, isReportMaterialPath, needsReturnMemo, REPORT_MATERIAL_LOCKED_MSG, reportMaterialDeleteLocked, reportsToStart, safeExt } from "../../../lib/reports/model.ts";
 import { buildOutline, isPageStep } from "../../../lib/reports/outline.ts";
 import { buildMgOutline } from "../../../lib/reports/mg-page-plan.ts";
+import { reportCardsOf, reportUnitOf, reportUnitSources } from "../../../lib/reports/mg-items.ts";
 import { loadMgPageRefs } from "../../../lib/reports/mg-queries.ts";
 import { type ReportRow, getReport, loadTeamSubmitCards } from "../../../lib/reports/queries.ts";
 import { COMMENT_BODY_MAX } from "../../../lib/reports/input-limits.ts";
@@ -41,9 +42,10 @@ export async function prepareReports(year: number): Promise<Result> {
   if (!(await getCardTrack())) return { ok: false, message: CARD_TRACK_ONLY_MSG };
   const supabase = await createClient();
   const track = await getTrack();
-  const { data: cards } = await supabase.from("cards").select("eval_unit_id, team_id, unit:eval_units!inner(track)").eq("status", "active").eq("unit.track", track);
+  const { data: cards } = await supabase.from("cards").select("eval_unit_id, task_no, team_id, unit:eval_units!inner(track)").eq("status", "active").eq("unit.track", track);
   const pairs = new Map<string, { eval_unit_id: string; team_id: number }>();
-  for (const c of cards ?? []) if (c.team_id) pairs.set(`${c.eval_unit_id}|${c.team_id}`, { eval_unit_id: c.eval_unit_id, team_id: c.team_id });
+  // 경평 보고서 지표(옮긴 카드는 옮긴 지표 — mg-items.ts reportUnitOf)
+  for (const c of cards ?? []) if (c.team_id) pairs.set(`${reportUnitOf(c)}|${c.team_id}`, { eval_unit_id: reportUnitOf(c), team_id: c.team_id });
   const rows = [...pairs.values()].map((p) => ({ ...p, year, created_by: me.id }));
   const { error } = await supabase.from("reports").upsert(rows, { onConflict: "eval_unit_id,year,team_id", ignoreDuplicates: true });
   if (error) {
@@ -55,7 +57,7 @@ export async function prepareReports(year: number): Promise<Result> {
   let startFailed = false;
   const [pre, dr] = await Promise.all([
     supabase.from("reports").select("id, eval_unit_id, team_id, year, status, unit:eval_units!inner(track)").eq("year", year).eq("status", "preparing").eq("unit.track", track),
-    supabase.from("card_report_drafts").select("year, card:cards!inner(eval_unit_id, team_id)").eq("year", year),
+    supabase.from("card_report_drafts").select("year, card:cards!inner(eval_unit_id, task_no, team_id)").eq("year", year),
   ]);
   if (pre.error || dr.error) {
     startFailed = true;
@@ -63,7 +65,7 @@ export async function prepareReports(year: number): Promise<Result> {
   } else {
     const drafts = (dr.data ?? []).flatMap((d) => {
       const card = Array.isArray(d.card) ? d.card[0] : d.card;
-      return card ? [{ year: d.year, eval_unit_id: card.eval_unit_id, team_id: card.team_id }] : [];
+      return card ? [{ year: d.year, eval_unit_id: reportUnitOf(card), team_id: card.team_id }] : [];
     });
     const ids = reportsToStart(pre.data ?? [], drafts);
     if (ids.length) {
@@ -149,8 +151,9 @@ async function materialUploadCheck(supabase: Awaited<ReturnType<typeof createCli
   if (!parsed.sha256) return {}; // 저장소에서 못 내려받음 — 읽은 것이 없어 셀 것도 없음
   const [mats, cards] = await Promise.all([
     supabase.from("report_materials").select("id, file_name, sha256, parsed_text").eq("report_id", report.id),
-    supabase.from("cards").select("id, task_no").eq("eval_unit_id", report.evalUnitId).eq("team_id", report.teamId).eq("status", "active"),
+    supabase.from("cards").select("id, task_no, eval_unit_id").in("eval_unit_id", reportUnitSources(report.evalUnitId)).eq("team_id", report.teamId).eq("status", "active"),
   ]);
+  if (cards.data) cards.data = reportCardsOf(report.evalUnitId, cards.data);
   if (mats.error || cards.error) {
     console.error("finishMaterialUpload size", (mats.error ?? cards.error)?.message, "— 세지 못함, 막지 않음");
     return {};
@@ -264,7 +267,7 @@ export async function setMaterialCards(reportId: number, materialId: string, car
   const { data: mat } = await supabase.from("report_materials").select("id").eq("id", materialId).eq("report_id", reportId).maybeSingle();
   if (!mat) return { ok: false, message: "자료를 찾을 수 없습니다." };
   const [{ data: cards }, { data: rows }] = await Promise.all([
-    supabase.from("cards").select("id").eq("eval_unit_id", report.evalUnitId).eq("team_id", report.teamId).eq("status", "active"),
+    supabase.from("cards").select("id, eval_unit_id, task_no").in("eval_unit_id", reportUnitSources(report.evalUnitId)).eq("team_id", report.teamId).eq("status", "active").then((r) => ({ data: r.data ? reportCardsOf(report.evalUnitId, r.data) : r.data })),
     supabase.from("report_material_cards").select("card_id, status, method, basis").eq("material_id", materialId),
   ]);
   const existing: MaterialMatch[] = (rows ?? []).map((r) => ({ cardId: String(r.card_id), method: r.method, basis: r.basis ?? null }));
@@ -340,10 +343,10 @@ export async function buildReportOutline(year: number, refresh: boolean): Promis
   ]);
   const have = new Map((existing ?? []).map((r) => [r.card_id, r]));
   const built = refs
-    ? [...new Set((cards ?? []).map((c) => c.eval_unit_id))].flatMap((unit) => {
+    ? [...new Set((cards ?? []).map((c) => reportUnitOf(c)))].flatMap((unit) => {
         const ref = refs.get(unit);
         // 2025 보고서가 없는 지표는 평가내용 없이 — 카드마다 0.5쪽(사람이 고침)
-        const plan = buildMgOutline(unit, ref ?? { total: 0, body: 0, common: 0, content: 0, evals: [] }, (cards ?? []).filter((c) => c.eval_unit_id === unit).map((c) => ({ id: c.id, taskNo: c.task_no })));
+        const plan = buildMgOutline(unit, ref ?? { total: 0, body: 0, common: 0, content: 0, evals: [] }, reportCardsOf(unit, cards ?? []).map((c) => ({ id: c.id, taskNo: c.task_no })));
         return plan.rows;
       })
     : buildOutline((cards ?? []).map((c) => ({ id: c.id, evalUnitId: c.eval_unit_id, taskNo: c.task_no, targetBusiness: c.tb ?? "", executionTask: c.et ?? "", executionTaskNo: c.etn ?? "" })));

@@ -30,6 +30,7 @@ import { isMgmtCard } from "../../../../lib/cards/mgmt-card.ts";
 import { type MgDraftContext, mgCardAsOf, mgMarkers } from "../../../../lib/reports/mg-draft.ts";
 import { type MgSibling, defaultEvals, mgSiblingOf } from "../../../../lib/reports/mg-outline.ts";
 import { loadMgCardPages, loadMgItems, loadMgNumberEvidence, loadMgPrior } from "../../../../lib/reports/mg-queries.ts";
+import { reportUnitOf, reportUnitSources } from "../../../../lib/reports/mg-items.ts";
 import { BIZ_TEXT_MAX, type BizRefText, loadBizRefTexts } from "../../../../lib/reports/mg-biz-queries.ts";
 import { type BizMaterials, bizMaterials, bizMissing } from "../../../../lib/reports/mg-biz.ts";
 import { readDraftSpec } from "../../../../lib/reports/draft-recount.ts";
@@ -79,7 +80,8 @@ export type DraftFile = MaterialDoc & Required<Pick<ReportFile, "relation" | "nu
 export interface Prepared {
   me: Awaited<ReturnType<typeof requireUser>>;
   supabase: Awaited<ReturnType<typeof createClient>>;
-  card: { id: string; eval_unit_id: string; data: unknown; status: string; data_rev: number | null; team_id: string | null; edition: string | null; updated_at: string | null };
+  /** cards 행(eval_unit_id = 원장 지표 — 경평 보고서 지표는 reportUnitOf(card)) */
+  card: { id: string; eval_unit_id: string; task_no: string | null; data: unknown; status: string; data_rev: number | null; team_id: string | null; edition: string | null; updated_at: string | null };
   year: number;
   picked: Picked[];
   /** 읽은 첨부(전체 글 — 자르지 않음) */
@@ -131,14 +133,16 @@ export async function loadInspectionBasis(supabase: Prepared["supabase"], cardId
 
 /**
  * 같은 지표 다른 카드의 경영관리 구성안(형제 짜임 — 대주제·절 겹침 점검과 구성안 요청, 2026-10-09). 이 사용자가 읽을 수 있는 카드만(RLS),
- * 구성안이 없는 카드는 뺌. 경영관리는 카드 여러 장이 한 지표의 대주제를 나눠 맡아 두 카드가 같은 절 표지를 고르면 보고서에서 겹침
+ * 구성안이 없는 카드는 뺌. 경영관리는 카드 여러 장이 한 지표의 대주제를 나눠 맡아 두 카드가 같은 절 표지를 고르면 보고서에서 겹침.
+ * 지표 = 경평 보고서 지표(옮긴 카드는 옮긴 지표 — reportUnitOf·reportCardsOf, 2026-12-08)
  */
-export async function loadMgSiblings(supabase: Prepared["supabase"], card: { id: string; eval_unit_id: string }, year: number): Promise<MgSibling[]> {
-  const { data } = await supabase.from("card_report_drafts").select("outline, cards!inner(task_no, eval_unit_id)").eq("year", year).eq("cards.eval_unit_id", card.eval_unit_id).neq("card_id", card.id).not("outline", "is", null);
+export async function loadMgSiblings(supabase: Prepared["supabase"], card: { id: string; eval_unit_id: string; task_no: string | null }, year: number): Promise<MgSibling[]> {
+  const ru = reportUnitOf(card);
+  const { data } = await supabase.from("card_report_drafts").select("outline, cards!inner(task_no, eval_unit_id)").eq("year", year).in("cards.eval_unit_id", reportUnitSources(ru)).neq("card_id", card.id).not("outline", "is", null);
   return (data ?? [])
-    .map((d: { outline: unknown; cards: { task_no: string } | Array<{ task_no: string }> | null }) => {
+    .flatMap((d: { outline: unknown; cards: { task_no: string; eval_unit_id: string } | Array<{ task_no: string; eval_unit_id: string }> | null }) => {
       const c = Array.isArray(d.cards) ? d.cards[0] : d.cards;
-      return mgSiblingOf(String(c?.task_no ?? ""), readComposition(d.outline));
+      return c && reportUnitOf(c) === ru ? [mgSiblingOf(String(c.task_no ?? ""), readComposition(d.outline))] : [];
     })
     .filter((x): x is MgSibling => Boolean(x))
     .sort((a, b) => a.taskNo.localeCompare(b.taskNo, "ko", { numeric: true }))
@@ -161,7 +165,7 @@ export async function prepareDraft(uid: string, sources?: DraftSources, opts: { 
   if (unitId) return prepareUnitDraft(unitId, sources, opts);
   const me = await requireUser("/reports/cards");
   const supabase = await createClient();
-  const { data: card } = await supabase.from("cards").select("id, eval_unit_id, data, status, data_rev, team_id, edition, updated_at").eq("uid", uid).maybeSingle();
+  const { data: card } = await supabase.from("cards").select("id, eval_unit_id, task_no, data, status, data_rev, team_id, edition, updated_at").eq("uid", uid).maybeSingle();
   if (!card) return { ok: false, message: "카드를 찾을 수 없습니다." };
   if (card.status !== "active") return { ok: false, message: "보관한 과제는 초안을 만들지 않습니다." };
   // readOnly(블록 질문 — 초안을 바꾸지 않음): 카드를 읽을 수 있으면(RLS — 주관 부서 등) 물을 수 있음
@@ -181,8 +185,8 @@ export async function prepareDraft(uid: string, sources?: DraftSources, opts: { 
     const { data } = await supabase.from("card_materials").select(MATERIAL_COLS).eq("card_id", card.id).in("id", cardIds);
     cardRows.push(...((data ?? []) as MaterialRow[]));
   }
-  // 이 카드가 속한 보고서(같은 사업·부서·연도) — 추가자료
-  const { data: report } = await supabase.from("reports").select("id").eq("eval_unit_id", card.eval_unit_id).eq("team_id", card.team_id).eq("year", year).maybeSingle();
+  // 이 카드가 속한 보고서(같은 사업·부서·연도 — 사업은 경평 보고서 지표, 옮긴 카드는 옮긴 지표 reportUnitOf) — 추가자료
+  const { data: report } = await supabase.from("reports").select("id").eq("eval_unit_id", reportUnitOf(card)).eq("team_id", card.team_id).eq("year", year).maybeSingle();
   const reportRows: MaterialRow[] = [];
   if (reportIds.length && report) {
     const { data } = await supabase.from("report_materials").select(MATERIAL_COLS).eq("report_id", report.id).in("id", reportIds);
@@ -264,10 +268,13 @@ export async function prepareDraft(uid: string, sources?: DraftSources, opts: { 
 async function prepareMgDraft(x: Pick<Prepared, "me" | "supabase" | "card" | "year" | "picked" | "files" | "skipped" | "base">, bizIds: string[] = []): Promise<{ ok: true } & Prepared> {
   const { supabase, card, files } = x;
   const data = card.data as { taskNo?: string };
+  // 지표 문맥(편람 항목표·2025 골격·숫자 근거·평가 관점·형제 구성안·분량 목표)은 경평 보고서 지표(옮긴 카드는 옮긴 지표 — reportUnitOf, 2026-12-08).
+  // 공통 지식 묶음은 원장 지표 그대로: 과제 대응표·선별(card_knowledge_scope·select)이 원장 지표 후보로 채점돼 있어 지표를 바꾸면 연결 조각·선별 키가 어긋남
+  const unit = reportUnitOf(card);
   const [prior, numbers, lens, kb, mgSiblings, pages, bizRefs] = await Promise.all([
-    loadMgPrior(supabase, card.eval_unit_id),
-    loadMgNumberEvidence(supabase, card.eval_unit_id),
-    loadLens(supabase, { id: card.id, evalUnitId: card.eval_unit_id, data: card.data }),
+    loadMgPrior(supabase, unit),
+    loadMgNumberEvidence(supabase, unit),
+    loadLens(supabase, { id: card.id, evalUnitId: unit, data: card.data }),
     loadCardBundle(supabase, { id: card.id, evalUnitId: card.eval_unit_id, data: card.data }, "report"),
     loadMgSiblings(supabase, card, x.year),
     loadMgCardPages(supabase, card, x.year),
@@ -275,10 +282,10 @@ async function prepareMgDraft(x: Pick<Prepared, "me" | "supabase" | "card" | "ye
   ]);
   const taskNo = String(data.taskNo ?? "");
   // 편람 항목표('26 편람 11.13 수정 — 평가내용 번호·제목·착안사항·담당, 2026-11-19 B1): 같음 항목 제목은 2025 골격, 다른 카드가 둔 절 수는 형제 구성안
-  const items = await loadMgItems(supabase, card.eval_unit_id, prior, mgSiblings);
+  const items = await loadMgItems(supabase, unit, prior, mgSiblings);
   const mg: MgDraftContext = {
-    unit: card.eval_unit_id,
-    indicator: MGMT_INDICATORS.find((i) => i.id === card.eval_unit_id)?.name ?? card.eval_unit_id,
+    unit,
+    indicator: MGMT_INDICATORS.find((i) => i.id === unit)?.name ?? unit,
     taskNo,
     markers: mgMarkers(card.data),
     prior,

@@ -1,11 +1,12 @@
 // 경영관리 목차·쪽 배정(결정론, 순수) — 지표 총 쪽수는 작성분량(규정 — mg-volume.ts, 2026-10-12 사용자 결정), 평가내용·과제로 나눈 값은 앱이 어림한 배정(성과관리팀이 고침).
 // 2025 지표별 보고서(공통 지식 rpt25-mg-NN)의 「세부평가내용별」 장 쪽 수(인쇄 쪽 — 간지·빈 쪽 제외)를 평가내용마다 나누고(한 쪽에 평가내용이 둘이면 반씩 — mgPageRef),
-// 카드가 쓰는 본문 예산(작성분량 − 2025의 본문 아닌 내용 장 쪽 — withMgVolume)이 2025 본문보다 작으면 평가내용 쪽을 비례로 줄이고(작성분량 표가 바뀔 때의 상한 — 2025 데이터에서는 예산 = 본문),
-// 카드 ↔ 평가내용 첫 대응(MG_CARD_EVALS — 추천 기본값)으로 과제마다 0.5쪽 단위로 나눔(2026-10-10 사용자 결정 「2안」).
+// 2026-12-08부터 평가내용 쪽·내용 장·총량은 '26 작성분량 연계표(mg-plan26.ts — withMgPlan26)가 정하고 2025 쪽은 참고(pages2025·body2025)로만 남음.
+// 카드 ↔ 평가내용 대응(MG_CARD_EVALS — 연계표의 기본 카드)으로 과제마다 0.5쪽 단위로 나눔(2026-10-10 사용자 결정 「2안」).
 // 목차 1단 = 평가내용(카드의 첫 평가내용), 2단 = 둘 이상 걸칠 때만 「평가내용 1·3에 걸침」. 저장은 주요사업과 같은 report_outline.
 
 import { evalsFor } from "./mg-outline.ts";
-import { MG_OUTSIDE_REPORT, type MgItem } from "./mg-items.ts";
+import { MG_OUTSIDE_REPORT, MG_REPORT_MOVES, type MgItem } from "./mg-items.ts";
+import type { MgPlan26 } from "./mg-plan26.ts";
 import type { OutlineRow } from "./outline.ts";
 
 /** 2025 보고서 조각 하나의 쪽 정보(knowledge_chunks — meta.chapter·eval_no·eval_title·printed_pages, pdf_page_start·end) */
@@ -19,7 +20,7 @@ export interface MgPageChunk {
   printed?: number[] | null;
 }
 
-/** 평가내용 하나의 쪽 수(2025 쪽을 나눈 소수 — 표시는 0.5쪽 단위로. 본문 예산으로 줄였으면 0.5쪽 단위 값이고 2025 값은 pages2025) */
+/** 평가내용 하나의 쪽 수(2025 쪽을 나눈 소수 — 표시는 0.5쪽 단위로. '26 연계표를 얹었으면(withMgPlan26) 표 값이고 2025 값은 pages2025) */
 export interface MgEvalPages {
   no: number;
   title: string;
@@ -33,7 +34,7 @@ export interface MgEvalPages {
 
 /**
  * 지표 하나의 쪽 기준: 2025 전체 PDF 쪽·본문(인쇄 쪽 — 카드가 쓰는 쪽, 작성분량을 적용하면 본문 예산)·그 밖(전체 − 본문: 표지·간지·내용 장)·그중 본문 아닌 내용 장(인쇄 쪽)·평가내용별.
- * volume·body2025는 작성분량을 적용한 뒤(withMgVolume)에만
+ * volume·body2025는 '26 연계표를 얹은 뒤(withMgPlan26)에만
  */
 export interface MgPageRef {
   total: number;
@@ -83,32 +84,15 @@ export function mgPageRef(chunks: MgPageChunk[]): MgPageRef {
 }
 
 /**
- * 카드가 쓰는 본문 예산(2026-10-12 사용자 결정) = 작성분량 − 2025의 본문 아닌 내용 장 쪽. 2025 본문보다 크면 2025 본문 그대로(늘린 쪽을 채울 근거가 없음),
- * 작으면 그 값(0.5쪽 내림). 식이 0 이하(내용 장이 작성분량보다 많음 — 데이터가 이상)면 min(2025 본문, 작성분량)
+ * 쪽 기준에 '26 작성분량 연계표(mg-plan26.ts — 2026-12-08 사용자 결정)를 얹음: 표의 평가내용 쪽 = 표 값(2025 쪽은 pages2025 — 2025에 없던 항목은 없음),
+ * 표에만 있는 평가내용은 더함(제목은 없음 — 보통 withMgItems가 먼저 더해 둠), 본문 = 표 평가내용 합(2025 본문은 body2025), 내용 장 = 표 값, volume = 총량
  */
-export function mgBodyBudget(volume: number, body: number, content: number): number {
-  const raw = volume - content;
-  if (!(raw > 0)) return Math.min(body, volume);
-  return Math.min(body, Math.floor(raw * 2) / 2);
-}
-
-/**
- * 쪽 기준에 작성분량을 적용: 본문 = 본문 예산(mgBodyBudget), 예산이 2025 본문보다 작으면 평가내용 쪽을 비례로 줄여 0.5쪽 단위로
- * (내림 뒤 남는 반쪽을 나머지가 큰 평가내용부터 — 합 = 예산, 넘지 않음). 작성분량이 없는 지표·본문이 없는 지표는 그대로
- */
-export function withMgVolume(ref: MgPageRef, volume: number | undefined): MgPageRef {
-  if (volume === undefined || !ref.body) return ref;
-  const budget = mgBodyBudget(volume, ref.body, ref.content);
-  if (budget >= ref.body) return { ...ref, volume, body2025: ref.body };
-  const scaled = ref.evals.map((e) => (e.pages * budget * 2) / ref.body);
-  const halves = scaled.map((v) => Math.floor(v + 1e-9));
-  let rest = Math.round(budget * 2) - halves.reduce((n, v) => n + v, 0);
-  for (const i of scaled.map((_, i) => i).sort((a, b) => scaled[b] - halves[b] - (scaled[a] - halves[a]) || a - b)) {
-    if (rest <= 0) break;
-    halves[i]++;
-    rest--;
-  }
-  return { ...ref, body: budget, volume, body2025: ref.body, evals: ref.evals.map((e, i) => ({ ...e, pages: halves[i] / 2, pages2025: e.pages })) };
+export function withMgPlan26(ref: MgPageRef, plan: MgPlan26): MgPageRef {
+  const pagesOf = (no: number) => plan.evals[no];
+  const evals: MgEvalPages[] = ref.evals.map((e) => (pagesOf(e.no) === undefined ? e : { ...e, pages: pagesOf(e.no), ...(e.added ? {} : { pages2025: e.pages }) }));
+  for (const [no, pages] of Object.entries(plan.evals)) if (!evals.some((e) => e.no === Number(no))) evals.push({ no: Number(no), title: "", pages, added: true });
+  const body = Object.values(plan.evals).reduce((n, v) => n + v, 0);
+  return { ...ref, body, body2025: ref.body, content: plan.content, volume: plan.total, evals: evals.sort((a, b) => a.no - b.no) };
 }
 
 /**
@@ -152,38 +136,50 @@ export interface MgOutlinePlan {
   rows: OutlineRow[];
   /** 카드가 하나도 대응하지 않는 평가내용 */
   orphan: MgEvalPages[];
+  /** 옮겨 온 카드(MG_REPORT_MOVES)만 맡은 평가내용에서 고정 쪽을 빼고 남아 배정하지 않은 쪽(합 — 없으면 0) */
+  open: number;
 }
 
 /**
- * 배정안: 평가내용마다 쪽(본문 예산 몫 — withMgVolume, 작성분량이 없으면 2025 쪽)을 그 평가내용에 대응한 카드 수로 똑같이 나누고 카드마다 더함 → 0.5쪽 단위(카드당 0.5~10쪽, 큰 나머지 순으로 합을 맞춤).
+ * 배정안: 평가내용마다 쪽('26 연계표 값 — withMgPlan26, 표가 없으면 2025 쪽)을 그 평가내용에 대응한 카드 수로 똑같이 나누고 카드마다 더함 → 0.5쪽 단위(카드당 0.5~10쪽, 큰 나머지 순으로 합을 맞춤).
  * 카드 ↔ 평가내용은 evalsFor(MG_CARD_EVALS ∩ 2025 평가내용, 없으면 그 지표의 평가내용 모두 — 혁신가점 12·13).
- * 본보고서 밖 카드(MG_OUTSIDE_REPORT — 2026-12-02)는 어떤 평가내용도 맡지 않고 맨 뒤 행 「본보고서 밖 — 이름」·0쪽·included false. 그런 카드가 없으면 출력은 예전과 같음
+ * 본보고서 밖 카드(MG_OUTSIDE_REPORT — 2026-12-02)는 어떤 평가내용도 맡지 않고 맨 뒤 행 「본보고서 밖 — 이름」·0쪽·included false. 그런 카드가 없으면 출력은 예전과 같음.
+ * 다른 지표에서 옮겨 온 카드(MG_REPORT_MOVES — 2026-12-08, cards에 넘긴 경우)는 고정 쪽: 그 평가내용 쪽에서 고정 쪽을 먼저 빼고 남는 쪽을 기본 카드가 나눔
+ * (기본 카드가 없으면 남는 쪽은 배정 없음 — open, 그 평가내용은 orphan이 아님). 옮겨 온 카드가 없으면 출력은 예전과 같음
  */
 export function buildMgOutline(unit: string, ref: MgPageRef, cards: Array<{ id: string; taskNo: string }>): MgOutlinePlan {
   const nos = ref.evals.map((e) => e.no);
   const sorted = [...cards].sort((a, b) => byTask(a.taskNo, b.taskNo));
   const outside = sorted.filter((c) => MG_OUTSIDE_REPORT[c.taskNo]);
   const list = sorted.filter((c) => !MG_OUTSIDE_REPORT[c.taskNo]).map((c) => ({ ...c, evals: evalsFor(c.taskNo, nos) }));
-  const raw = new Map(list.map((c) => [c.id, 0]));
+  const fixedOf = (c: { taskNo: string }) => (MG_REPORT_MOVES[c.taskNo]?.unit === unit ? MG_REPORT_MOVES[c.taskNo].pages : null);
+  const moved = list.filter((c) => fixedOf(c) !== null);
+  const base = list.filter((c) => fixedOf(c) === null);
+  const raw = new Map(base.map((c) => [c.id, 0]));
   const orphan: MgEvalPages[] = [];
+  let open = 0;
   for (const e of ref.evals) {
-    const holders = list.filter((c) => c.evals.includes(e.no));
+    const holders = base.filter((c) => c.evals.includes(e.no));
+    const fixed = moved.filter((c) => c.evals.includes(e.no)).reduce((n, c) => n + fixedOf(c)! / c.evals.length, 0);
+    const rest = Math.max(0, e.pages - fixed);
     if (!holders.length) {
-      orphan.push(e);
+      if (fixed > 0) open += rest;
+      else orphan.push(e);
       continue;
     }
-    for (const c of holders) raw.set(c.id, raw.get(c.id)! + e.pages / holders.length);
+    for (const c of holders) raw.set(c.id, raw.get(c.id)! + rest / holders.length);
   }
   // 0.5쪽(반쪽) 단위: 내림 뒤 남는 반쪽을 나머지가 큰 카드부터 — 합이 반올림한 전체와 같게, 카드마다 최소 반쪽·최대 20반쪽(report_outline 10쪽)
   const target = Math.round([...raw.values()].reduce((n, v) => n + v, 0) * 2);
-  const halves = new Map(list.map((c) => [c.id, Math.min(20, Math.max(1, Math.floor(raw.get(c.id)! * 2)))]));
+  const halves = new Map(base.map((c) => [c.id, Math.min(20, Math.max(1, Math.floor(raw.get(c.id)! * 2)))]));
   let rest = target - [...halves.values()].reduce((n, v) => n + v, 0);
-  for (const c of [...list].sort((a, b) => (raw.get(b.id)! * 2 - Math.floor(raw.get(b.id)! * 2)) - (raw.get(a.id)! * 2 - Math.floor(raw.get(a.id)! * 2)) || byTask(a.taskNo, b.taskNo))) {
+  for (const c of [...base].sort((a, b) => (raw.get(b.id)! * 2 - Math.floor(raw.get(b.id)! * 2)) - (raw.get(a.id)! * 2 - Math.floor(raw.get(a.id)! * 2)) || byTask(a.taskNo, b.taskNo))) {
     if (rest <= 0) break;
     if (halves.get(c.id)! >= 20) continue;
     halves.set(c.id, halves.get(c.id)! + 1);
     rest--;
   }
+  for (const c of moved) halves.set(c.id, Math.round(fixedOf(c)! * 2));
   const title = (no: number) => ref.evals.find((e) => e.no === no)?.title ?? "";
   const ordered = [...list].sort((a, b) => (a.evals[0] ?? 0) - (b.evals[0] ?? 0) || byTask(a.taskNo, b.taskNo));
   const rows: OutlineRow[] = ordered.map((c, i) => {
@@ -198,7 +194,7 @@ export function buildMgOutline(unit: string, ref: MgPageRef, cards: Array<{ id: 
     };
   });
   for (const c of outside) rows.push({ card_id: c.id, eval_unit_id: unit, section: `본보고서 밖 — ${MG_OUTSIDE_REPORT[c.taskNo]}`, subsection: null, sort: rows.length, pages: 0, included: false });
-  return { rows, orphan };
+  return { rows, orphan, open: halfPage(open) };
 }
 
 /** 평가내용 하나의 예산·배정(목차 화면 — mgEvalShortfalls) */
@@ -238,14 +234,14 @@ export function mgEvalShortfalls(ref: MgPageRef, cards: Array<{ taskNo: string; 
     .filter((x) => x.cards.length > 0);
 }
 
-/** 본문 예산 중 카드가 맡은 쪽(본문 − 카드 없는 평가내용, 0.5쪽 단위) — 목차·쪽 배정과 사업 조판이 같은 값을 씀 */
-export function mgCardPages(ref: MgPageRef, orphan: MgEvalPages[]): number {
-  return halfPage(ref.body - orphan.reduce((n, e) => n + e.pages, 0));
+/** 본문 예산 중 카드가 맡은 쪽(본문 − 카드 없는 평가내용 − 배정 없는 쪽(buildMgOutline open), 0.5쪽 단위) — 목차·쪽 배정과 사업 조판이 같은 값을 씀 */
+export function mgCardPages(ref: MgPageRef, orphan: MgEvalPages[], open = 0): number {
+  return halfPage(ref.body - orphan.reduce((n, e) => n + e.pages, 0) - open);
 }
 
 /** 배정 합과 카드가 맡은 본문 예산 비교 — ±1쪽 안이면 예산 수준 */
-export function mgBudgetState(sum: number, ref: MgPageRef, orphan: MgEvalPages[]): "under" | "ok" | "over" {
-  const base = mgCardPages(ref, orphan);
+export function mgBudgetState(sum: number, ref: MgPageRef, orphan: MgEvalPages[], open = 0): "under" | "ok" | "over" {
+  const base = mgCardPages(ref, orphan, open);
   if (sum < base - 1) return "under";
   if (sum > base + 1) return "over";
   return "ok";

@@ -11,6 +11,7 @@ import { recountStored } from "../../../../../lib/reports/draft-recount-queries.
 import { loadImagePending } from "../../../materials/image-pending-load.ts";
 import { loadPriorSections } from "../../../../../lib/reports/prior-queries.ts";
 import { listComments, listMaterials, reportLockedFor } from "../../../../../lib/reports/queries.ts";
+import { reportCardsOf, reportUnitOf, reportUnitSources } from "../../../../../lib/reports/mg-items.ts";
 import { subjectOf } from "../../../../../lib/evals/subject.ts";
 
 /** 과제별 초안 화면이 읽는 카드 한 줄(cards + 평가단위·팀 이름) */
@@ -109,16 +110,18 @@ const held = <T,>(p: Promise<T>): Promise<T> => (p.catch(() => {}), p);
  */
 export async function loadReportCardData(supabase: SupabaseClient, card: CardRow, opts: { year: number; staff: boolean; staffView: boolean }) {
   const { year, staff, staffView } = opts;
+  // 경평 보고서 지표(옮긴 카드는 옮긴 지표 — reportUnitOf, 2026-12-08): 보고서·평가 관점·앞뒤 과제·목차 순서. 카드 전용 자료·점검표는 카드 그대로
+  const ru = reportUnitOf(card);
   const draftP = Promise.resolve(
     supabase.from("card_report_drafts").select("spec, warnings, unknown_numbers, model, source_rev, updated_at, outline, outline_status, outline_warnings, outline_model, outline_at, outline_approved_at").eq("card_id", card.id).eq("year", year).maybeSingle(),
   ).then((r) => r.data as DraftRow | null);
-  const reportP = Promise.resolve(supabase.from("reports").select("id, status, inputs").eq("eval_unit_id", card.eval_unit_id).eq("team_id", card.team_id).eq("year", year).maybeSingle()).then((r) => r.data as ReportRef | null);
+  const reportP = Promise.resolve(supabase.from("reports").select("id, status, inputs").eq("eval_unit_id", ru).eq("team_id", card.team_id).eq("year", year).maybeSingle()).then((r) => r.data as ReportRef | null);
   const matsP = Promise.resolve(
     supabase.from("card_materials").select("id, file_name, bytes, storage_path, created_at, parse_status, parse_error, parsed_chars").eq("card_id", card.id).order("created_at", { ascending: false }),
   ).then((r) => (r.data ?? []) as MaterialRowDb[]);
   const scopeP = loadLensScopes(supabase, [card.id]).then((m) => m.get(card.id) ?? { all: [], lens: [] });
-  const priorP = loadPriorSections(supabase, card.eval_unit_id);
-  const lensP = loadLens(supabase, { id: card.id, evalUnitId: card.eval_unit_id, data: card.data }, { scope: scopeP });
+  const priorP = loadPriorSections(supabase, ru);
+  const lensP = loadLens(supabase, { id: card.id, evalUnitId: ru, data: card.data }, { scope: scopeP });
   // 초안 모양 검사(2026-11-17 3차): 앱 밖에서 깨뜨린 초안은 그리지 않고 「없는 숫자 확인 불가」. 저장된 unknown_numbers·warnings는 앱 밖에서 비울 수 있어 저장 경로와 같은 근거로 다시 셈(던지지 않음)
   const checkP = draftP.then((draft) => ({ ...readDraftSpec(draft?.spec), stored: { unknown: draft?.unknown_numbers, warnings: Array.isArray(draft?.warnings) ? draft.warnings.map(String) : [] } }));
   const recount = held(
@@ -139,11 +142,11 @@ export async function loadReportCardData(supabase: SupabaseClient, card: CardRow
     matsP,
     // 앞뒤 과제(‹ ›): 성과관리팀·관리자는 같은 사업 전체(목차 순서), 부서는 자기 부서 안에서(과제번호 순 — compareTaskNo)
     staffView
-      ? supabase.from("cards").select("id, uid, task_no, title").eq("eval_unit_id", card.eval_unit_id).eq("status", "active")
-      : supabase.from("cards").select("id, uid, task_no, title").eq("eval_unit_id", card.eval_unit_id).eq("team_id", card.team_id).eq("status", "active"),
-    staffView ? supabase.from("report_outline").select("card_id, sort").eq("year", year).eq("eval_unit_id", card.eval_unit_id) : Promise.resolve({ data: [] as Array<{ card_id: string; sort: number }> }),
+      ? supabase.from("cards").select("id, uid, task_no, title, eval_unit_id").in("eval_unit_id", reportUnitSources(ru)).eq("status", "active").then((r) => ({ data: r.data && reportCardsOf(ru, r.data) }))
+      : supabase.from("cards").select("id, uid, task_no, title, eval_unit_id").in("eval_unit_id", reportUnitSources(ru)).eq("team_id", card.team_id).eq("status", "active").then((r) => ({ data: r.data && reportCardsOf(ru, r.data) })),
+    staffView ? supabase.from("report_outline").select("card_id, sort").eq("year", year).eq("eval_unit_id", ru) : Promise.resolve({ data: [] as Array<{ card_id: string; sort: number }> }),
     // 부서 잠금(최종 판정은 DB 트리거 guard_card_report_draft) — 제출·승인 중인 보고서의 과제는 부서가 못 고침
-    !staff ? reportLockedFor(supabase, { eval_unit_id: card.eval_unit_id, team_id: card.team_id }, year) : Promise.resolve(false),
+    !staff ? reportLockedFor(supabase, card, year) : Promise.resolve(false),
     priorP,
     lensP,
     // 최종 점검표(보완 점검과 같은 규칙 — 보낸·확인한 것 중 점검월이 가장 늦은 1건) — 구성안 요청의 「월간 점검 보완 요청」과 진행 줄

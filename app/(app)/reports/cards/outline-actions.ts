@@ -19,6 +19,7 @@ import type { MgMainStory } from "../../../../lib/reports/frameworks-mg.ts";
 import { patternOf } from "../../../../lib/reports/framework-patterns.ts";
 import { type ExampleItem, type FrameChoice, type FrameInput, type OutlineFrame, FRAME_REQUEST_MAX, altContext, altSignature, cleanAltChoices, cleanFrameChoice, frameLabel, isEmptyFrame, markDuplicateAlts, outlineCostUsd, outlineFrameOf } from "../../../../lib/reports/framework-pick.ts";
 import { loadExampleList, loadExampleSection } from "../../../../lib/reports/example-queries.ts";
+import { reportUnitOf } from "../../../../lib/reports/mg-items.ts";
 import { layoutName } from "../../../../lib/reports/layout.ts";
 import { type OutlineCatalog, type OutlineView, outlineCatalog, outlineView } from "../../../../lib/reports/outline-view.ts";
 import { REPORT_CSS } from "../../../../lib/reports/section-css.ts";
@@ -506,17 +507,18 @@ export async function listOutlineExamples(uid: string): Promise<{ ok: true; mg: 
   if (unitId) return unitGate(unitId, false).then((g) => (g.ok ? { ok: true as const, mg: true, items: [] } : g));
   await requireUser("/reports/cards");
   const supabase = await createClient();
-  const { data: card } = await supabase.from("cards").select("eval_unit_id").eq("uid", uid).maybeSingle();
+  const { data: card } = await supabase.from("cards").select("eval_unit_id, task_no").eq("uid", uid).maybeSingle();
   if (!card) return { ok: false, message: "카드를 찾을 수 없습니다." };
   const mg = String(card.eval_unit_id).startsWith("MG-");
-  return { ok: true, mg, items: await loadExampleList(supabase, mg, card.eval_unit_id) };
+  // 같은 지표 먼저 = 경평 보고서 지표(옮긴 카드는 옮긴 지표 — reportUnitOf)
+  return { ok: true, mg, items: await loadExampleList(supabase, mg, reportUnitOf(card)) };
 }
 
 /** 저장된 구성안 읽기 + 고칠 권한 확인 */
 async function loadOutline(uid: string) {
   const me = await requireUser("/reports/cards");
   const supabase = await createClient();
-  const { data: card } = await supabase.from("cards").select("id, data, team_id, status, eval_unit_id").eq("uid", uid).maybeSingle();
+  const { data: card } = await supabase.from("cards").select("id, data, team_id, status, eval_unit_id, task_no").eq("uid", uid).maybeSingle();
   if (!card) return { ok: false as const, message: "카드를 찾을 수 없습니다." };
   if (me.role === "dept_user" && card.team_id !== me.team?.id) return { ok: false as const, message: "자기 부서 과제만 고칠 수 있습니다." };
   const year = Number(currentPeriod().slice(0, 4));

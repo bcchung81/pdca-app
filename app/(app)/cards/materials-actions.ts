@@ -12,6 +12,7 @@ import { MATERIAL_MAX_BYTES, isMaterialPath, materialNameProblem } from "../../.
 import { type DraftSourceRow, MATERIAL_LOCKED_MSG, lockedMaterialIds } from "../../../lib/cards/material-lock.ts";
 import { joinNotices, sameFileNames, sameFileNotice, sizeNearNotice, sizeOverMessage, textsOf, uploadSize } from "../../../lib/cards/material-size.ts";
 import { currentPeriod } from "../../../lib/cards/view.ts";
+import { reportUnitOf } from "../../../lib/reports/mg-items.ts";
 import { loadWho } from "../../../lib/users/who.ts";
 
 // 카드 전용 자료(card-materials/{cards.uid}/…): 그 카드 안에서만 씀. 권한은 RLS(can_read_card·can_write_card)가 판정합니다.
@@ -53,7 +54,7 @@ async function uploadCheck(supabase: Supabase, card: { id: string; eval_unit_id:
   const year = Number(currentPeriod().slice(0, 4));
   const [mine, report] = await Promise.all([
     supabase.from("card_materials").select("id, file_name, sha256, parsed_text").eq("card_id", card.id),
-    card.team_id ? supabase.from("reports").select("id").eq("eval_unit_id", card.eval_unit_id).eq("team_id", card.team_id).eq("year", year).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    card.team_id ? supabase.from("reports").select("id").eq("eval_unit_id", reportUnitOf(card)).eq("team_id", card.team_id).eq("year", year).maybeSingle() : Promise.resolve({ data: null, error: null }),
   ]);
   if (mine.error) {
     console.error("finishCardMaterialUpload size", mine.error.message, "— 세지 못함, 막지 않음");
@@ -84,11 +85,12 @@ async function uploadCheck(supabase: Supabase, card: { id: string; eval_unit_id:
  * 사용자 권한으로 읽음(지울 수 있는 사람은 그 카드 초안과 그 팀 보고서를 읽음). 못 읽어 놓쳐도 DB 정책이 지우기를 막음
  */
 async function lockedIds(supabase: Supabase, cardId: string): Promise<Set<string>> {
-  const { data: card } = await supabase.from("cards").select("eval_unit_id, team_id").eq("id", cardId).maybeSingle();
+  const { data: card } = await supabase.from("cards").select("eval_unit_id, task_no, team_id").eq("id", cardId).maybeSingle();
   if (!card?.team_id) return new Set();
   const [{ data: drafts }, { data: reports }] = await Promise.all([
     supabase.from("card_report_drafts").select("year, sources:spec->sources, outlineCard:outline->sources->card").eq("card_id", cardId),
-    supabase.from("reports").select("year").eq("eval_unit_id", card.eval_unit_id).eq("team_id", card.team_id).in("status", ["submitted", "approved"]),
+    // 경평 보고서 지표(옮긴 카드는 옮긴 지표 — reportUnitOf, 2026-12-08)
+    supabase.from("reports").select("year").eq("eval_unit_id", reportUnitOf(card)).eq("team_id", card.team_id).in("status", ["submitted", "approved"]),
   ]);
   return lockedMaterialIds((drafts ?? []) as DraftSourceRow[], new Set((reports ?? []).map((r) => Number(r.year))));
 }

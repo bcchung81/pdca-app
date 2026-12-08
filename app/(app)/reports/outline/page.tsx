@@ -80,14 +80,14 @@ export default async function OutlinePage() {
       {list.length === 0 ? (
         <Panel>
           <Empty title="아직 목차가 없습니다.">
-            {mg ? "「카드로 목차 만들기」를 누르면 지표마다 평가내용 → 과제 순서로, 작성분량의 본문 예산을 2025 보고서 쪽 비율로 나눈 배정안이 만들어집니다." : "「카드로 목차 만들기」를 누르면 대상사업 → 실행과제 → 과제 순서로 만들어집니다."}
+            {mg ? "「카드로 목차 만들기」를 누르면 지표마다 평가내용 → 과제 순서로, '26 작성분량 연계표의 평가내용 쪽을 기본 카드 수로 나눈 배정안이 만들어집니다." : "「카드로 목차 만들기」를 누르면 대상사업 → 실행과제 → 과제 순서로 만들어집니다."}
           </Empty>
         </Panel>
       ) : (
         <>
           {mg && (
             <p className="text-ui text-muted">
-              경영관리 지표 총 쪽수는 작성분량(규정)이고, 그중 지적사항 조치실적·전년 대비·성과분석 및 환류 같은 장(2025 보고서 쪽 수)을 뺀 본문 예산을 2025 지표별 보고서 「세부평가내용별」 장의 쪽 비율로 평가내용 → 과제에 나눈 값은 앱이 어림한 배정입니다(성과관리팀이 고침). 카드 ↔ 평가내용 대응은 추천 기본값이고, 경영관리 초안은 이 쪽수를 집필의 분량 목표로 알리고 벗어나면 경고합니다(자동으로 맞추지는 않음).
+              경영관리 지표 총 쪽수·평가내용별 쪽은 ’26 작성분량 연계표 값이고, 평가내용 쪽을 그 평가내용의 기본 카드 수로 똑같이 나눠 0.5쪽 단위로 맞춘 값이 기본 배정입니다(성과관리팀이 고침). 카드 ↔ 평가내용 대응은 추천 기본값이고, 경영관리 초안은 이 쪽수를 집필의 분량 목표로 알리고 벗어나면 경고합니다(자동으로 맞추지는 않음).
             </p>
           )}
           {units.map((u) => {
@@ -96,8 +96,11 @@ export default async function OutlinePage() {
           const sum = items.filter((r) => r.included).reduce((n, r) => n + Number(r.pages), 0);
           const ref = refs.get(u.id);
           // 경영관리: 카드가 대응하지 않는 평가내용(2025에 있던 자리 — 성과관리팀이 쓰는 부분)은 참고 줄로
-          const orphan: MgEvalPages[] = mg && ref ? buildMgOutline(u.id, ref, items.map((r) => ({ id: r.card_id, taskNo: first(r.card)?.task_no ?? "" }))).orphan : [];
-          const st = mg && ref ? mgBudgetState(sum, ref, orphan) : budgetState(sum);
+          // 옮겨 온 카드(MG_REPORT_MOVES)만 맡은 평가내용의 남는 쪽(open)은 배정 없음 — 본문 예산에서 뺌
+          const plan = mg && ref ? buildMgOutline(u.id, ref, items.map((r) => ({ id: r.card_id, taskNo: first(r.card)?.task_no ?? "" }))) : null;
+          const orphan: MgEvalPages[] = plan?.orphan ?? [];
+          const open = plan?.open ?? 0;
+          const st = mg && ref ? mgBudgetState(sum, ref, orphan, open) : budgetState(sum);
           const sections = [...new Set(items.map((r) => r.section))];
           // 실행과제는 새 쪽에서 시작(2025 관행) — 배정 합이 X.5쪽이면 반쪽이 빔(주요사업만 — 경영관리 절은 쪽당 2~3개)
           const halves = mg ? [] : halfPageTasks(items);
@@ -118,11 +121,11 @@ export default async function OutlinePage() {
                       className="font-mono text-ui text-navy"
                       title={
                         ref
-                          ? `${MG_VOLUME[u.id] ? `작성분량 ${mgVolumeLabel(MG_VOLUME[u.id])} − 본문 아닌 내용 장(2025 지표관리 방향·지적사항 조치실적·전년 대비·성과분석 및 환류) ${ref.content}쪽 → ` : ""}본문 예산 ${ref.body}쪽(2025 세부평가내용별 ${ref.body2025 ?? ref.body}쪽${(ref.body2025 ?? ref.body) > ref.body ? "보다 작아 평가내용 쪽을 비례로 줄임" : ""})${orphan.length ? ` · 카드 없는 평가내용 ${orphan.map((e) => e.no).join("·")} 빼면 ${mgCardPages(ref, orphan)}쪽` : ""}`
+                          ? `${MG_VOLUME[u.id] ? `작성분량 ${mgVolumeLabel(MG_VOLUME[u.id])} − 내용 장(지표관리 방향·지적사항 조치실적·성과분석 및 환류) ${ref.content}쪽 → ` : ""}평가내용 합 ${ref.body}쪽('26 작성분량 연계표 · 2025 ${ref.body2025 ?? ref.body}쪽)${orphan.length ? ` · 카드 없는 평가내용 ${orphan.map((e) => e.no).join("·")}` : ""}${open ? ` · 배정 없는 쪽 ${open}` : ""}${orphan.length || open ? ` 빼면 ${mgCardPages(ref, orphan, open)}쪽` : ""}`
                           : "2025 보고서 쪽 정보 없음"
                       }
                     >
-                      {sum}쪽 / {ref?.volume !== undefined ? `작성분량 ${ref.volume}쪽(본문 예산 ${mgCardPages(ref, orphan)}쪽)` : `2025 ${ref ? mgCardPages(ref, orphan) : "—"}쪽`}
+                      {sum}쪽 / {ref?.volume !== undefined ? `작성분량 ${ref.volume}쪽(본문 예산 ${mgCardPages(ref, orphan, open)}쪽)` : `2025 ${ref ? mgCardPages(ref, orphan, open) : "—"}쪽`}
                     </span>
                   ) : (
                     <span className="font-mono text-ui text-navy">
@@ -195,7 +198,7 @@ export default async function OutlinePage() {
                               </>
                             )}
                             {evalRef && (
-                              <span title={`본문 예산 중 이 평가내용 몫 — 2025 보고서에서 이 평가내용이 차지한 쪽(한 쪽에 평가내용이 둘이면 반씩) ${halfPage(evalRef.pages2025 ?? evalRef.pages)}쪽${evalRef.pages2025 !== undefined ? "을 본문 예산에 맞게 비례로 줄임" : ""}`}> · 예산 {halfPage(evalRef.pages)}쪽</span>
+                              <span title={`이 평가내용 쪽('26 작성분량 연계표)${evalRef.pages2025 !== undefined ? ` — 2025 보고서 ${halfPage(evalRef.pages2025)}쪽` : ""}`}> · 예산 {halfPage(evalRef.pages)}쪽</span>
                             )}
                           </td>
                         </tr>
@@ -212,7 +215,7 @@ export default async function OutlinePage() {
                           <th colSpan={3} scope="row" className="min-w-0 truncate border-b border-line px-3 text-left text-xs font-semibold text-muted-2" title={`평가내용 ${e.no}. ${e.title} — 대응하는 카드가 없음(카드 ↔ 평가내용 대응은 구성안에서 고름)`}>
                             평가내용 {e.no}. {e.title} — {orphanNote(e) || "대응 카드 없음"}
                           </th>
-                          <td className="border-b border-line px-3 font-mono text-xs text-muted-2" title={`본문 예산 중 이 평가내용 몫(2025 ${halfPage(e.pages2025 ?? e.pages)}쪽)`}>예산 {halfPage(e.pages)}쪽</td>
+                          <td className="border-b border-line px-3 font-mono text-xs text-muted-2" title={`이 평가내용 쪽('26 작성분량 연계표)${e.pages2025 !== undefined ? ` — 2025 보고서 ${halfPage(e.pages2025)}쪽` : ""}`}>예산 {halfPage(e.pages)}쪽</td>
                         </tr>
                       ))}
                     </tbody>

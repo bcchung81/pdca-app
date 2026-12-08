@@ -90,7 +90,7 @@ if (selectDir) setSelectionSource(selectionFromDir(selectDir));
 const id = args[0] || "경영관리8/8-1";
 const year = 2026;
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, { auth: { persistSession: false, autoRefreshToken: false } });
-const { data: card, error } = await db.from("cards").select("id, eval_unit_id, data, team_id, edition, data_rev, updated_at").eq("id", id).single();
+const { data: card, error } = await db.from("cards").select("id, eval_unit_id, task_no, data, team_id, edition, data_rev, updated_at").eq("id", id).single();
 if (error || !card) throw new Error(`카드를 읽지 못함: ${error?.message}`);
 const indicator = MGMT_INDICATORS.find((u) => u.id === card.eval_unit_id);
 if (!indicator) throw new Error(`경영관리 카드가 아님: ${card.eval_unit_id}`);

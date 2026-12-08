@@ -3,10 +3,10 @@ import "server-only";
 // 경영관리 전년도 경영실적보고서 골격 읽기(공통 지식 rpt25-mg-NN — 지표별 전용 파서 lib/knowledge/parsers/report25-mg.ts) — 로그인 사용자 권한(공통 지식은 모두 읽음)
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { type MgPriorSection, type MgSibling, partOrder, toMgPriorSection } from "./mg-outline.ts";
-import { type MgHandbookRow, type MgItem, mgItems, to26 } from "./mg-items.ts";
-import { type MgPageRef, buildMgOutline, mgPageRef, withMgItems, withMgVolume } from "./mg-page-plan.ts";
+import { type MgHandbookRow, type MgItem, mgItems, reportCardsOf, reportUnitOf, reportUnitSources, to26 } from "./mg-items.ts";
+import { type MgPageRef, buildMgOutline, mgPageRef, withMgItems, withMgPlan26 } from "./mg-page-plan.ts";
+import { MG_PLAN26 } from "./mg-plan26.ts";
 import { type MgRenumberCtx, renumberMap } from "./mg-renumber.ts";
-import { MG_VOLUME } from "./mg-volume.ts";
 
 /** '26 편람 지표 조각(plan-2607 handbook26/MG-N · 편람 수정본 hb26r-2611 같은 자리 — 편람 항목표의 제목·착안사항, mg-items.ts) — unit을 주면 그 지표만 */
 async function loadHandbookRows(supabase: SupabaseClient, unit?: string): Promise<MgHandbookRow[]> {
@@ -15,8 +15,8 @@ async function loadHandbookRows(supabase: SupabaseClient, unit?: string): Promis
 }
 
 /**
- * 지표(MG-N)마다 쪽 기준(목차·쪽 배정 — lib/reports/mg-page-plan.ts): 2025 보고서 조각의 장·평가내용과 PDF·인쇄 쪽만 읽고 작성분량(mg-volume.ts)을 적용.
- * 평가내용 번호는 '26 편람 번호로 옮기고(to26) 편람 항목표의 2025에 없는 항목을 0쪽으로 더함(withMgItems — 2026-11-19 D3)
+ * 지표(MG-N)마다 쪽 기준(목차·쪽 배정 — lib/reports/mg-page-plan.ts): 2025 보고서 조각의 장·평가내용과 PDF·인쇄 쪽만 읽고,
+ * 평가내용 번호는 '26 편람 번호로 옮기고(to26) 편람 항목표의 2025에 없는 항목을 더한 뒤(withMgItems — 2026-11-19 D3) '26 작성분량 연계표를 얹음(withMgPlan26 — 2026-12-08)
  */
 export async function loadMgPageRefs(supabase: SupabaseClient): Promise<Map<string, MgPageRef>> {
   const [{ data }, handbook] = await Promise.all([
@@ -29,7 +29,7 @@ export async function loadMgPageRefs(supabase: SupabaseClient): Promise<Map<stri
     [...by].map(([unit, rows]) => {
       const chunks = rows.map((r) => ({ chapter: r.ch ?? "", evalNo: r.ev ? to26(unit, Number(r.ev)) : null, evalTitle: r.et ?? "", start: r.pdf_page_start, end: r.pdf_page_end, printed: Array.isArray(r.pp) ? r.pp.map(Number) : null }));
       const prior = rows.filter((r) => r.ev && r.et).map((r) => ({ evalNo: to26(unit, Number(r.ev)), evalNo2025: Number(r.ev), evalTitle: r.et ?? "", themeNo: 0, mark: "", title: "" }));
-      return [unit, withMgItems(withMgVolume(mgPageRef(chunks), MG_VOLUME[unit]?.pages), mgItems(unit, handbook.filter((h) => h.chunk_key.includes(`/handbook26/${unit}/`)), { prior }).items)];
+      return [unit, withMgPlan26(withMgItems(mgPageRef(chunks), mgItems(unit, handbook.filter((h) => h.chunk_key.includes(`/handbook26/${unit}/`)), { prior }).items), MG_PLAN26[unit])];
     }),
   );
 }
@@ -44,16 +44,17 @@ export async function loadMgItems(supabase: SupabaseClient, unit: string, prior:
 /**
  * 이 카드의 분량 목표 쪽수(2026-10-12 사용자 결정 D1 — 경영관리 구성안·집필 요청과 분량 경고): 저장된 목차·쪽 배정(report_outline.pages — 목차에서 뺀 과제면 없음),
  * 저장된 배정이 없으면 목차·쪽 배정의 「카드로 목차 만들기」가 넣는 기본 배정과 같은 값(buildMgOutline — 그 지표의 활성 카드·본문 예산(작성분량 기준)).
- * 2025 보고서 조각이 없는 지표는 못 정함(null — 분량 목표 없이)
+ * 2025 보고서 조각이 없는 지표는 못 정함(null — 분량 목표 없이). 지표는 경평 보고서 지표(옮긴 카드는 옮긴 지표 — reportUnitOf, 2026-12-08)
  */
-export async function loadMgCardPages(supabase: SupabaseClient, card: { id: string; eval_unit_id: string }, year: number): Promise<number | null> {
+export async function loadMgCardPages(supabase: SupabaseClient, card: { id: string; eval_unit_id: string; task_no: string | null }, year: number): Promise<number | null> {
   const { data: row } = await supabase.from("report_outline").select("pages, included").eq("card_id", card.id).eq("year", year).maybeSingle();
   if (row) return row.included === false || !(Number(row.pages) > 0) ? null : Number(row.pages);
-  const [refs, { data: cards }] = await Promise.all([loadMgPageRefs(supabase), supabase.from("cards").select("id, task_no").eq("eval_unit_id", card.eval_unit_id).eq("status", "active")]);
-  const ref = refs.get(card.eval_unit_id);
+  const unit = reportUnitOf(card);
+  const [refs, { data: cards }] = await Promise.all([loadMgPageRefs(supabase), supabase.from("cards").select("id, task_no, eval_unit_id").in("eval_unit_id", reportUnitSources(unit)).eq("status", "active")]);
+  const ref = refs.get(unit);
   if (!ref?.evals.length) return null;
   // 본보고서 밖 카드(included false·0쪽 — 2026-12-02)는 저장된 행과 같게 분량 목표 없음
-  const planned = buildMgOutline(card.eval_unit_id, ref, (cards ?? []).map((c) => ({ id: String(c.id), taskNo: String(c.task_no ?? "") }))).rows.find((r) => r.card_id === card.id);
+  const planned = buildMgOutline(unit, ref, reportCardsOf(unit, cards ?? []).map((c) => ({ id: String(c.id), taskNo: String(c.task_no ?? "") }))).rows.find((r) => r.card_id === card.id);
   return planned && planned.included !== false ? planned.pages : null;
 }
 
@@ -85,7 +86,7 @@ export async function loadMgNumberEvidence(supabase: SupabaseClient, evalUnitId:
 }
 
 /**
- * 평가내용 번호 옮기기 맥락(mg-renumber.ts — 2026-11-19): 번호가 밀리는 지표(상생 MG-7)만 — 2025 번호별 2025 제목(rpt25-mg 골격)·'26 번호별 제목(편람 항목표).
+ * 평가내용 번호 옮기기 맥락(mg-renumber.ts — 2026-11-19): 번호가 밀리는 지표(상생 MG-7·보수 MG-11 — 2026-12-08)만 — 2025 번호별 2025 제목(rpt25-mg 골격)·'26 번호별 제목(편람 항목표).
  * 사상이 없는 지표는 null(읽지 않음). 2025 골격 조각이 없으면 제목 대조가 안 돼 아무것도 옮기지 않음
  */
 export async function loadMgRenumberCtx(supabase: SupabaseClient, unit: string): Promise<MgRenumberCtx | null> {

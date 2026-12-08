@@ -17,7 +17,7 @@ import { hasFigure } from "./actuals.ts";
 import { CLOSE_LABEL, isOutcomeTheme, outcomeRefs } from "./mg-outcomes.ts";
 import { type FigureBundle, type MgBundle, materialBundle } from "./mg-bundles.ts";
 import { MG_COVERAGE_STATES, type MgCloseTheme, type MgCoverage, type MgCoverageState, type MgOutcome, type MgPart, mgPartKey } from "./mg-types.ts";
-import { MG_CARD_EVALS, MG_OUTSIDE_REPORT, type MgItem, isNewItem, mgItemTag, to26 } from "./mg-items.ts";
+import { MG_CARD_EVALS, MG_OUTSIDE_REPORT, MG_REPORT_MOVES, type MgItem, isNewItem, mgItemTag, to26 } from "./mg-items.ts";
 import { type PdcaSkeleton, cleanStage, pdcaIssues } from "./mg-pdca.ts";
 import { cleanConflicts, sameConflict } from "./mg-consistency.ts";
 import { flattenHtmlTables } from "../knowledge/rich-text.ts";
@@ -160,11 +160,14 @@ export function defaultEvals(taskNo: string, secs: MgPriorSection[], items?: rea
   return evalsFor(taskNo, items?.length ? items.map((x) => x.no) : secs.map((s) => s.evalNo));
 }
 
-/** defaultEvals를 평가내용 번호 목록으로(목차·쪽 배정 lib/reports/mg-page-plan.ts도 씀). 본보고서 밖 카드(MG_OUTSIDE_REPORT — 2026-12-02)는 빈 목록(맡는 평가내용 없음) */
+/**
+ * defaultEvals를 평가내용 번호 목록으로(목차·쪽 배정 lib/reports/mg-page-plan.ts도 씀). 본보고서 밖 카드(MG_OUTSIDE_REPORT — 2026-12-02)는 빈 목록(맡는 평가내용 없음),
+ * 다른 지표 보고서로 옮긴 카드(MG_REPORT_MOVES — 2026-12-08)는 옮긴 지표의 평가내용
+ */
 export function evalsFor(taskNo: string, evalNos: number[]): number[] {
   if (MG_OUTSIDE_REPORT[taskNo]) return [];
   const all = [...new Set(evalNos)].sort((a, b) => a - b);
-  const want = (MG_CARD_EVALS[taskNo] ?? []).filter((n) => all.includes(n));
+  const want = (MG_REPORT_MOVES[taskNo]?.evals ?? MG_CARD_EVALS[taskNo] ?? []).filter((n) => all.includes(n));
   return want.length ? want : all;
 }
 

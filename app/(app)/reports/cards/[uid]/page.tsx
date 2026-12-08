@@ -15,6 +15,8 @@ import { planMatch, readComposition } from "../../../../../lib/reports/compositi
 import { draftFileChangeLabel, draftFileChanges } from "../../../../../lib/reports/draft-changed.ts";
 import { LENS_LABEL } from "../../../../../lib/reports/lens.ts";
 import { loadBizRefs } from "../../../../../lib/reports/mg-biz-queries.ts";
+import { reportUnitOf } from "../../../../../lib/reports/mg-items.ts";
+import { MGMT_INDICATORS } from "../../../../../lib/tracks/mgmt-units.ts";
 import { createClient } from "../../../../../lib/supabase/server.ts";
 import { bizChoicesOf, bizStaleLabel, bizStaleOf, cardCommentsOf, cardRefs, checkNeedsOf, menuOf, neighborsOf, outlineDataOf, priorChoices, sourceFilesOf, threadOf, usedOf } from "./derive.ts";
 import { loadCard, loadReportCardData } from "./load.ts";
@@ -75,7 +77,9 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
 
   // 칠할 없는 숫자 = 저장값 ∪ 다시 센 값(load.ts — 초안 행이 오면 시작해 재료 조회와 겹침, 여기 recount·image 시간은 재료 조회 뒤 남은 기다림), 저장값에 없던 숫자가 있으면 경고의 없는 숫자 줄을 바꿔 알림
   const [bizRows, recount, imageFiles] = await Promise.all([bizP, timer.wrap("recount", recountP), timer.wrap("image", imageP)]);
-  const biz = bizChoicesOf(bizRows, { spec, cardText: mg ? cardOutline(card.data as Record<string, unknown>) : "", unitId: card.eval_unit_id, linkIndex: mg ? mgLinkIndex() : [] });
+  // 경평 보고서 지표(옮긴 카드는 옮긴 지표 — reportUnitOf, 2026-12-08)
+  const ru = reportUnitOf(card);
+  const biz = bizChoicesOf(bizRows, { spec, cardText: mg ? cardOutline(card.data as Record<string, unknown>) : "", unitId: ru, linkIndex: mg ? mgLinkIndex() : [] });
   const bizStale = bizStaleLabel(bizStaleOf(spec, bizRows));
   // 집필 뒤 첨부가 바뀜(지워진 근거 파일·초안 뒤 올린 파일 — 참고 등급 칩, 두 트랙 같은 부품)
   const asNow = (f: (typeof cardFiles)[number]) => ({ id: f.id, name: f.fileName, createdAt: f.createdAt, attachable: f.attachable });
@@ -97,7 +101,7 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   // 앞뒤 과제(‹ ›)는 지금 받은 from을 그대로 이어받아(같은 목록으로 돌아감), 다른 화면으로 가는 메뉴는 이 초안 화면 주소로 돌아옴
   const self = (u: string) => withReturn(`/reports/cards/${u}${teamQs}`, from);
   // 머리 글: 주요사업은 묶음 이름(주요사업N), 경영관리는 지표명(묶음 id 경영관리N은 식별자라 화면 글자로 쓰지 않음)
-  const group = mg ? (unit?.name ?? card.eval_unit_id) : (unit?.card_group ?? card.eval_unit_id);
+  const group = mg ? ((ru === card.eval_unit_id ? unit?.name : MGMT_INDICATORS.find((i) => i.id === ru)?.name) ?? ru) : (unit?.card_group ?? card.eval_unit_id);
   // 분량 보강 다시: 잠김은 부서만이 아니라 누구에게나(제출·승인한 보고서 — 서버 fillReportDraftAgain도 같은 판정)
   const fill = fillAgainVisible({ mg, hasSpec: Boolean(spec?.blocks?.length), outlineApproved: draft?.outline_status === "approved" && Boolean(composition?.mg), canWrite, locked: report?.status === "submitted" || report?.status === "approved" });
   const menu = menuOf({ uid, teamQs, selfHref: `/reports/cards/${uid}${teamQs}`, reportId: report?.id ?? null, staffView, mg, evalUnitId: card.eval_unit_id, hasSpec: Boolean(spec), version: draft?.updated_at ? String(draft.updated_at) : null, module: spec?.module ?? 1, fill });

@@ -1,8 +1,10 @@
 // 경영관리 「편람 항목표」(순수, 2026-11-19 사용자 결정 D1 안 2 — 설계 .team/H3-design.md):
 // 평가내용 번호 = '26 편람(11.13 수정) 지표 안 번호(2025 보고서와 같은 셈 — 비계량·가점 성분의 세부평가내용을 편람 순서로 이어 셈, 계량 성분은 보고서 본문 밖).
-// 2025 보고서 조각(rpt25-mg-NN)은 읽을 때 이 표로 '26 번호로 옮김(to26) — 번호가 실제로 밀리는 지표는 상생(MG-7) 하나(옛 2 → 3, 옛 3 → 4, ② 신설).
+// 2025 보고서 조각(rpt25-mg-NN)은 읽을 때 이 표로 '26 번호로 옮김(to26) — 번호가 실제로 밀리는 지표는 상생(MG-7: 옛 2 → 3, 옛 3 → 4, ② 신설)과
+// 보수 및 복리후생(MG-11: 옛 1·2·3 → 2·3·4, ① 직무중심 합리적 보수체계 — 2026-12-08 '26 작성분량 연계표로 본보고서에 넣음).
 // 번호·종류·추천 카드·2025 대응은 이 코드 표(짧은 이름만 — 원문 없음), 제목·착안사항은 편람 조각(plan-2607 handbook26/MG-N/k* + 수정본 hb26r-2611 같은 자리 — 수정본이 같은 번호를 가지면 그 글)에서 읽음.
 // 뺀 항목(D7): 재무 ④⑤(수립 대상·재무위험기관만), 보수 비계량 1/2 직무급(점검 결과 반영) — 2025 보고서 표지에도 없음.
+//   2026-12-08 사용자 결정으로 보수 직무급은 평가내용 1로 되살림('26 작성분량 연계표 3쪽 — 2025 본보고서에는 없어 신설26으로 둠).
 
 import type { LooseJson } from "../loose-json.ts";
 import { MGMT_INDICATORS } from "../tracks/mgmt-units.ts";
@@ -68,7 +70,13 @@ export const MG_ITEM_PLAN: Readonly<Record<string, readonly MgItemPlan[]>> = {
   "MG-8": [same(1, "재무구조 안정성·건전성", "k1"), same(2, "예산편성·집행", "k1"), same(3, "재무성과 수준·개선", "k1")],
   "MG-9": [same(1, "조직·인력 운용", "k1"), same(2, "성과평가시스템", "k1"), same(3, "역량·직무 전문성", "k1"), same(4, "임금피크제", "k1"), same(5, "일·가정 양립", "k2", 1)],
   "MG-10": [same(1, "노사 협력체계 적법 운영", "k1"), same(2, "노사 소통·관계 관리", "k1"), same(3, "근로조건 향상", "k1")],
-  "MG-11": [same(1, "규정 준수", "k2"), same(2, "인건비·복리후생 적정", "k2"), same(3, "통상임금·보수체계", "k2")],
+  // ① 직무급(k1)은 2025에 따로 낸 직무급 보고서라 2025 본보고서(rpt25-mg-11)에 평가내용이 없음 — 신설26(2026-12-08)
+  "MG-11": [
+    { no: 1, short: "직무중심 합리적 보수체계", kind: "신설26", comp: "k1", at: 1 },
+    same(2, "규정 준수", "k2", 1, 1),
+    same(3, "인건비·복리후생 적정", "k2", 2, 2),
+    same(4, "통상임금·보수체계", "k2", 3, 3),
+  ],
   "MG-12": [same(1, "안전한 일터 조성", "k1")],
   "MG-13": [same(1, "AI 활용 혁신", "k1", 2)],
   "MG-14": [
@@ -85,6 +93,8 @@ export const MG_ITEM_PLAN: Readonly<Record<string, readonly MgItemPlan[]>> = {
  * 3-1 → 1·3·5·6(D10 — 공정채용 ⑥·비정규직 ⑤ 신설), 4-3(정보보안) → 2 재난관리(D8 — 2025 보고서는 사이버 재난을 평가내용2에 씀), 6-1 → 1·6(청년 창업 신설), 7-4 → 3·7-5 → 4(상생 번호 이동).
  * 2026-11-20 사용자 결정(신설 항목 담당): 7-1(발주·구매)·7-3(지역기업 판로) → +2 지역업체 발주·지역기업 육성, 14-1 → +5 기능개혁 이행, 4-1 → +2 재난관리(재난훈련·매뉴얼 실적 — 재난 몫을 4-3과 나눔).
  * 혁신가점 12·13은 평가내용이 하나라 키 없음(그 지표의 평가내용 모두)
+ * 2026-12-08 사용자 결정: 위 결정들을 「(261208) '26년도 경영실적보고서 작성분량_과제카드연계」 표의 기본 카드로 대체(참고 카드는 넣지 않음) —
+ * 3-1 → 1·3·5 · 3-5 → 1·6(새 카드) · 6-1 → 1 · 7-3 → 1 · 9-3 → 3 · 14-1 → 1 · 보수 11-1 → 1(직무) · 11-2 → 2 · 11-4 → 3, 11-3은 경평 초안에서 조직 및 인적자원관리 ④로 옮김(MG_REPORT_MOVES)
  */
 export const MG_CARD_EVALS: Record<string, number[]> = {
   "1-1": [1],
@@ -92,23 +102,24 @@ export const MG_CARD_EVALS: Record<string, number[]> = {
   "2-1": [1],
   "2-2": [2],
   "2-3": [3],
-  "3-1": [1, 3, 5, 6],
+  "3-1": [1, 3, 5],
   "3-2": [2],
   "3-3": [4],
   "3-4": [4],
+  "3-5": [1, 6],
   "4-1": [1, 2],
   "4-2": [1],
   "4-3": [2],
   "5-1": [1],
   "5-2": [1],
   "5-3": [1],
-  "6-1": [1, 6],
+  "6-1": [1],
   "6-2": [2],
   "6-3": [3],
   "6-4": [4],
   "7-1": [1, 2],
   "7-2": [1],
-  "7-3": [1, 2],
+  "7-3": [1],
   "7-4": [3],
   "7-5": [4],
   "8-1": [1],
@@ -116,24 +127,25 @@ export const MG_CARD_EVALS: Record<string, number[]> = {
   "8-3": [3],
   "9-1": [1],
   "9-2": [2],
-  "9-3": [3, 4],
+  "9-3": [3],
   "9-4": [5],
   "10-1": [2],
   "10-2": [1, 2],
   "10-3": [3],
-  "11-2": [1],
-  "11-3": [2],
-  "11-4": [2],
-  "14-1": [1, 5],
+  "11-1": [1],
+  "11-2": [2],
+  "11-4": [3],
+  "14-1": [1],
   "14-2": [3],
 };
 
 /** 담당 카드가 정해지지 않은 항목의 후보 카드(D4·D5 — 추천 기본값에 넣지 않고 목차·항목표에 「후보」로만 보임). 창업 ⑤ 연기금(D6)은 후보 없음.
  * 2026-11-20: 상생 ②(후보 7-3)·기능개혁 ⑤(후보 14-1·1-1)는 담당이 정해져(MG_CARD_EVALS) 비움.
  * 2026-12-02 사용자 결정: 보수 ③ 통상임금은 11-1이 본보고서 밖(MG_OUTSIDE_REPORT)으로 빠져 후보 11-2, 국정과제 ② 신속투자집행·④ 국민체감도는 담당 카드가 없어
- * 관련 내용(상반기 신속집행·대국민 서비스 책임과제)이 있는 재무예산관리 8-2를 후보로(다른 지표 카드 — 배정은 하지 않고 표기만 「재무예산관리 8-2」, mgItems) */
+ * 관련 내용(상반기 신속집행·대국민 서비스 책임과제)이 있는 재무예산관리 8-2를 후보로(다른 지표 카드 — 배정은 하지 않고 표기만 「재무예산관리 8-2」, mgItems).
+ * 2026-12-08: 보수 번호가 밀려 통상임금은 ④(후보 11-2 그대로) */
 export const MG_ITEM_CANDIDATES: Readonly<Record<string, Readonly<Record<number, readonly string[]>>>> = {
-  "MG-11": { 3: ["11-2"] },
+  "MG-11": { 4: ["11-2"] },
   "MG-14": { 2: ["8-2"], 4: ["8-2"] },
 };
 
@@ -141,10 +153,43 @@ export const MG_ITEM_CANDIDATES: Readonly<Record<string, Readonly<Record<number,
  * 본보고서 밖 카드(2026-12-02 사용자 결정): 과제번호 → 목차에 적는 이름. 어떤 평가내용도 맡지 않고(mg-outline.ts evalsFor가 빈 목록) 목차에서는 뺀 행(included false — mg-page-plan.ts buildMgOutline).
  * 11-1 직무중심 보수체계 개편(직무급): 편람 보수 및 복리후생 비계량 1/2(k1, 「직무중심 보수체계 개편 점검(재경부) 결과 반영」 — 위 D7로 항목표에서 뺀 항목)이고
  * 관리계획상 본보고서와 따로 내는 직무급 보고서(1월 말 제출) — 카드에 통상임금 ③ 내용이 없어 ③ 담당에서 뺌
+ * 2026-12-08 사용자 결정('26 작성분량 연계표로 대체): 11-1은 직무 평가내용 ①을 맡아 본보고서로 들어옴 — 지금은 본보고서 밖 카드 없음(11-3은 MG_REPORT_MOVES로 옮김)
  */
-export const MG_OUTSIDE_REPORT: Readonly<Record<string, string>> = {
-  "11-1": "별도 직무급 보고서(직무중심 보수체계)",
+export const MG_OUTSIDE_REPORT: Readonly<Record<string, string>> = {};
+
+/** 경평 보고서를 다른 지표로 옮겨 쓰는 카드 하나: 원래 지표(from) → 보고서 지표(unit)의 평가내용(evals — unit의 '26 번호)을 고정 쪽(pages)으로 맡음 */
+export interface MgReportMove {
+  from: string;
+  unit: string;
+  evals: readonly number[];
+  pages: number;
+}
+
+/**
+ * 경평 초안에서만 다른 지표 보고서로 옮겨 쓰는 카드(과제번호 키). 2026-12-08 사용자 결정: 11-3(임금피크제, 인사총무팀)은 조직 및 인적자원관리(MG-9)
+ * 평가내용 4 「공공기관 임금피크제 권고안에 따라 임금피크제를 운영하기 위한 노력과 성과」(연계표 1쪽)에서 0.5쪽(남는 0.5쪽은 배정 없음).
+ * 카드 원장·월간 점검·공통 지식(과제 매칭·선별·묶음)·카드 화면의 지표는 원래 지표(cards.eval_unit_id) 그대로 — 경평 보고서 소속·목차·잠금·제출 묶음·지표 문맥만 옮김(reportUnitOf).
+ * DB는 같은 해 목차 행(report_outline.eval_unit_id)으로 판정(20261208130000_report_unit_moves.sql) — 목차를 이 표대로 쓰면(outline-mg-plan26.ts --write) 둘이 같아짐
+ */
+export const MG_REPORT_MOVES: Readonly<Record<string, MgReportMove>> = {
+  "11-3": { from: "MG-11", unit: "MG-9", evals: [4], pages: 0.5 },
 };
+
+/** 카드의 경평 보고서 지표: 옮김 표에 있고 원래 지표가 맞으면 옮긴 지표, 아니면 카드의 평가단위(주요사업은 늘 그대로) */
+export function reportUnitOf(card: { eval_unit_id: string; task_no?: string | null }): string {
+  const m = MG_REPORT_MOVES[card.task_no ?? ""];
+  return m && m.from === card.eval_unit_id ? m.unit : card.eval_unit_id;
+}
+
+/** 지표 U의 경평 카드를 읽을 평가단위(U + U로 옮겨 오는 카드의 원래 지표) — `.in("eval_unit_id", …)`로 읽고 reportCardsOf로 거름 */
+export function reportUnitSources(unit: string): string[] {
+  return [...new Set([unit, ...Object.values(MG_REPORT_MOVES).filter((m) => m.unit === unit).map((m) => m.from)])];
+}
+
+/** 지표 U의 경평 카드 = U 소속 카드 − 옮겨 간 카드 + 옮겨 온 카드(넘긴 목록 안에서 — reportUnitSources로 읽은 카드) */
+export function reportCardsOf<T extends { eval_unit_id: string; task_no?: string | null }>(unit: string, cards: readonly T[]): T[] {
+  return cards.filter((c) => reportUnitOf(c) === unit);
+}
 
 /** 후보 카드 표기: 같은 지표 카드는 과제번호, 다른 지표 카드는 「지표 이름 과제번호」(예: 「재무예산관리 8-2」) */
 function candidateLabel(unit: string, task: string): string {
@@ -342,7 +387,8 @@ export function mgItems(unit: string, handbook: readonly MgHandbookRow[], opts: 
       short: p.short,
       kind: p.kind,
       points: (t?.points ?? []).slice(0, POINTS_MAX).map((x) => clip(x, POINT_CHARS)),
-      cards: Object.entries(MG_CARD_EVALS).filter(([task, nos]) => mine(task) && nos.includes(p.no)).map(([task]) => task),
+      // 담당 = 이 지표 카드의 추천 대응 + 다른 지표에서 옮겨 온 카드(MG_REPORT_MOVES — 2026-12-08)
+      cards: [...Object.entries(MG_CARD_EVALS).filter(([task, nos]) => mine(task) && nos.includes(p.no)).map(([task]) => task), ...Object.entries(MG_REPORT_MOVES).filter(([, m]) => m.unit === unit && m.evals.includes(p.no)).map(([task]) => task)],
       candidates: (MG_ITEM_CANDIDATES[unit]?.[p.no] ?? []).map((t) => candidateLabel(unit, t)),
       from2025: p.from ?? null,
       ref25,

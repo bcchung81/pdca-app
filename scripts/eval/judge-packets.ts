@@ -173,7 +173,7 @@ for (const [blind, id] of Object.entries(key)) {
 
 // 근거 묶음(심사자 공통)
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, { auth: { persistSession: false } });
-const { data: card, error } = await db.from("cards").select("id, eval_unit_id, team_id, data").eq("id", cardId).single();
+const { data: card, error } = await db.from("cards").select("id, eval_unit_id, task_no, team_id, data").eq("id", cardId).single();
 if (error || !card) throw new Error(`카드를 읽지 못함: ${error?.message}`);
 const { data: outline } = await db.from("report_outline").select("pages, included").eq("card_id", card.id).eq("year", 2026).maybeSingle();
 const { data: matRows } = await db.from("card_materials").select(MATERIAL_COLS).eq("card_id", card.id).order("created_at", { ascending: true });
@@ -207,7 +207,7 @@ if (isMg) {
       }
     }
   }
-  const mgPages = outline?.pages ? Number(outline.pages) : await loadMgCardPages(db, { id: card.id, eval_unit_id: card.eval_unit_id }, 2026);
+  const mgPages = outline?.pages ? Number(outline.pages) : await loadMgCardPages(db, { id: card.id, eval_unit_id: card.eval_unit_id, task_no: card.task_no }, 2026);
   // 편람·평가위원 의견·작성 착안사항(기준 묶음 전부 + '25 평가보고서 평가위원 의견) 합계 1.5만 자
   const lensMg = lens.filter((l) => l.group === "criteria" || (l.group === "critiques" && l.key.includes("/eval25/")));
   let lensChars = 0;

@@ -2498,6 +2498,69 @@ test("부서 확정 조건 재료(report_submit_cards rpc, 2026-11-03 §5-1): �
   }
 });
 
+test("경평 보고서 지표 옮김(20261208130000 — 2026-12-08 11-3 → MG-9): 그 해 목차 행이 다른 지표면 그 지표 × 팀 보고서에 묶임(확정 재료·첫 초안 전환·잠금·목차 맥락·추가자료 잇기), 원래 지표 보고서에서는 빠짐, 목차 행이 없으면 예전 그대로", { skip: NO_SEED_CARDS }, async () => {
+  const own = (await db.query<{ id: string; eval_unit_id: string; team_id: number }>("select c.id, c.eval_unit_id, c.team_id from public.cards c join public.teams t on t.id = c.team_id where t.name = '검사기획팀' and c.status = 'active' order by c.id limit 1")).rows[0];
+  // 옮겨 갈 지표: 같은 트랙에서 검사기획팀 활성 카드가 없는 평가단위(옮긴 카드만으로 그 지표 보고서·목차 맥락에 드는지 봄)
+  const to = (
+    await db.query<{ id: string }>(
+      "select u.id from public.eval_units u where u.track = (select track from public.eval_units where id = $1) and u.id <> $1 and not exists (select 1 from public.cards c where c.eval_unit_id = u.id and c.team_id = $2 and c.status = 'active') order by u.id limit 1",
+      [own.eval_unit_id, own.team_id],
+    )
+  ).rows[0]?.id;
+  assert.ok(to, "검사기획팀 카드가 없는 같은 트랙 평가단위가 있음");
+  const year = 2044;
+  const newReport = async (unit: string) => (await as("pmo", () => db.query<{ id: number }>("insert into public.reports (eval_unit_id, year, team_id, created_by) values ($1, $2, $3, $4) returning id", [unit, year, own.team_id, users.pmo]))).rows[0].id;
+  const rFrom = await newReport(own.eval_unit_id);
+  const rTo = await newReport(to);
+  const submitIds = async (id: number) => (await as("pmo", () => db.query<{ card_id: string }>("select card_id from public.report_submit_cards($1)", [id]))).rows.map((r) => r.card_id);
+  const statusOf = async (id: number) => (await db.query<{ status: string }>("select status from public.reports where id = $1", [id])).rows[0].status;
+  const setStatus = (id: number, s: string) => as("pmo", () => db.query("update public.reports set status = $2 where id = $1", [id, s]));
+  const ctxMine = async (unit: string) => (await as("inspector", () => db.query<{ mine: boolean }>("select mine from public.report_outline_context($1, $2)", [unit, year]))).rows.filter((r) => r.mine).length;
+  const canMatch = async (material: string) => (await as("pmo", () => db.query<{ ok: boolean }>("select private.can_match_material($1, $2) as ok", [material, own.id]))).rows[0].ok;
+  const spec = JSON.stringify({ version: 1, rows: [] });
+  try {
+    const [mFrom, mTo] = await Promise.all(
+      [rFrom, rTo].map(async (rid) => (await db.query<{ id: string }>("insert into public.report_materials (report_id, storage_path, file_name) values ($1, $2, 'a.pdf') returning id", [rid, `${rid}/rig-move.pdf`])).rows[0].id),
+    );
+    // 목차 행 없음: 원래 지표 보고서(예전 그대로)
+    assert.ok((await submitIds(rFrom)).includes(own.id));
+    assert.ok(!(await submitIds(rTo)).includes(own.id));
+    assert.deepEqual([await canMatch(mFrom), await canMatch(mTo)], [true, false]);
+    assert.equal(await ctxMine(to), 0);
+
+    // 목차 행을 다른 지표로(outline-mg-plan26.ts --write가 쓰는 꼴)
+    await db.query("insert into public.report_outline (card_id, year, eval_unit_id, section, sort, pages) values ($1, $2, $3, '평가내용 4. 옮김', 0, 0.5)", [own.id, year, to]);
+    assert.ok((await submitIds(rTo)).includes(own.id), "옮긴 지표 × 팀 보고서의 확정 재료에 듦");
+    assert.ok(!(await submitIds(rFrom)).includes(own.id), "원래 지표 보고서에서는 빠짐");
+    assert.deepEqual([await canMatch(mFrom), await canMatch(mTo)], [false, true], "추가자료 잇기도 옮긴 보고서");
+    assert.equal(await ctxMine(to), 1, "그 지표에 원래 카드가 없어도 옮긴 카드로 목차 맥락을 받음");
+
+    // 첫 초안 → 옮긴 지표 보고서만 초안 작성으로
+    await as("inspector", () => db.query("insert into public.card_report_drafts (card_id, year, spec, model, source_rev) values ($1, $2, $3::jsonb, 'm', 1)", [own.id, year, spec]));
+    assert.deepEqual([await statusOf(rTo), await statusOf(rFrom)], ["drafting", "preparing"]);
+
+    // 잠금은 옮긴 보고서 상태를 따름: 원래 지표 보고서 제출은 상관없고, 옮긴 보고서 제출이면 부서 거절
+    const touch = (model: string) => as("inspector", () => db.query("update public.card_report_drafts set model = $3 where card_id = $1 and year = $2", [own.id, year, model]));
+    await setStatus(rFrom, "drafting");
+    await setStatus(rFrom, "submitted");
+    await touch("from-submitted");
+    await setStatus(rFrom, "drafting");
+    await setStatus(rTo, "submitted");
+    await rejects(() => touch("to-submitted"), /제출한 보고서의 과제입니다/);
+    await setStatus(rTo, "drafting");
+    await touch("again");
+
+    // 목차 행을 지우면 예전 그대로
+    await db.query("delete from public.report_outline where card_id = $1 and year = $2", [own.id, year]);
+    assert.ok((await submitIds(rFrom)).includes(own.id));
+    assert.ok(!(await submitIds(rTo)).includes(own.id));
+  } finally {
+    await db.query("delete from public.report_outline where card_id = $1 and year = $2", [own.id, year]);
+    await db.query("delete from public.card_report_drafts where card_id = $1 and year = $2", [own.id, year]);
+    await db.query("delete from public.reports where id = any($1)", [[rFrom, rTo]]);
+  }
+});
+
 test("카드 전용 자료 근거 잠금(20261104100000): 제출·승인한 보고서 초안·구성안의 근거 자료는 부서·성과관리팀·관리자 모두 못 지움(행·저장소 객체), 근거가 아닌 자료·잠기지 않은 보고서는 지움, 과제 영구 삭제 연쇄는 그대로", { skip: NO_SEED_CARDS }, async () => {
   const own = (await db.query<{ id: string; uid: string; eval_unit_id: string }>("select c.id, c.uid::text as uid, c.eval_unit_id from public.cards c join public.teams t on t.id = c.team_id where t.name = '검사기획팀' order by c.id limit 1")).rows[0];
   const insp = await teamId("검사기획팀");
@@ -4935,3 +4998,4 @@ test("첨부 그림 판독 확인(material_image_check — 20261207120000): 그 
     assert.deepEqual(Object.keys(await reads("eval_materials", ev)), [K2]);
   });
 });
+

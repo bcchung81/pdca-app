@@ -26,7 +26,7 @@ export async function setReportSectionBp(uid: string, bp: boolean): Promise<Repo
   const me = await requireUser("/reports/cards");
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const supabase = await createClient();
-  const { data: card } = await supabase.from("cards").select("id, eval_unit_id, team_id").eq("uid", uid).maybeSingle();
+  const { data: card } = await supabase.from("cards").select("id, eval_unit_id, task_no, team_id").eq("uid", uid).maybeSingle();
   if (!card) return { ok: false, message: "카드를 찾을 수 없습니다." };
   const year = Number(currentPeriod().slice(0, 4));
   if (me.role === "dept_user" && (await reportLockedFor(supabase, card, year))) return { ok: false, message: DRAFT_LOCKED_MSG };
@@ -73,7 +73,7 @@ export async function fillReportDraftAgain(uid: string): Promise<ReportDraftStat
   if (unitId) return fillUnitAgain(unitId);
   await requireUser("/reports/cards");
   const supabase = await createClient();
-  const { data: card } = await supabase.from("cards").select("id, eval_unit_id, team_id").eq("uid", uid).maybeSingle();
+  const { data: card } = await supabase.from("cards").select("id, eval_unit_id, task_no, team_id").eq("uid", uid).maybeSingle();
   if (!card) return { ok: false, message: "카드를 찾을 수 없습니다." };
   const year = Number(currentPeriod().slice(0, 4));
   if (await reportLockedFor(supabase, card, year)) return { ok: false, message: DRAFT_LOCKED_MSG };
