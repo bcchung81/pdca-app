@@ -214,6 +214,16 @@ test("여백·들여쓰기·탭 위치: HWPUNIT(hp:case HwpUnitChar)과 2배(hp:
   assert.deepEqual([back.paraPrs[0].left, back.paraPrs[0].indent, back.paraPrs[0].before, back.tabDefs[0].stops[0].pos], [1500, -700, 60, 36836]);
 });
 
+test("취소선 모양 3D(HWP5 모양 15)는 선 없음으로 읽음 — 한글이 취소선 없는 글자 모양에 쓰는 값(2026-12-08 주요사업 56장 취소선), SOLID은 그대로", async () => {
+  const doc = tinyDoc({ charPrs: [charPr({ strike: true, attr: (15 << 26) >>> 0 }), charPr({ strike: true, attr: 0 })] });
+  const files = hwpxFiles({ doc, page, paras: [para("가")], images: new Map() });
+  const head = dec.decode(files.get("Contents/header.xml")!);
+  assert.match(head, /<hh:strikeout shape="3D"/);
+  assert.match(head, /<hh:strikeout shape="SOLID"/);
+  const back = await readHwpx((await writeHwpxPackage(files)).bytes);
+  assert.deepEqual([back.charPrs[0].strike, back.charPrs[1].strike], [false, true]);
+});
+
 test("음수 위치·지금 크기는 부호 없는 32비트로 적고, 다시 읽으면 음수", async () => {
   const pos = { treatAsChar: true, affectLineSpacing: false, vertRelTo: "PARA" as const, horzRelTo: "PARA" as const, vertAlign: "TOP" as const, horzAlign: "LEFT" as const, vertOffset: -487, horzOffset: 0, width: 2443, height: 522, wrap: "TOP_AND_BOTTOM" as const, zOrder: 1, outMargin: [0, 0, 0, 0] as [number, number, number, number] };
   const rect = { kind: "rect" as const, pos, curW: 2443, curH: -800, x: 0, y: 521, line: null, fill: null, round: 10, shadow: null, text: null, children: [], points: [], geo: { orgW: 1293, orgH: 940, flipH: false, flipV: false, angle: 0, cx: 1221, cy: 400, trans: [1, 0, 0, 0, 1, 521], pairs: [[[1.889404, 0, 0, 0, -0.851064, 279], [1, 0, 0, 0, 1, 0]]] as [number[], number[]][], groupLevel: 0 } };

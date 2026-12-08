@@ -164,7 +164,8 @@ function charPrOf(el: El, faces: string[][], fillIds: Map<string, number>): Char
     italic: Boolean(kid(el, "italic")),
     underline: ulType === "BOTTOM" ? "BOTTOM" : ulType === "TOP" ? "TOP" : "",
     underlineColor: colorOf(attr(ul, "color")),
-    strike: Boolean(stShape && stShape !== "NONE"),
+    // 취소선 모양 3D(선 종류 표에서 없음을 뺀 15번)는 선 없음 — hwp5.ts 「모양 15」와 같은 규칙. 한글이 취소선 없는 글자 모양에 이 값을 씀(261207판 주요사업 HWPX 글자 모양 1,497개 중 712개, 2026-12-08)
+    strike: Boolean(stShape && stShape !== "NONE" && stShape !== "3D"),
     strikeColor: colorOf(attr(st, "color")),
     supscript: Boolean(kid(el, "supscript")),
     subscript: Boolean(kid(el, "subscript")),

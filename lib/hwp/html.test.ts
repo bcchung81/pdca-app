@@ -82,6 +82,9 @@ test("글자 모양 CSS: 기본, 굵게·기울임·색·음영·밑줄·취소�
   const css = charBaseCss(cp({ bold: true, italic: true, color: "#ff0000", shade: "#ffff00", underline: "BOTTOM", strike: true, underlineColor: "#00f" }), 0);
   for (const s of ["font-weight:700", "font-style:italic", "color:#ff0000", "background-color:#ffff00", "text-decoration:underline line-through", "text-decoration-color:#00f"]) assert.ok(css.includes(s), s);
   assert.match(charBaseCss(cp({ underline: "TOP" }), 0), /text-decoration:overline/);
+  // 취소선 모양 15(HWPX 「3D」)는 선 없음 — 이 규칙 전에 저장된 배치(strike 켜짐)도(2026-12-08), 다른 모양(1 = 점선)은 그대로
+  assert.ok(!charBaseCss(cp({ strike: true, attr: (15 << 26) >>> 0 }), 0).includes("line-through"));
+  assert.ok(charBaseCss(cp({ strike: true, attr: 1 << 26 }), 0).includes("line-through"));
   assert.match(charBaseCss(cp({ supscript: true }), 0), /font-size:8\.533px;vertical-align:5\.92\d?px/);
   assert.match(charBaseCss(cp({ subscript: true }), 0), /vertical-align:-2px/);
   assert.match(charBaseCss(cp({ offset: [0, 50, 0, 0, 0, 0, 0] }), 1), /vertical-align:6\.667px/);

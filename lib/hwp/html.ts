@@ -72,7 +72,8 @@ export function charBaseCss(c: CharPr, lang: number): string {
   const deco: string[] = [];
   if (c.underline === "BOTTOM") deco.push("underline");
   if (c.underline === "TOP") deco.push("overline");
-  if (c.strike) deco.push("line-through");
+  // 취소선 모양 15(HWPX 「3D」)는 선 없음 — 2026-12-08 전에 HWPX에서 뗀 배치는 strike가 켜진 채 저장돼 있어 그릴 때도 거름(hwp5.ts·hwpx.ts와 같은 규칙)
+  if (c.strike && ((c.attr ?? 0) >>> 26) % 16 !== 15) deco.push("line-through");
   if (deco.length) parts.push(`text-decoration:${deco.join(" ")}`, ...(c.underlineColor ? [`text-decoration-color:${c.underlineColor}`] : []));
   if (c.supscript) parts.push(`font-size:${f3(fs * SCRIPT.scale)}px`, `vertical-align:${f3(fs * SCRIPT.raise)}px`);
   else if (c.subscript) parts.push(`font-size:${f3(fs * SCRIPT.scale)}px`, `vertical-align:${f3(-fs * SCRIPT.lower)}px`);

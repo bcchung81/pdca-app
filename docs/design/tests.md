@@ -456,6 +456,7 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `lib/reports/lens-queries.test.ts` 사업 조판 다시 세기(속도 3단계 T3) | 선별 켬이면 선별표·뺌 행을 과제 전체 한 번씩, 꺼짐이면 안 읽음 · 트랙 조각 읽기 질의 목록에 판 질의(`knowledge_rev`) 1줄 |
 | `lib/ops/page-timing.test.ts`(속도 3단계 T4) | 줄마다 콜드 표지 `inst`·`seq`·`up`, late 줄은 그 화면과 같은 값 |
 | `lib/ai/fix-policy.test.ts`(속도 3단계 T5) | 고치기 사유가 `why_*`로 남고 없는 사유는 키째 뺌 |
+| `lib/hwp/hwpx.test.ts`·`html.test.ts`(취소선 모양 3D, 2026-12-08) | HWPX 취소선 모양 「3D」(HWP5 모양 15)는 선 없음으로 읽고, 이 규칙 전에 저장된 배치(strike 켜짐 + 모양 15)도 그릴 때 취소선을 안 그림 — 12-07 HWPX 현행화 주요사업 56장 원본 배치 전체에 취소선이 그어지던 회귀, 다른 모양(SOLID·점선)은 그대로 |
 | `lib/db/grants.test.ts`(RLS·search_path 구조, 2026-11-22) | 공개 스키마 일반·분할 표 전부 RLS 켜짐(금기 2 — 읽기 권한만 준 표도), public·private security definer 함수 전부 `search_path = ''` — RLS 없는 표·search_path 안 고친 definer 회귀 |
 | `lib/auth/preview-guard.test.ts`(부서 화면 보기 쓰기 막기 구조, 2026-11-22) | app/ 서버 액션마다 `previewWriteBlocked()` 호출 또는 이유를 적은 `NOT_GUARDED`(로그인·읽기만·관리 화면), 목록의 없는 이름·이미 부르는 이름도 실패 — 새 쓰기 액션에서 부르기를 잊는 회귀 |
 | `lib/db/migrations.test.ts`(카드 영구 삭제 정책 `20261122120000`) | 표지가 있어도 관리자의 보관 카드만 1행, 성과관리팀(활성·보관)·관리자(활성)·지정된 부서 담당자·표지 없는 관리자는 0행 |
