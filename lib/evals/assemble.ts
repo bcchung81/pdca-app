@@ -3,6 +3,7 @@
 // 맥락·올해 실적·평가 관점·엔진 값(묶음·자료 블록 함수·상한·분량)·초안 근거 목록. 준비 함수(서버)와 요청 크기 어림(lib/evals/estimate.ts)이 같은 함수를 써야 어림 = 실제 요청.
 // 입출력 없음(프롬프트 묶음 읽기만 — lib/prompts/sets.ts). 고른 자료의 거르기·「AI에 보내지 않음」 빼기·글 읽기는 부르는 쪽이 함(파일의 unitId = 이 지표 관점 값 — null 공통·이 지표 id).
 
+import { isDescribedText } from "../ai/describe.ts";
 import { PARSER_VERSION } from "../ai/material-text.ts";
 import type { MgEngineInput, MgEngineSets } from "../ai/run.ts";
 import { reportBlockPromptsEv, reportDraftPromptsEv, reportOutlinePromptsEv } from "../prompts/sets.ts";
@@ -13,11 +14,11 @@ import type { MgDraftContext } from "../reports/mg-draft.ts";
 import type { MgLimits } from "../reports/mg-outline.ts";
 import type { ReportSource } from "../reports/section.ts";
 import type { LooseJson } from "../loose-json.ts";
-import { type EvMinShape, evFillVolume, evLimits, evMinShape } from "./engine.ts";
+import { type EvMinShape, evFillVolume, evEqPages, evLimits, evMinShape } from "./engine.ts";
 import { type EvFileView, type EvSibling, evFileViews, evViewFiles } from "./file-sections.ts";
 import { evItemsMeta } from "./changed.ts";
 import { guideFillLead, guideHash } from "./guide.ts";
-import { type EvFile, type EvKnown, evBuild, evKnown } from "./known.ts";
+import { type EvFile, type EvKnown, evBuild, evKnown, evNumberEvidence } from "./known.ts";
 import { evalLens } from "./lens.ts";
 import { evDraftFiles, evMaterials, evOrderFiles, evVolumeItems } from "./materials.ts";
 import type { PageFormat } from "./page-format.ts";
@@ -75,7 +76,7 @@ export interface EvAssembled {
   draftFiles: Array<Omit<ReturnType<typeof evDraftFiles>[number], "kind"> & { kind: "card" }>;
   /** 호출 기록 mode */
   mode: string;
-  /** 초안 spec.sources의 자료 파일 줄(eval — 읽은 판 stamp) */
+  /** 초안 spec.sources의 자료 파일 줄(eval — 읽은 판 stamp·숫자 근거 여부 evidence) */
   sources: ReportSource[];
 }
 
@@ -101,7 +102,7 @@ export function evAssemble(input: EvAssembleInput): EvAssembled {
   const k = evKnown({ files, ledgers, lens, planSubject: view.planSubject });
   const sets = { draft: reportDraftPromptsEv(), outline: reportOutlinePromptsEv(), block: reportBlockPromptsEv() };
   const themes = evThemeCount(view);
-  const limits = evLimits(view.evals.length, themes);
+  const limits = evLimits(view.evals.length, themes, evEqPages(view.pages, mg.pageMm));
   const min = evMinShape(view.pages ?? 0, themes);
   const materialsInput = { unit: view, guides: { kindGuide: kindView?.guide ?? null, indicatorGuide: view.guide }, files, ledgers, card, ctx: mg, year, lens, actuals, views };
   const engine = {
@@ -141,6 +142,7 @@ export function evAssemble(input: EvAssembleInput): EvAssembled {
     meta,
     draftFiles,
     mode,
-    sources: files.map((f) => ({ kind: "eval", id: f.id, name: f.name, stamp: fileStamp(PARSER_VERSION, f.text.length) })),
+    // evidence = 쓸 때 숫자 근거 여부(「근거 여부 바뀜」 — changed.ts). 옛 그림 설명 글은 칸과 관계없이 근거가 아니라 지금 칸 판정과 견줄 수 없어 남기지 않음(다시 읽으면 「다시 읽음」 줄)
+    sources: files.map((f) => ({ kind: "eval", id: f.id, name: f.name, stamp: fileStamp(PARSER_VERSION, f.text.length), ...(isDescribedText(f.text) ? {} : { evidence: evNumberEvidence(f) }) })),
   };
 }

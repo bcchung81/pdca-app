@@ -19,10 +19,10 @@ import type { MgEngineInput, MgEngineSets } from "../../../lib/ai/run.ts";
 import type { CurrentUser } from "../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../lib/evals/access.ts";
 import { changedLines, evItemsMeta, type UnitNow } from "../../../lib/evals/changed.ts";
-import { type EvMinShape, evItemVolumeWarnings, evLimits, evMinTableWarnings, evTitleTimingWarnings } from "../../../lib/evals/engine.ts";
+import { type EvMinShape, evEqPages, evItemVolumeWarnings, evLimits, evMinTableWarnings, evTitleTimingWarnings } from "../../../lib/evals/engine.ts";
 import { guideHash } from "../../../lib/evals/guide.ts";
 import type { EvFileView, EvSibling } from "../../../lib/evals/file-sections.ts";
-import { aiExcludedWarning, splitAiExcluded, stampChars, withStampChars } from "../../../lib/evals/files.ts";
+import { aiExcludedWarning, materialIsEvidence, splitAiExcluded, stampChars, withStampChars } from "../../../lib/evals/files.ts";
 import { EVAL_YEAR, type EvalKind, evalKindOfUnit } from "../../../lib/evals/kinds.ts";
 import { scopeOfRow, unitIdFor } from "../../../lib/evals/scope.ts";
 import { type EvFile, type EvKnown, evYearSources } from "../../../lib/evals/known.ts";
@@ -445,7 +445,7 @@ export async function loadUnitOutline(unitId: string, write = true) {
   /** 읽은 행의 버전 — 고친 구성안은 이 값이 그대로일 때만 저장 */
   const version: string = row.updated_at;
   const hayKey = evidenceOf(card, outline.materials.filter((m) => m.found).map((m) => m.quote).join("\n")).hayKey;
-  return { ok: true as const, me: gate.me, supabase, unitId, year, outline, card, view, ctx: sectionContext(card, [], null), materialWarnings, hayKey, version, limits: evLimits(view.evals.length, evThemeCount(view)) };
+  return { ok: true as const, me: gate.me, supabase, unitId, year, outline, card, view, ctx: sectionContext(card, [], null), materialWarnings, hayKey, version, limits: evLimits(view.evals.length, evThemeCount(view), evEqPages(view.pages, outline.mg?.pageMm)) };
 }
 
 /** 이 사용자가 이 지표로 최근 7일 안에 끝낸 feature 호출 기록과 맞춘 모델 표기(lib/ai/recorded-model.ts recordedModel의 지표판 — card_id null + mode 앞머리) */
@@ -466,7 +466,7 @@ export async function recordedUnitModel(db: SupabaseClient, o: { userId: string;
 }
 
 /**
- * 「집필 뒤 재료가 바뀜」 알림(D6 — 참고 등급, lib/evals/changed.ts): 저장된 초안의 근거(spec.sources eval·spec.ev)와 지금 값(자료 파일 행·확정 매칭 원장 data_rev·설정 쪽수·지침 해시)을 견줌.
+ * 「집필 뒤 재료가 바뀜」 알림(D6 — 참고 등급, lib/evals/changed.ts): 저장된 초안의 근거(spec.sources eval·spec.ev)와 지금 값(자료 파일 행(읽은 판·숫자 근거 칸)·확정 매칭 원장 data_rev·설정 쪽수·지침 해시)을 견줌.
  * 지표 초안 화면이 부름(사용자 권한 — RLS). 읽지 못하면 빈 목록(알림은 참고라 화면을 막지 않음)
  */
 export async function loadUnitChanges(supabase: SupabaseClient, unitId: string, spec: ReportSectionSpec | null, year = EVAL_YEAR, extra?: Pick<UnitNow, "uploads" | "draftAt">): Promise<string[]> {
@@ -475,7 +475,7 @@ export async function loadUnitChanges(supabase: SupabaseClient, unitId: string, 
   try {
     const { files } = evSourceIds(spec);
     const [{ data: fileRows }, { data: matchRows }, { data: unitRow }, { data: kindRow }] = await Promise.all([
-      files.length ? supabase.from("eval_materials").select("id, file_name, parser_version, parsed_chars, ai_excluded, eval_unit_id, unit_ids").in("id", files) : Promise.resolve({ data: [] }),
+      files.length ? supabase.from("eval_materials").select("id, file_name, parser_version, parsed_chars, ai_excluded, eval_unit_id, unit_ids, doc_type, is_evidence, scanned").in("id", files) : Promise.resolve({ data: [] }),
       supabase.from("eval_unit_cards").select("card_id, eval_no, status").eq("eval_unit_id", unitId).eq("year", year),
       // 설정 줄은 화면 한 렌더에 한 번(lib/evals/request-reads.ts — 칸은 pages·guide·evals·평가구분 guide만 씀)
       readUnitSettingsRow(supabase, unitId, year).then((r) => ({ data: r.data as { pages?: number | string | null; guide?: string | null; evals?: unknown } | null })),
@@ -484,12 +484,14 @@ export async function loadUnitChanges(supabase: SupabaseClient, unitId: string, 
     const conf = await confirmedOf(supabase, (matchRows ?? []) as EvalMatchRow[]);
     if (!conf.ok) return [];
     const now: UnitNow = {
-      files: ((fileRows ?? []) as Array<{ id: string; file_name: string; parser_version: string | null; parsed_chars: number | null; ai_excluded?: boolean; eval_unit_id: string | null; unit_ids?: string[] | null }>).map((r) => ({
+      files: ((fileRows ?? []) as Array<{ id: string; file_name: string; parser_version: string | null; parsed_chars: number | null; ai_excluded?: boolean; eval_unit_id: string | null; unit_ids?: string[] | null; doc_type?: number | null; is_evidence?: boolean | null; scanned?: boolean | null }>).map((r) => ({
         id: String(r.id),
         name: r.file_name,
         stamp: stampChars(fileStamp(r.parser_version, r.parsed_chars)),
         ...(r.ai_excluded === true ? { aiExcluded: true } : {}),
         ...(unitIdFor(scopeOfRow(r), unitId) === undefined ? { outOfScope: true } : {}),
+        // 지금 칸으로 본 숫자 근거 여부(글은 읽지 않음 — 옛 그림 설명 글은 쓸 때 기록을 남기지 않아 견주지 않음, lib/evals/assemble.ts)
+        evidence: materialIsEvidence({ doc_type: Number(r.doc_type), is_evidence: r.is_evidence === true, scanned: r.scanned === true }),
       })),
       ledgers: conf.ledgers.map((l) => ({ id: l.id, taskNo: l.taskNo, title: l.title, dataRev: Number(l.dataRev ?? 0) })),
       pages: unitRow?.pages === null || unitRow?.pages === undefined ? null : Number(unitRow.pages),

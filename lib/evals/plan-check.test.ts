@@ -116,3 +116,12 @@ test("원장 목표 완료형(2026-11-24 결정): 모든 지표에서 원장 목
   assert.deepEqual(planDoneWarnings(bad, card, k), []);
   assert.deepEqual(ledgerTargetDoneWarnings(bad, { known: "", ledgerTargets: "" }), [], "원장 목표가 없으면 빈 목록");
 });
+
+test("원장 계획 칸 완료형(2026-12-09 결정): Plan 칸(조치 및 개선방향)의 숫자를 완료형으로 쓰면 「계획 수치 완료형」, 목표로 쓰면 없음 · 지적 칸 숫자는 목표 근거가 아니라 이 경고 밖", () => {
+  const data = { ...(BIZ_ROW.data as Record<string, unknown>), act: { findings: ["∙ 참여기업 30개사에 그침"], selfAssessment: [] }, plan: { lines: ["∙ ’26년 참여기업 50개사로 확대"] } };
+  const k = evKnown({ files: [], ledgers: confirmedLedgers([{ card_id: "card-b1", eval_no: 0, status: "confirmed" }], [{ ...BIZ_ROW, data }]), planSubject: false });
+  const w = ledgerTargetDoneWarnings(spec([[part(1, "가", "더미 절"), ["참여기업 50개사로 확대 완료", "참여기업 30개사 참여 달성"]]]), k);
+  assert.equal(w.length, 1);
+  assert.match(w[0], /^계획 수치 완료형: 「참여기업 50개사로 확대 완료」\(50\) — 과제 원장 추진성과\(기대성과\)·계량지표 목표·계획\(개선방안\) 칸에만/);
+  assert.deepEqual(ledgerTargetDoneWarnings(spec([[part(1, "가", "더미 절"), ["’26년 참여기업 50개사 확대를 목표로 설정"]]]), k), []);
+});

@@ -36,6 +36,7 @@ import { writeDraft, writeUnitDraft } from "./draft-write.ts";
 import { type DraftPick, type PlanRevise, mergeSources, readPick } from "../../../../lib/reports/draft-sources.ts";
 import { UNIT_DRAFT_CONFLICT_MSG } from "../../../../lib/reports/draft-store.ts";
 import { evPlanTrim, evPlanVolumeWarnings } from "../../../../lib/evals/engine.ts";
+import { evHintInput } from "../../../../lib/evals/hints.ts";
 import { evEmptyItemWarnings } from "../../../../lib/evals/materials.ts";
 import { evItemPages } from "../../../../lib/evals/unit-card.ts";
 import { type UnitPrepared, beginUnitJob, launchUnitJob, loadUnitOutline, mergeUnitPick, prepareUnitDraft, recordedUnitModel, refreshUnit, saveUnitDraft, unitCompositionSources, unitFileIds, unitGate, unitOf, unitOutlineSources } from "../../evals/prepare-unit.ts";
@@ -644,10 +645,11 @@ function unitFrameInput(f: FrameChoice): { ok: true; input: FrameInput; frame: F
   return { ok: true, input: { pattern: f.pattern ? patternOf(f.pattern) : null }, frame: f };
 }
 
-/** 지표 구성안 한 번(전체 또는 절 하나 — AI, 저장 안 함). 도식 후보는 지표 재료 카드·자료 파일 글에서 */
+/** 지표 구성안 한 번(전체 또는 절 하나 — AI, 저장 안 함). 도식 후보는 지표 재료 카드·자료 파일의 신호 글에서(lib/evals/hints.ts evHintInput — 요청 크기 어림과 같은 함수) */
 function callUnitOutline(p: UnitPrepared, o: { memo?: string; part?: MgPartRedo }) {
-  const hints = sectionHints(p.card.data, [], p.files, p.lens, p.actuals, p.year, mgHintOptions(p.mg));
-  return callReportOutlineMg({ card: p.card.data, ctx: p.mg, year: p.year, files: p.files, lens: p.lens, actuals: p.actuals, hints, engine: p.unit.engine, ...(o.memo !== undefined ? { memo: o.memo } : {}), ...(o.part ? { part: o.part } : {}) });
+  const h = evHintInput({ card: p.card.data, files: p.unit.files, views: p.unit.views });
+  const hints = sectionHints(h.card, [], h.files, p.lens, p.actuals, p.year, mgHintOptions(p.mg));
+  return callReportOutlineMg({ card: p.card.data, ctx: p.mg, year: p.year, files: p.files, lens: p.lens, actuals: p.actuals, hints, engine: p.unit.engine, hintInput: h, ...(o.memo !== undefined ? { memo: o.memo } : {}), ...(o.part ? { part: o.part } : {}) });
 }
 
 /** 구성안 행 쓰기(saveOutlineRow의 지표판 — 승인했던 구성안은 다시 확인 전) */
@@ -663,7 +665,7 @@ function unitPartMerge(p: UnitPrepared, o: UnitOutline, out: MgOutlineOutput, ke
   const data = merged.changed ? addMgDataBlocks(merged.composition, p.mg.pages, key, p.mg.pageMm ?? undefined, limits) : { composition: merged.composition, notes: [] };
   // 평가내용별 분량 묶음은 다시 짠 절의 평가내용을 재고 그 절 블록만 덞(다른 절은 그대로 — evPlanTrim only)
   const items = evItemPages(p.unit.view);
-  const trim = merged.changed ? evPlanTrim(data.composition, items, { pageMm: p.mg.pageMm ?? undefined, only: key }) : { composition: data.composition, notes: [] };
+  const trim = merged.changed ? evPlanTrim(data.composition, items, { pageMm: p.mg.pageMm ?? undefined, only: key, prev: o.outline }) : { composition: data.composition, notes: [] };
   const r = { ...merged, composition: trim.composition };
   const newMaterialWarnings = cleaned.warnings.filter((w) => w.startsWith("재료:"));
   const chipWarnings = cleaned.warnings.filter((w) => w.startsWith("갈래:"));
@@ -722,7 +724,7 @@ async function regenerateUnitPart(unitId: string, key: string, pick: string | Fr
   const redo = o.outline.mg ? mgPartRedo(o.outline, key, story, loaded.input) : null;
   if (!redo) return { ok: false, message: "구성안에 없는 절입니다. 화면을 새로 고친 뒤 다시 골라 주세요." };
   const p = await prepareUnitDraft(unitId, unitOutlineSources(o.outline));
-  if (!p.ok) return p;
+  if (!p.ok) return p.message === MISSING_MATERIAL_MSG ? { ok: false, message: OUTLINE_MATERIAL_GONE_MSG } : p;
   const b = await beginUnitJob(p, "part", `${p.mode}+절${frameTag(f)}`);
   if (!b.ok) return b;
   return launchUnitJob(b, `「${mgPartLabel(redo.part)}」 절을 다시 짜기 시작했습니다 — 다른 화면으로 가도 서버에서 끝까지 짭니다.`, async ({ ai, p: jp }) => {
@@ -767,7 +769,7 @@ async function unitAlternatives(unitId: string, raw: { alts: FrameChoice[]; requ
     redos.push({ redo, frame: l.frame, story });
   }
   const p = await prepareUnitDraft(unitId, unitOutlineSources(o.outline));
-  if (!p.ok) return p;
+  if (!p.ok) return p.message === MISSING_MATERIAL_MSG ? { ok: false, message: OUTLINE_MATERIAL_GONE_MSG } : p;
   const b = await beginUnitJob(p, "alts", `${p.mode}+절+${ca.alts.length}안`, ca.alts.length);
   if (!b.ok) return b;
   const started = launchUnitJob(b, STARTED_ALTS, async ({ job, p: jp }) => {
@@ -828,7 +830,7 @@ async function adoptUnitAlternative(unitId: string, raw: { out: unknown; frame: 
   const loaded = unitFrameInput(c.frame);
   if (!loaded.ok) return loaded;
   const p = await prepareUnitDraft(unitId, unitOutlineSources(o.outline));
-  if (!p.ok) return p;
+  if (!p.ok) return p.message === MISSING_MATERIAL_MSG ? { ok: false, message: OUTLINE_MATERIAL_GONE_MSG } : p;
   const f = loaded.frame;
   const story = isMgMainStory(f.story) ? f.story : undefined;
   const { r, warnings } = unitPartMerge(p, o, parsed.data, key, story, frameRecord(f, request) ?? (request ? { request } : undefined));

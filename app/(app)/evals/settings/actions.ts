@@ -1,6 +1,7 @@
 "use server";
 
 import { PREVIEW_WRITE_MSG, previewWriteBlocked } from "../../../../lib/auth/preview.ts";
+import { GUIDE_CONFLICT_MSG, guideConflict } from "../../../../lib/evals/guide.ts";
 import { requireEvalManager } from "../../../../lib/evals/access.ts";
 import { EVAL_YEAR, evalKindOfUnit, isEvalKind } from "../../../../lib/evals/kinds.ts";
 import { type EvalItemInput, checkEvalEdits, checkGuide, checkPageFormatForm, checkPages, mergeEvalItems, mergeItemTitles, mergeKindMeta } from "../../../../lib/evals/settings.ts";
@@ -82,15 +83,19 @@ export async function saveUnitGuide(_prev: EvalFormState, formData: FormData): P
   const guide = checkGuide(formData.get("guide"));
   if (!guide.ok) return error(guide.message);
   const supabase = await createClient();
+  const { data: cur, error: curErr } = await supabase.from("eval_unit_settings").select("guide, updated_at").eq("eval_unit_id", unitId).eq("year", EVAL_YEAR).maybeSingle();
+  if (curErr || !cur) return error("지표 설정을 찾을 수 없습니다.");
+  if (guideConflict(str(formData.get("base")), cur.guide)) return error(GUIDE_CONFLICT_MSG);
   const { data, error: updErr } = await supabase
     .from("eval_unit_settings")
     .update({ guide: guide.value, updated_by: me.id, updated_at: new Date().toISOString() })
     .eq("eval_unit_id", unitId)
     .eq("year", EVAL_YEAR)
+    .eq("updated_at", cur.updated_at)
     .select("eval_unit_id");
   if (updErr || !data?.length) {
     console.error("saveUnitGuide", updErr?.code ?? "", updErr?.message ?? "0 rows");
-    return error("저장하지 못했습니다.");
+    return error(updErr ? "저장하지 못했습니다." : GUIDE_CONFLICT_MSG);
   }
   revalidateEvalScreens(unitId);
   return { status: "ok", message: "저장했습니다." };
@@ -107,15 +112,19 @@ export async function saveKindGuide(_prev: EvalFormState, formData: FormData): P
   const guide = checkGuide(formData.get("guide"));
   if (!guide.ok) return error(guide.message);
   const supabase = await createClient();
+  const { data: cur, error: curErr } = await supabase.from("eval_kind_settings").select("guide, updated_at").eq("kind", kind).eq("year", EVAL_YEAR).maybeSingle();
+  if (curErr || !cur) return error("평가구분 설정을 찾을 수 없습니다.");
+  if (guideConflict(str(formData.get("base")), cur.guide)) return error(GUIDE_CONFLICT_MSG);
   const { data, error: updErr } = await supabase
     .from("eval_kind_settings")
     .update({ guide: guide.value, updated_by: me.id, updated_at: new Date().toISOString() })
     .eq("kind", kind)
     .eq("year", EVAL_YEAR)
+    .eq("updated_at", cur.updated_at)
     .select("kind");
   if (updErr || !data?.length) {
     console.error("saveKindGuide", updErr?.code ?? "", updErr?.message ?? "0 rows");
-    return error("저장하지 못했습니다.");
+    return error(updErr ? "저장하지 못했습니다." : GUIDE_CONFLICT_MSG);
   }
   revalidateEvalScreens(null);
   return { status: "ok", message: "저장했습니다." };

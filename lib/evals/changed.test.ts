@@ -138,3 +138,26 @@ test("재료 바뀜: 집필 뒤 올린 파일(범위 안·숫자 근거·근거 
   assert.deepEqual(changedLines(spec(), { ...same, uploads }), []);
   assert.deepEqual(changedLines(spec(), { ...same, draftAt: "2026-11-10T00:00:00Z" }), []);
 });
+
+test("재료 바뀜: 쓸 때 남긴 숫자 근거 여부(evidence)가 지금 칸 판정과 다르면 한 줄(다시 읽음 줄 다음) — 근거 → 근거 아님 · 근거 아님 → 근거, 기록 없는 옛 초안은 알리지 않음, AI 제외 줄과 겹치면 그 줄만", () => {
+  const recorded = spec({
+    sources: [
+      { kind: "eval", id: "f1", name: "더미 결과.hwpx", stamp: "v1#100", evidence: true },
+      { kind: "eval", id: "f2", name: "더미 공통.pdf", stamp: "v1#50", evidence: false },
+    ] as ReportSectionSpec["sources"],
+  });
+  const now = (e1: boolean, e2: boolean, over: Partial<UnitNow["files"][number]> = {}): UnitNow => ({ ...same, files: [{ ...same.files[0], evidence: e1, ...over }, { ...same.files[1], evidence: e2 }] });
+  assert.deepEqual(changedLines(recorded, now(true, false)), [], "그대로면 알림 없음");
+  assert.deepEqual(changedLines(recorded, now(false, false)), ["재료 바뀜: 근거 파일 1건의 숫자 근거 여부가 집필 뒤 바뀌었습니다(다시 셀 때 그 파일의 숫자가 근거에서 빠지거나 더해짐) — 「더미 결과.hwpx」(근거 → 근거 아님)."]);
+  assert.deepEqual(changedLines(recorded, now(true, true)), ["재료 바뀜: 근거 파일 1건의 숫자 근거 여부가 집필 뒤 바뀌었습니다(다시 셀 때 그 파일의 숫자가 근거에서 빠지거나 더해짐) — 「더미 공통.pdf」(근거 아님 → 근거)."]);
+  const both = changedLines(recorded, { ...now(false, true, { stamp: "v2#120" }) });
+  assert.deepEqual(both, [
+    "재료 바뀜: 근거 파일 1건을 집필 뒤 다시 읽었습니다 — 「더미 결과.hwpx」(읽은 글이 달라졌을 수 있음).",
+    "재료 바뀜: 근거 파일 2건의 숫자 근거 여부가 집필 뒤 바뀌었습니다(다시 셀 때 그 파일의 숫자가 근거에서 빠지거나 더해짐) — 「더미 결과.hwpx」(근거 → 근거 아님) · 「더미 공통.pdf」(근거 아님 → 근거).",
+  ]);
+  assert.ok(both.every((l) => warningLevel(l) === "info"));
+  // 기록 없는 옛 초안(spec() 기본 — evidence 없음)은 지금 값이 무엇이든 알리지 않음
+  assert.deepEqual(changedLines(spec(), now(false, true)), []);
+  // AI 제외로 바뀐 파일은 AI 제외 줄에만
+  assert.deepEqual(changedLines(recorded, now(false, false, { aiExcluded: true })), ["재료 바뀜: 근거 파일 1건이 AI 제외로 바뀌었습니다 — 「더미 결과.hwpx」(다음 요청에 넣지 않고, 다시 셀 때 그 파일의 숫자는 근거에서 빠짐)."]);
+});

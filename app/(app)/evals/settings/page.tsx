@@ -8,6 +8,7 @@ import { Empty, PageHeader, Panel, Screen, Tag, Toolbar } from "../../../../comp
 import { requireUser } from "../../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../../lib/evals/access.ts";
 import { KIND_GUIDE, UNIT_GUIDE } from "../../../../lib/evals/guide-view.ts";
+import { guideHash } from "../../../../lib/evals/guide.ts";
 import { EVAL_KINDS, EVAL_YEAR, isEvalKind } from "../../../../lib/evals/kinds.ts";
 import { GUIDE_MAX, PAGES_MAX, TITLE_MAX, kindFactInputs, loadKindSettings, loadUnitSettings, pageFormatInputs } from "../../../../lib/evals/settings.ts";
 import { getView, visibleEvalKinds } from "../../../../lib/tracks/current.ts";
@@ -59,7 +60,7 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
         <div className="flex min-w-0 flex-col gap-3">
           <Panel title={KIND_GUIDE.label} aside={kindView.updatedAt && kindView.editedByScreen ? `화면에서 고침 ${fmtDateTime(kindView.updatedAt)}` : undefined}>
             {canManage ? (
-              <KindGuideForm version={`${kindView.kind}:${kindView.updatedAt}`} kind={kindView.kind} guide={kindView.guide} limits={LIMITS} />
+              <KindGuideForm version={`${kindView.kind}:${kindView.updatedAt}`} base={guideHash(kindView.guide)} kind={kindView.kind} guide={kindView.guide} limits={LIMITS} />
             ) : (
               <div className="p-5 max-md:p-4">
                 <GuideView help={KIND_GUIDE.help} text={kindView.guide} />
@@ -89,7 +90,7 @@ export default async function EvalSettingsPage({ searchParams }: { searchParams:
                       </span>
                     </summary>
                     {canManage ? (
-                      <UnitGuideForm version={`${u.id}:${u.updatedAt}`} unitId={u.id} label={u.name} guide={u.guide} limits={LIMITS} />
+                      <UnitGuideForm version={`${u.id}:${u.updatedAt}`} base={guideHash(u.guide)} unitId={u.id} label={u.name} guide={u.guide} limits={LIMITS} />
                     ) : (
                       <div className="px-5 pb-4 max-md:px-4">
                         <GuideView help={UNIT_GUIDE.help} text={u.guide} />

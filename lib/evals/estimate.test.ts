@@ -124,6 +124,22 @@ test("⑦ 절 나누기가 맞는 공통 파일은 지표마다 보내는 글자
   assert.equal(e.get("SG-91")!.parts.common, a);
 });
 
+test("블록 어림: 원장이 큰 지표는 블록 요청(근거에 원장 글이 세 번)이 구성안보다 커 total = block — 원장이 없으면 total = max(구성안, 집필)으로 예전 등급 그대로", () => {
+  const none = load.estimateKind(inputs(BASE), undefined, ["SG-91"]).before[0];
+  assert.ok(none.block < none.outline, "원장 없음: 블록 요청은 구성안보다 작음");
+  assert.equal(none.total, Math.max(none.outline, none.draft));
+  assert.equal(none.level, est.sizeLevel(Math.max(none.outline, none.draft)));
+  const lines = Array.from({ length: 400 }, (_, i) => `∙ 상담회 운영 실적 정리 ${i}회 — 참여 기업 지원 내용 ${"가나다 ".repeat(20)}`);
+  const big = { ...BIZ_ROW, data: { ...(BIZ_ROW.data as object), do: { lines, monthly: [] } } };
+  const conf = load.estimateKind(inputs(BASE, { matches: new Map([["SG-91", [{ card_id: "card-b1", eval_no: 0, status: "confirmed" }]]]), ledgerRows: [big] }), undefined, ["SG-91"]).before[0];
+  assert.ok(conf.block > conf.outline && conf.block > conf.draft);
+  assert.equal(conf.total, conf.block);
+  assert.equal(conf.ratio, conf.block / INPUT_BUDGET);
+  assert.ok(conf.block - none.block >= 3 * lines.join("\n").length * 0.9, "원장 글이 근거에 세 번");
+  assert.ok(conf.parts.ledgers > 0);
+  assert.equal(sumParts(conf), conf.total);
+});
+
 test("집필 어림: 저장된 구성안이 있으면 그 「승인된 구성안」 글(mgPlanPrompt), 없으면 PLAN_ALLOWANCE — 구성안 근거에 없던 파일은 「구성안 뒤 추가된 자료」 줄까지", () => {
   const inp = inputs(BASE);
   const part = (no: number): MgPart => ({ key: `${no}.1.0`, evalNo: no, evalTitle: `평가내용 ${no}`, themeNo: 1, themeTitle: "대주제", mark: "", title: "", story: "", why: "" });
@@ -143,7 +159,7 @@ test("집필 어림: 저장된 구성안이 있으면 그 「승인된 구성안
 });
 
 test("sizeRows: after에 든 지표마다 한 줄(바뀌지 않은 지표도), before에 없으면 0, 여유 적은 순(after 큰 순 → 지표 순), 등급·비율은 after", () => {
-  const e = (unitId: string, total: number) => ({ unitId, outline: total, draft: 0, total, parts: { fixed: total, common: 0, own: 0, ledgers: 0 }, files: {}, ratio: total / INPUT_BUDGET, level: est.sizeLevel(total), unread: 0 });
+  const e = (unitId: string, total: number) => ({ unitId, outline: total, draft: 0, block: 0, total, parts: { fixed: total, common: 0, own: 0, ledgers: 0 }, files: {}, ratio: total / INPUT_BUDGET, level: est.sizeLevel(total), unread: 0 });
   const rows = est.sizeRows([e("SG-1", 100), e("SG-2", 200)], [e("SG-2", 200), e("SG-10", 300), e("SG-1", 300)], (id) => `이름 ${id}`);
   assert.deepEqual(rows.map((r) => [r.unitId, r.before, r.after, r.label]), [["SG-1", 100, 300, "이름 SG-1"], ["SG-10", 0, 300, "이름 SG-10"], ["SG-2", 200, 200, "이름 SG-2"]]);
   assert.equal(rows[0].ratio, 300 / INPUT_BUDGET);

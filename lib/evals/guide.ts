@@ -3,7 +3,7 @@
 // 지표 지침(eval_unit_settings.guide)이 그 지표 보고서의 주 작성 지시(지표별 메타프롬프트)이고 평가구분 공통 지침은 지표 지침에 없는 것만 채움(2026-11-25).
 // 자리(2026-11-25): 구성안·집필은 재료 뒤·작업 요청 앞(materials.ts evMaterialsPrompt 끝 — 긴 문맥은 지시를 자료 뒤에 둘 때 더 잘 따름. 집필은 바로 다음이 「승인된 구성안」,
 // 구성안은 「평가 항목」·「도식 고르기」 다음이 「이번 요청 — 구성안」 — 그 둘은 lib/ai/run.ts callReportOutlineMg가 붙임),
-// 분량 채움 보강은 블록 요청 맨 앞(「이번 요청」 바로 앞 — guideFillLead, 경영관리 보강 요청 글은 그대로)
+// 분량 채움 보강은 블록 요청 tail 맨 앞(근거 절 뒤·「이번 요청」 바로 앞 — guideFillLead, 경영관리 보강 요청 글은 그대로)
 
 import { createHash } from "node:crypto";
 import { dataText } from "../ai/envelope.ts";
@@ -17,6 +17,11 @@ export function guideHash(text: string | null | undefined): string {
   const t = clean(text);
   return t ? createHash("sha256").update(t).digest("hex").slice(0, 8) : "";
 }
+
+/** 저장 충돌 판정 — 양식을 불러올 때의 지침 판(base)과 지금 저장된 지침 판이 다르면 그사이 다른 사람이 고친 것(updated_at은 쪽수·사업명 저장도 바꿔 기준으로 못 씀) */
+export const guideConflict = (base: string, current: string | null | undefined): boolean => guideHash(current) !== base;
+
+export const GUIDE_CONFLICT_MSG = "그사이 다른 사람이 지침을 고쳤습니다. 쓰던 글을 복사해 둔 뒤 화면을 새로 고쳐 다시 저장해 주세요.";
 
 export interface EvalGuides {
   /** 평가구분 공통 지침 */

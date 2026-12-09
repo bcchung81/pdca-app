@@ -13,9 +13,9 @@ export const CHANGED_HEAD = "재료 바뀜";
 export interface UnitNow {
   /**
    * 근거 목록에 있는 자료 파일 중 지금 있는 것(없으면 지워짐) — stamp = 읽은 판(prepare-unit.ts fileStamp), aiExcluded = 지금 「AI에 보내지 않음」,
-   * outOfScope = 지금 범위(unit_ids — lib/evals/scope.ts)에 이 지표가 없음
+   * outOfScope = 지금 범위(unit_ids — lib/evals/scope.ts)에 이 지표가 없음, evidence = 지금 칸으로 본 숫자 근거 여부(materialIsEvidence — 없으면 그 갈래를 건너뜀)
    */
-  files: ReadonlyArray<{ id: string; name: string; stamp: string; aiExcluded?: boolean; outOfScope?: boolean }>;
+  files: ReadonlyArray<{ id: string; name: string; stamp: string; aiExcluded?: boolean; outOfScope?: boolean; evidence?: boolean }>;
   /** 지금 확정 매칭 원장(rpc eval_card_ledgers — 보관 과제는 안 옴) */
   ledgers: ReadonlyArray<{ id: string; taskNo: string; title: string; dataRev: number }>;
   /** 지금 설정 쪽수 */
@@ -47,8 +47,8 @@ const names = (xs: readonly string[]) => `${xs.slice(0, 5).join(" · ")}${xs.len
 const taskName = (l: { taskNo: string; title: string }) => `${l.taskNo} ${l.title.length > 24 ? `${l.title.slice(0, 24)}…` : l.title}`.trim();
 
 /**
- * 바뀐 재료 줄(갈래 순서: 지운 파일 → AI 제외로 바뀐 파일 → 범위에서 빠진 파일(AI 제외가 아닌 것) → 다시 읽은 파일 → 집필 뒤 올린 파일(범위 안·숫자 근거·근거 목록 밖) → 원장 고침 → 매칭 빠짐 → 새 매칭 → 쪽수 → 평가내용 대주제 → 평가내용 쪽 → 평가구분 공통 지침 → 지표 지침). 바뀐 것이 없으면 빈 목록.
- * spec.ev가 없는 초안(근거 기록 전)은 대조하지 않음. 쓸 때 기록이 없는 칸(stamp·pages·guides·items)은 그 갈래를 건너뜀(items는 양쪽에 있는 평가내용 번호만 견줌)
+ * 바뀐 재료 줄(갈래 순서: 지운 파일 → AI 제외로 바뀐 파일 → 범위에서 빠진 파일(AI 제외가 아닌 것) → 다시 읽은 파일 → 숫자 근거 여부가 바뀐 파일(AI 제외·범위 밖이 아닌 것) → 집필 뒤 올린 파일(범위 안·숫자 근거·근거 목록 밖) → 원장 고침 → 매칭 빠짐 → 새 매칭 → 쪽수 → 평가내용 대주제 → 평가내용 쪽 → 평가구분 공통 지침 → 지표 지침). 바뀐 것이 없으면 빈 목록.
+ * spec.ev가 없는 초안(근거 기록 전)은 대조하지 않음. 쓸 때 기록이 없는 칸(stamp·evidence·pages·guides·items)은 그 갈래를 건너뜀(items는 양쪽에 있는 평가내용 번호만 견줌)
  */
 export function changedLines(spec: ReportSectionSpec, now: UnitNow): string[] {
   const ev = spec.ev;
@@ -65,7 +65,13 @@ export function changedLines(spec: ReportSectionSpec, now: UnitNow): string[] {
   if (gone.length) line(`근거 파일 ${gone.length}건이 지워졌습니다 — ${names(gone.map((s) => `「${s.name}」`))}(다시 셀 때 그 파일의 숫자는 근거에서 빠짐).`);
   if (excluded.length) line(`근거 파일 ${excluded.length}건이 AI 제외로 바뀌었습니다 — ${names(excluded.map((s) => `「${fileNow.get(s.id)!.name}」`))}(다음 요청에 넣지 않고, 다시 셀 때 그 파일의 숫자는 근거에서 빠짐).`);
   if (outScope.length) line(`근거 파일 ${outScope.length}건이 이 지표 범위에서 빠졌습니다 — ${names(outScope.map((s) => `「${fileNow.get(s.id)!.name}」`))}(다음 요청에 넣지 않고, 다시 셀 때 그 파일의 숫자는 근거에서 빠짐).`);
+  const flipped = saved.filter((s) => {
+    const f = fileNow.get(s.id);
+    return s.evidence !== undefined && f?.evidence !== undefined && !f.aiExcluded && !f.outOfScope && f.evidence !== s.evidence;
+  });
+  const was = (b: boolean) => (b ? "근거" : "근거 아님");
   if (reread.length) line(`근거 파일 ${reread.length}건을 집필 뒤 다시 읽었습니다 — ${names(reread.map((s) => `「${fileNow.get(s.id)!.name}」`))}(읽은 글이 달라졌을 수 있음).`);
+  if (flipped.length) line(`근거 파일 ${flipped.length}건의 숫자 근거 여부가 집필 뒤 바뀌었습니다(다시 셀 때 그 파일의 숫자가 근거에서 빠지거나 더해짐) — ${names(flipped.map((s) => `「${fileNow.get(s.id)!.name}」(${was(s.evidence!)} → ${was(!s.evidence)})`))}.`);
   if (now.uploads && now.draftAt) {
     const used = new Set(saved.map((s) => s.id));
     const after = Date.parse(now.draftAt);

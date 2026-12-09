@@ -58,6 +58,11 @@ test("지표 설정 저장(saveUnitSettings)은 지침(guide)을 읽지도 보�
   // 2026-12-07(EVS F1): 평가내용 칸(evals)도 보냄 — 양식에 평가내용 칸이 있을 때만, 지침은 여전히 안 보냄
   assert.match(unit, /\.update\(\{ pages: pages\.value, item_notes: itemNotes, \.\.\.\(evals !== undefined \? \{ evals \} : \{\}\), updated_by/);
   assert.match(body("saveUnitGuide"), /\.update\(\{ guide: guide\.value, updated_by/);
+  // 동시 편집: 불러올 때 지침 판(base)과 지금 글을 대조하고 updated_at 조건으로 update
+  for (const name of ["saveUnitGuide", "saveKindGuide"]) {
+    assert.match(body(name), /guideConflict\(str\(formData\.get\("base"\)\)/, name);
+    assert.match(body(name), /\.eq\("updated_at", cur\.updated_at\)/, name);
+  }
   const form = src("../../../../components/evals/settings-forms.tsx");
   const unitForm = form.slice(form.indexOf("export function UnitSettingsForm"), form.indexOf("export function UnitGuideForm"));
   assert.ok(!/GuideField|name="guide"/.test(unitForm), "지표 설정 양식에 지침 칸이 없음");

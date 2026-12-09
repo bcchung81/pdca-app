@@ -165,6 +165,8 @@ export interface ReportSource {
   stamp?: string;
   /** biz만: 쓸 때 그 주요사업 초안의 updated_at */
   at?: string;
+  /** eval만: 쓸 때 숫자 근거였는지(lib/evals/files.ts materialIsEvidence) — 없으면(옛 초안·옛 그림 설명 글) 「근거 여부 바뀜」을 알리지 않음 */
+  evidence?: boolean;
 }
 
 /** 프롬프트에 넣는 첨부 자료 — 앱이 kordoc으로 뽑은 전체 글(자르지 않음, PDF 원본은 보내지 않음: 참고자료 설계 1단계·D2) */

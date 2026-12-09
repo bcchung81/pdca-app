@@ -619,6 +619,8 @@ export interface MgReportInput {
   kb?: KnowledgeBundle;
   /** 평가구분 지표 초안(경영관리 엔진에 다른 묶음·재료·상한·분량 값). 없으면 경영관리 그대로 */
   engine?: MgEngineInput;
+  /** 평가구분 지표만: 이야기 틀 후보 신호 재료(lib/evals/hints.ts evHintInput — 도식 후보와 같은 글, 2026-12-09). 없으면 이 카드·첨부 그대로 */
+  hintInput?: { card: LooseJson; files: ReportFile[] };
 }
 
 /** 구성안 분량 글 선택값(평가구분 지표만 — 경영관리는 빈 객체라 지금 글) */
@@ -666,7 +668,7 @@ export function mgOutlineAsk(input: MgReportInput & { memo?: string; part?: MgPa
       input.part ? "" : splitHeadPrompt(prompts, "mg"),
       // 이야기 틀 후보(카드 단위 3개 — lib/reports/story-hints-mg.ts, 2026-10-12 C5) — 전체 구성안만
       // 신호는 이 카드 글·이 카드 첨부만(고른 주요사업 자료는 뺌 — lib/reports/mg-biz.ts withoutBizFiles, 2026-11-12)
-      input.part ? "" : mgStoryHintsFor(prompts, { card: input.card, ctx: input.ctx, files: withoutBizFiles(files), siblings: input.siblings }),
+      input.part ? "" : mgStoryHintsFor(prompts, { card: input.hintInput?.card ?? input.card, ctx: input.ctx, files: input.hintInput?.files ?? withoutBizFiles(files), siblings: input.siblings }),
       // 분량 목표(배정 쪽 — 전체 구성안만)·이 지표의 닫기 관례(2026-10-12 사용자 결정 D1·D2)
       input.part ? "" : mgVolumePrompt(prompts, input.ctx.pages, volumeOpts(input, draft)),
       // 평가구분 성과 대주제(ctx.closeThemes)가 있으면 close.themes 줄(집필 묶음 글), 없으면 지금 줄

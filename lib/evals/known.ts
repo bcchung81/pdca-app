@@ -1,5 +1,6 @@
 // 평가구분 지표 초안의 숫자 근거(순수) — 만들 때(지표 준비 함수)와 저장 초안 다시 셀 때(draft-recount)가 같은 함수 하나로 근거 글을 만듭니다(핸드오프 §4.3).
-// 근거로 인정: 숫자 근거인 자료 파일(lib/evals/files.ts materialIsEvidence — 칸·종류·스캔·그림 설명 글) + 확정 매칭 원장 글(계량지표 목표·예상 칸, 추진성과 정량 칸 전체, 정성 칸 기대 수치 줄을 뺀 글 — unit-card.ts evLedgerEvidence).
+// 근거로 인정: 숫자 근거인 자료 파일(lib/evals/files.ts materialIsEvidence — 칸·종류·스캔·그림 설명 글) + 확정 매칭 원장 글(계량지표 목표·예상 칸, 추진성과 정량 칸 전체, 정성 칸 기대 수치 줄,
+// 계획 칸(주요사업 [Plan] 조치 및 개선방향·경영관리 '26년 개선방안), '25 지적 칸을 뺀 글 — unit-card.ts evLedgerEvidence). 지적 칸 글은 인용 대조에만(2026-12-09).
 // 원장 목표 근거(모든 지표 — 2026-11-24 사용자 결정): 원장에서 뺀 목표·기대성과 글(ledgerTargets)은 지표 재료 카드에 「목표(근거 아님)」 표지로 남아 목표 자리에 쓰면 없는 숫자가 아니고, 완료형 문장에 쓰면 plan-check.ts가 경고.
 // 인용 대조에만: 근거가 아닌 파일(지침·계획·전년 평가 결과·타 기관 사례·근거를 끈 파일)과 평가 관점(지표정의·평가기준·전년 평가의견 — 의견 속 수치는 근거 아님).
 // 계획 평가 지표(planSubject — 결정 Q9)만: 계획 자료(종류 ③) 글은 「목표 근거」(planKnown) — 없는 숫자로 칠하지 않되, 완료형 문장에 쓰면 plan-check.ts가 경고.
@@ -38,9 +39,9 @@ export interface EvKnown {
   known: string;
   /** 목표 근거 글(planSubject 지표의 계획 파일만 — 아니면 빈 글) */
   planKnown: string;
-  /** 원장 목표 근거 글(확정 매칭 원장의 계량지표 목표·예상 칸·추진성과 정량 칸 전체·정성 칸 기대 수치 줄 — 모든 지표. 엔진 숫자 대조에는 지표 재료 카드의 표지 줄로 들어감) */
+  /** 원장 목표 근거 글(확정 매칭 원장의 계량지표 목표·예상 칸·추진성과 정량 칸 전체·정성 칸 기대 수치 줄·계획 칸 — 모든 지표. 엔진 숫자 대조에는 지표 재료 카드의 줄로 들어감) */
   ledgerTargets: string;
-  /** 인용 대조에만 쓰는 글(근거 아닌 파일 + 평가 관점 + 원장의 목표·기대 수치 글) */
+  /** 인용 대조에만 쓰는 글(근거 아닌 파일 + 평가 관점 + 원장의 목표·기대 수치 글 + 원장의 '25 지적 칸 글) */
   quoteOnly: string;
 }
 
@@ -59,7 +60,7 @@ export function evKnown(input: { files: readonly EvFile[]; ledgers: ReadonlyArra
     known: [...evidence.map((f) => f.text), ...ledgers.map((l) => inspectionCardText(l.data)), ...lens.filter((x) => x.group === "survey").map((x) => x.text)].join("\n"),
     planKnown: plan.map((f) => f.text).join("\n"),
     ledgerTargets: ledgers.flatMap((l) => l.targets).join("\n"),
-    quoteOnly: [...rest.map((f) => f.text), ...lens.filter((x) => x.group !== "survey").map((x) => x.text), ...ledgers.flatMap((l) => l.targets)].join("\n"),
+    quoteOnly: [...rest.map((f) => f.text), ...lens.filter((x) => x.group !== "survey").map((x) => x.text), ...ledgers.flatMap((l) => l.targets), ...ledgers.flatMap((l) => l.quotes)].join("\n"),
   };
 }
 

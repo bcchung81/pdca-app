@@ -808,7 +808,7 @@ export interface MgFillDeps {
   /** 호출 한도에 걸렸을 때 기다리기(시험용 — 없으면 setTimeout) */
   sleep?: (ms: number) => Promise<void>;
   /**
-   * 블록 요청 글 맨 앞(근거 절 앞 — 캐시 구간 첫머리, 2026-11-26)에 붙일 절 — 평가구분 지표 초안의 지표 작성 지침(lib/evals/guide.ts guideFillLead, 2026-11-25).
+   * 블록 요청 글 tail 맨 앞(「이번 요청」 바로 앞 — 근거 절은 cached에 그대로, 2026-12-09)에 붙일 절 — 평가구분 지표 초안의 지표 작성 지침(lib/evals/guide.ts guideFillLead, 2026-11-25).
    * 없으면 블록 고치기 요청 글 그대로(경영관리 보강)
    */
   lead?: string;
@@ -1078,8 +1078,8 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
   const found = (q: string) => quoteFoundIn(hay, q);
   const evidence: BlockEvidence = { card: outline, extra: input.promptKnown ?? input.known };
   const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
-  // 평가구분 지표 작성 지침(deps.lead)은 캐시 구간 맨 앞(근거 절 앞)에 — 보강 한 번 동안 cached가 바이트까지 같음. 없으면 그대로
-  const withLead = (prompt: BlockPrompt): BlockPrompt => (deps.lead ? { ...prompt, cached: `${deps.lead}\n\n${prompt.cached}` } : prompt);
+  // 평가구분 지표 작성 지침(deps.lead)은 tail의 「이번 요청」 바로 앞에(근거 뒤 — 지시는 자료 뒤에) — cached는 블록 고치기와 같은 바이트라 캐시가 이어짐. 없으면 그대로
+  const withLead = (prompt: BlockPrompt): BlockPrompt => (deps.lead ? { ...prompt, tail: `${deps.lead}\n\n${prompt.tail}` } : prompt);
   const unit = input.subject === "unit";
   const first = mgFillReasons(spec, input.card, input.plan, input.refs, input.volume, unit);
   const rounds: FillRound[] = [];

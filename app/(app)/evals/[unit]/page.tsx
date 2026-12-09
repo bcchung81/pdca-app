@@ -14,6 +14,7 @@ import { Empty, PageHeader, Peek, Screen, Tag } from "../../../../components/ui/
 import { requireUser } from "../../../../lib/auth/dal.ts";
 import { requireEvalManager, requireEvalReader } from "../../../../lib/evals/access.ts";
 import { UNIT_GUIDE } from "../../../../lib/evals/guide-view.ts";
+import { guideHash } from "../../../../lib/evals/guide.ts";
 import { EVAL_YEAR, evalKindOfUnit, isEvalUnitId } from "../../../../lib/evals/kinds.ts";
 import { loadEvalMaterialItems, loadStoredMatches } from "../settings/data.ts";
 import { loadKindEstimates } from "../estimate-load.ts";
@@ -256,7 +257,7 @@ export default async function EvalUnitPage({ params, searchParams }: { params: P
       {peek === "guide" && (
         <Peek label={UNIT_GUIDE.label} title={UNIT_GUIDE.label} eyebrow={`${kind} · ${label} ${unit.name}`} closeHref={hrefs.close} width={760}>
           {canManage ? (
-            <UnitGuideForm version={`${unit.id}:${unit.updatedAt}`} unitId={unit.id} label={unit.name} guide={unit.guide} limits={{ pagesMax: PAGES_MAX, guideMax: GUIDE_MAX, titleMax: TITLE_MAX }} className="p-6 max-md:p-4" />
+            <UnitGuideForm version={`${unit.id}:${unit.updatedAt}`} base={guideHash(unit.guide)} unitId={unit.id} label={unit.name} guide={unit.guide} limits={{ pagesMax: PAGES_MAX, guideMax: GUIDE_MAX, titleMax: TITLE_MAX }} className="p-6 max-md:p-4" />
           ) : (
             <div className="p-6 max-md:p-4">
               <GuideView help={UNIT_GUIDE.help} text={unit.guide} />

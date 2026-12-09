@@ -6,7 +6,7 @@ import type { LooseJson } from "../loose-json.ts";
 import { stripNeeds } from "../reports/actuals.ts";
 import { type Block, isGridTable, isLadderTable, resultHeads } from "../reports/blocks.ts";
 import { mgSpecHeight } from "../reports/business-layout.ts";
-import type { Composition, PlanBlock } from "../reports/composition.ts";
+import { type Composition, type PlanBlock, planBlockCap } from "../reports/composition.ts";
 import { shapeName } from "../reports/frameworks.ts";
 import { planHeight } from "../reports/mg-data-blocks.ts";
 import type { MgPart } from "../reports/mg-types.ts";
@@ -29,10 +29,17 @@ export function evPageMm(fmt: PageFormat): number | undefined {
 /**
  * 구성안 절·블록 상한(P3): 절 = max(경영관리 8, 평가내용 수 × 대주제 수), 블록 = max(경영관리 32, 절 × 3).
  * 대주제 수는 평가내용 하나의 대주제 수(평가내용마다 다르면 가장 많은 수). 카드 한 장 전제인 MG_LIMITS로는 평가내용 4 × 대주제 4 = 16절 지표가 잘림
+ * eqPages(판면 기준 환산 쪽 — evEqPages)를 주면 블록 상한이 같은 요청의 분량 안내(mgVolumePrompt planBlockCap(환산 쪽))보다 작지 않게 max로 올림. 안 주면 예전 값
  */
-export function evLimits(evals: number, themes: number): MgLimits {
+export function evLimits(evals: number, themes: number, eqPages?: number): MgLimits {
   const parts = Math.max(MG_LIMITS.parts, Math.max(0, Math.round(evals)) * Math.max(0, Math.round(themes)));
-  return { parts, blocks: Math.max(MG_LIMITS.blocks, parts * 3) };
+  const cap = eqPages && eqPages > 0 ? planBlockCap(eqPages) : 0;
+  return { parts, blocks: Math.max(MG_LIMITS.blocks, parts * 3, cap) };
+}
+
+/** 지표 쪽 × 한 쪽 높이(pageMm, 없으면 판면) ÷ 판면 높이 = 판면 기준 환산 쪽(mgVolumePrompt의 eq와 같은 셈) */
+export function evEqPages(pages: number | null | undefined, pageMm?: number | null): number {
+  return pages && pages > 0 ? (pages * (pageMm || PAGE_MM.height)) / PAGE_MM.height : 0;
 }
 
 /** 최소 짜임을 쓰는 할당 쪽 상한(이하) — 계획 §4.8 「할당 1쪽 이하」 */
@@ -203,10 +210,11 @@ function planItem(c: Composition, blocks: readonly PlanBlock[], parts: readonly 
  * 표본(CE-2 평가내용 1 +34~45%, CE-5 0.6/2.51/1.42)의 기울기는 집필 단계에서 생기지만 구성안 어림에서 이미 보임 — 평가내용마다 구성안 보통 모양 어림이
  * 배정 ÷ EV_PLAN_GROWTH를 넘거나 블록이 블록 상한을 넘으면 덜 수 있는 블록(trimmable·여는 블록 아님)을 블록 많은 절 뒤부터 하나씩 덜어 냄(재료는 같은 절 앞 블록으로).
  * 덜 블록이 없으면 그대로 두고 남은 넘침은 evPlanVolumeWarnings가 막힘으로 알림. 모자란 평가내용은 늘리지 않음(분량 채움 보강이 맡음).
- * only = 절 열쇠(절 다시 짜기·고른 안 — 그 절이 든 평가내용만 재고 그 절 블록만 덞, 다른 절은 이미 묶었거나 사람이 고친 것이라 그대로). 쪽이 없는 평가내용·절이 없는 평가내용은 보지 않음. 바뀐 것이 없으면 같은 구성안.
+ * only = 절 열쇠(절 다시 짜기·고른 안 — 그 절이 든 평가내용만 재고 그 절 블록만 덞, 다른 절은 이미 묶었거나 사람이 고친 것이라 그대로).
+ * prev(only일 때만 — 다시 짜기 전 구성안): 그 평가내용이 이미 예산을 넘어 있었으면 상한을 전 어림(mm·블록 수)까지 올려, 다시 짜기 전보다 더 넘치게 된 몫만 덞(고른 짜임을 깎지 않음). 쪽이 없는 평가내용·절이 없는 평가내용은 보지 않음. 바뀐 것이 없으면 같은 구성안.
  * 쓰는 곳은 평가구분 구성안(app/(app)/reports/cards/outline-actions.ts runUnitReportOutline·unitPartMerge)뿐 — 경영관리·주요사업 구성안은 부르지 않음
  */
-export function evPlanTrim(c: Composition, items: readonly EvItemBudget[], opts: { pageMm?: number; only?: string } = {}): { composition: Composition; notes: string[] } {
+export function evPlanTrim(c: Composition, items: readonly EvItemBudget[], opts: { pageMm?: number; only?: string; prev?: Composition } = {}): { composition: Composition; notes: string[] } {
   const mg = c.mg;
   if (!mg) return { composition: c, notes: [] };
   const onlyEval = opts.only === undefined ? undefined : mg.parts.find((p) => p.key === opts.only)?.evalNo;
@@ -220,6 +228,11 @@ export function evPlanTrim(c: Composition, items: readonly EvItemBudget[], opts:
     if (!parts.length) continue;
     const pick = opts.only === undefined ? parts : parts.filter((p) => p.key === opts.only);
     const b = planBudget(it.pages, parts.length, page);
+    if (opts.only !== undefined && opts.prev?.mg) {
+      const was = planItem(opts.prev, opts.prev.blocks, opts.prev.mg.parts.filter((p) => p.evalNo === it.no));
+      b.height = Math.max(b.height, was.mm);
+      b.blocks = Math.max(b.blocks, was.n);
+    }
     const before = planItem(c, blocks, parts);
     const dropped: PlanBlock[] = [];
     for (let now = before; now.mm > b.height || now.n > b.blocks; now = planItem(c, blocks, parts)) {

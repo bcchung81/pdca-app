@@ -93,6 +93,14 @@ test("평가내용별 분량 묶음: 예산 안·쪽 없는 평가내용·only(�
   const one2 = evPlanTrim(c, items, { only: "1.2.가" }).composition;
   assert.deepEqual(one2.blocks.filter((b) => b.at === "1.1.가"), c.blocks.filter((b) => b.at === "1.1.가"));
   assert.ok(one2.blocks.filter((b) => b.at === "1.2.가").length < c.blocks.filter((b) => b.at === "1.2.가").length);
+  // prev(다시 짜기 전 구성안)가 이미 같은 만큼 넘쳤으면 새 절의 블록을 깎지 않음, 전보다 늘어난 몫만 덞, prev 없으면 예전과 같음
+  const keepPrev = evPlanTrim(c, items, { only: "1.2.가", prev: c }).composition;
+  assert.equal(keepPrev.blocks.length, c.blocks.length, "전부터 넘친 평가내용 — 고른 짜임 유지");
+  const trimmedPrev = evPlanTrim(c, items).composition;
+  const grown = evPlanTrim(c, items, { only: "1.2.가", prev: trimmedPrev }).composition;
+  assert.ok(grown.blocks.length < c.blocks.length, "전보다 늘어난 몫은 덞");
+  assert.ok(itemOf(grown, 1).n <= Math.max(itemOf(trimmedPrev, 1).n, itemOf(one2, 1).n));
+  assert.deepEqual(evPlanTrim(c, items, { only: "1.2.가", prev: undefined }).composition.blocks, one2.blocks);
   // 덜 블록이 없는 모양(절마다 여는 블록 + 닫는 추진성과만): 그대로 두고 경고
   mid = 0;
   const p = [part(1, 1, "가"), part(1, 2, "가"), part(1, 3, "가")];

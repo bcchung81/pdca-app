@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { guideBlocks, guideFillLead, guideHash } from "./guide.ts";
+import { guideBlocks, guideConflict, guideFillLead, guideHash } from "./guide.ts";
 import { reportDraftPromptsEv } from "../prompts/sets.ts";
 
 test("지침 판(guideHash): 정리한 글의 sha256 앞 8자 — 줄바꿈·앞뒤 빈칸만 다르면 같은 판, 글이 다르면 다른 판, 빈 지침은 빈 글", () => {
@@ -9,6 +9,16 @@ test("지침 판(guideHash): 정리한 글의 sha256 앞 8자 — 줄바꿈·앞
   assert.equal(guideHash("  분량은 규정 쪽수를 지킨다.\r\n표는 단위를 적는다.\n\n"), h);
   assert.notEqual(guideHash("분량은 규정 쪽수를 지킨다."), h);
   for (const empty of ["", "  \n ", null, undefined]) assert.equal(guideHash(empty), "");
+});
+
+test("저장 충돌(guideConflict): 불러올 때 판과 지금 글이 같으면 통과, 다르면 충돌, 빈 지침은 null·빈 글 모두 같음", () => {
+  const base = guideHash("가나다");
+  assert.equal(guideConflict(base, " 가나다\r\n"), false);
+  assert.equal(guideConflict(base, "가나다라"), true);
+  assert.equal(guideConflict("", null), false);
+  assert.equal(guideConflict("", ""), false);
+  assert.equal(guideConflict("", "새 글"), true);
+  assert.equal(guideConflict(base, null), true);
 });
 
 test("지침 두 자리(guideBlocks): 빈 지침은 절 없음(null), 있으면 요청 절에 글 그대로(자리표시 안 남음·다시 훑지 않음), 봉투 이름 태그만 무력화", () => {

@@ -25,7 +25,7 @@ export async function SizeCell({ kind, unitId }: { kind: string; unitId: string 
       className={!est || est.level === "ok" ? "text-muted-2" : "text-warn"}
       title={
         est
-          ? `프롬프트·요청 ${man(est.parts.fixed)} · 공통 파일 ${man(est.parts.common)} · 지표 파일 ${man(est.parts.own)} · 확정 과제 원장 ${man(est.parts.ledgers)} — 구성안·집필 중 큰 요청 기준(작업대 「자료」 창과 같은 값)`
+          ? `프롬프트·요청 ${man(est.parts.fixed)} · 공통 파일 ${man(est.parts.common)} · 지표 파일 ${man(est.parts.own)} · 확정 과제 원장 ${man(est.parts.ledgers)} — 구성안·집필·블록·보강 중 큰 요청 기준(작업대 「자료」 창과 같은 값)`
           : "요청 크기를 읽지 못했습니다"
       }
     >

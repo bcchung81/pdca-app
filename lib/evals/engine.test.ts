@@ -15,7 +15,7 @@ import type { ReportSectionSpec } from "../reports/section.ts";
 import { warningLevel } from "../reports/warning-levels.ts";
 import type { BlockOutput } from "../reports/blocks.ts";
 import { type MgFillInput, acceptFill, mgFillReasons, pickFillTargets } from "../reports/mg-fill.ts";
-import { EV_MIN_PAGES, evFillVolume, evItemVolumeWarnings, evLimits, evMinShape, evMinTableWarnings, evPageMm, evTitleTimingWarnings } from "./engine.ts";
+import { EV_MIN_PAGES, evEqPages, evFillVolume, evItemVolumeWarnings, evLimits, evMinShape, evMinTableWarnings, evPageMm, evTitleTimingWarnings } from "./engine.ts";
 import { evYearSources } from "./known.ts";
 import { volumeScale } from "./page-format.ts";
 
@@ -38,6 +38,11 @@ test("상한(P3): 절 = max(8, 평가내용 × 대주제), 블록 = max(32, 절 
   assert.deepEqual(evLimits(3, 4), { parts: 12, blocks: 36 });
   assert.deepEqual(evLimits(1, 4), { parts: MG_LIMITS.parts, blocks: MG_LIMITS.blocks });
   assert.deepEqual(evLimits(0, 0), { parts: MG_LIMITS.parts, blocks: MG_LIMITS.blocks });
+  // 환산 쪽을 주면 분량 안내(planBlockCap)보다 작지 않음, 안 주면 예전 값
+  assert.ok(evLimits(3, 4, 12).blocks >= planBlockCap(12), "CE-1 12쪽");
+  assert.deepEqual(evLimits(3, 4, 0), evLimits(3, 4));
+  assert.equal(evEqPages(12), 12);
+  assert.equal(evEqPages(6, PAGE_MM.height / 2), 3);
 });
 
 test("1쪽 최소 짜임(§4.8): 할당 1쪽 이하 + 대주제 수를 알 때만 — 대주제 본문 수 = 절 수, 블록 대주제마다 1개, 시각 블록 1개 이하, 보강 1라운드. 그 밖은 null(지금 식)", () => {

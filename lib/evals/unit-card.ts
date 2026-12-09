@@ -189,15 +189,44 @@ function itemText(x: unknown): string {
   return rows.map((row: unknown) => (Array.isArray(row) ? row.map((c: Json) => (Array.isArray(c?.lines) ? c.lines.map(itemText).join(" ") : str(c?.text))).join(" | ") : "")).filter((t) => t.trim()).join("\n");
 }
 
+/** 칸 줄 목록(글 · {table} · {image}) → 글 줄(빈 줄·그림은 뺌) */
+const lineTexts = (raw: unknown): string[] => (Array.isArray(raw) ? raw.map(itemText).filter((t) => t.trim()) : []);
+
 /**
  * 원장 한 장의 숫자 근거 모양(결함 5, 2026-11-24): 계량지표의 목표·예상 칸(target·expected)을 비우고, 추진성과 정량 칸은 칸 전체를 빼고(기대성과 — 사용자 결정 2026-11-24),
  * 정성 칸은 기대 수치 줄(splitOutcomeTargets)을 뺀 사본 + 뺀 글(targets — 목표 근거, 지표 재료 카드에는 표지와 함께 남음).
- * 실적 근거는 자료 파일과 원장의 실적 칸(전년 실적 prev·월별 실적·PDCA 칸)뿐 — 그 칸은 그대로. 원본은 바꾸지 않음
+ * 계획 칸(2026-12-09 사용자 결정 「목표로 옮기기」): 주요사업 [Plan] 조치 및 개선방향(plan.lines)·경영관리 '26년 개선방안(feedback·findings 행의 plan)도 비우고 targets로.
+ * '25 지적 칸(주요사업 act.findings·경영관리 findings 행의 finding — 평가위원 지적 글)은 비우고 quotes(인용 대조에만).
+ * 실적 근거는 자료 파일과 원장의 실적 칸(전년 실적 prev·월별 실적·Do·Check·자체평가 칸)뿐 — 그 칸은 그대로. 원본은 바꾸지 않음(지표 재료 카드 글은 원본 칸을 씀 — evCardJson)
  */
-export function evLedgerEvidence(data: Json): { data: Json; targets: string[] } {
+export function evLedgerEvidence(data: Json): { data: Json; targets: string[]; quotes: string[] } {
   const d: Json = data ?? {};
   const targets: string[] = [];
+  const quotes: string[] = [];
   const out: Json = { ...d };
+  if (isMgmtCard(d)) {
+    for (const key of ["feedback", "findings"] as const) {
+      if (!Array.isArray(d[key]?.rows)) continue;
+      out[key] = {
+        ...d[key],
+        rows: d[key].rows.map((r: Json) => {
+          if (!r || typeof r !== "object") return r;
+          targets.push(...lineTexts(r.plan));
+          if (key === "findings") quotes.push(...lineTexts(r.finding));
+          return { ...r, plan: [], ...(key === "findings" ? { finding: [] } : {}) };
+        }),
+      };
+    }
+  } else {
+    if (Array.isArray(d.plan?.lines)) {
+      targets.push(...lineTexts(d.plan.lines));
+      out.plan = { ...d.plan, lines: [] };
+    }
+    if (Array.isArray(d.act?.findings)) {
+      quotes.push(...lineTexts(d.act.findings));
+      out.act = { ...d.act, findings: [] };
+    }
+  }
   if (Array.isArray(d.kpi?.rows)) {
     out.kpi = {
       ...d.kpi,
@@ -214,7 +243,7 @@ export function evLedgerEvidence(data: Json): { data: Json; targets: string[] } 
     targets.push(...quant.map(itemText).filter((t) => t.trim()), ...l.target);
     out.outcome = { ...d.outcome, ...(Array.isArray(d.outcome.quantitative) ? { quantitative: [] } : {}), ...(Array.isArray(d.outcome.qualitative) ? { qualitative: l.actual } : {}) };
   }
-  return { data: out, targets };
+  return { data: out, targets, quotes };
 }
 
 /** 줄 하나에 출처 표지(빈 줄은 그대로) */
@@ -264,21 +293,22 @@ export function evCardJson(unit: Pick<EvUnit, "id" | "name" | "itemMode">, ledge
   for (const l of ledgers) {
     const tag = ledgerTag(l, unit.itemMode);
     const raw: Json = l.data ?? {};
+    // 계량지표·추진성과만 숫자 근거 모양을 씀 — 계획·지적 칸(evLedgerEvidence가 비우는 칸)은 원본 글 그대로(모델이 읽는 글 불변)
     const d: Json = evLedgerEvidence(raw).data;
     const marked = `${tag} ${EV_TARGET_MARK}`;
     card.overview.cells.push(`${tag} ${l.title}${l.team ? ` · ${l.team}` : ""}`);
     for (const c of Array.isArray(d.overview?.cells) ? d.overview.cells : []) if (typeof c === "string" && c.trim()) card.overview.cells.push(tagLine(c, tag));
     if (isMgmtCard(d)) {
-      for (const r of Array.isArray(d.feedback?.rows) ? d.feedback.rows : []) if (hasLines(r?.self) || hasLines(r?.plan)) card.feedback.rows.push({ self: tagLines(r.self, tag), plan: tagLines(r.plan, tag) });
-      for (const r of Array.isArray(d.findings?.rows) ? d.findings.rows : []) {
+      for (const r of Array.isArray(raw.feedback?.rows) ? raw.feedback.rows : []) if (hasLines(r?.self) || hasLines(r?.plan)) card.feedback.rows.push({ self: tagLines(r.self, tag), plan: tagLines(r.plan, tag) });
+      for (const r of Array.isArray(raw.findings?.rows) ? raw.findings.rows : []) {
         const finding = tagLines(r?.finding, tag, { dropNoFinding: true });
         if (finding.length || hasLines(r?.plan)) card.findings.rows.push({ finding, plan: tagLines(r?.plan, tag) });
       }
       card.do.lines.push(...tagLines(d.do?.lines, tag));
     } else {
-      const finding = tagLines(d.act?.findings, tag, { dropNoFinding: true });
+      const finding = tagLines(raw.act?.findings, tag, { dropNoFinding: true });
       if (finding.length) card.findings.rows.push({ finding, plan: [] });
-      if (hasLines(d.act?.selfAssessment) || hasLines(d.plan?.lines)) card.feedback.rows.push({ self: tagLines(d.act?.selfAssessment, tag), plan: tagLines(d.plan?.lines, tag) });
+      if (hasLines(d.act?.selfAssessment) || hasLines(raw.plan?.lines)) card.feedback.rows.push({ self: tagLines(d.act?.selfAssessment, tag), plan: tagLines(raw.plan?.lines, tag) });
       card.do.lines.push(...tagLines(d.do?.lines, tag), ...tagLines(d.check?.items, tag));
     }
     for (const m of Array.isArray(d.do?.monthly) ? d.do.monthly : []) if (hasLines(m?.items)) card.do.monthly.push({ period: str(m?.period), items: tagLines(m.items, tag) });

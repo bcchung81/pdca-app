@@ -1,6 +1,6 @@
 // 평가구분 지표 초안의 결정론 점검 두 가지(순수, 참고 등급 — lib/reports/warning-levels.ts). 글을 바꾸지 않고 알리기만 함.
 // ① 계획 수치 완료형(결정 Q9, 계획 §4.4): 계획 평가 지표(planSubject)에서 목표 근거(planKnown)에만 있는 숫자가 완료형으로 끝나는 문장에 나옴 — 목표를 달성한 실적처럼 씀.
-//    원장 목표(2026-11-24 사용자 결정): 모든 평가구분 지표에서 원장 목표 근거(ledgerTargets — 계량지표 목표·예상 칸·추진성과 정량 칸 전체)에만 있는 숫자도 같은 앞머리로 알림(ledgerTargetDoneWarnings).
+//    원장 목표(2026-11-24 사용자 결정): 모든 평가구분 지표에서 원장 목표 근거(ledgerTargets — 계량지표 목표·예상 칸·추진성과 정량 칸 전체, 2026-12-09부터 계획 칸 포함)에만 있는 숫자도 같은 앞머리로 알림(ledgerTargetDoneWarnings).
 //    완료형 낱말은 경영관리 「제목 완료형」 점검의 것을 그대로(lib/reports/mg-consistency.ts doneClaims).
 //    계획서 안의 지난 실적(전년·’25 실적·추진 경과·의견 수렴 결과 줄)은 「계획 목표」로 보지 않음(planTargetText — 2026-11-24 실호출 표본 오탐: 계획서 「수렴 방법」 칸의 간담회 참여 기업 수).
 // ② 다른 사업의 숫자(계획 §4.3): 사업 방식 지표(평가내용 = 사업 한 건)에서 어떤 절의 숫자가 그 평가내용 묶음 재료에는 없고 다른 평가내용 묶음 재료에만 있음.
@@ -127,12 +127,12 @@ export function planDoneWarnings(spec: ReportSectionSpec, card: LooseJson, k: Ev
 }
 
 /**
- * ① 원장 목표 완료형(모든 평가구분 지표 — 2026-11-24 사용자 결정): 완료형 문장에 원장 목표 근거(ledgerTargets — 계량지표 목표·예상 칸·추진성과 정량 칸 전체·정성 칸 기대 수치 줄)에는 있지만
+ * ① 원장 목표 완료형(모든 평가구분 지표 — 2026-11-24 사용자 결정): 완료형 문장에 원장 목표 근거(ledgerTargets — 계량지표 목표·예상 칸·추진성과 정량 칸 전체·정성 칸 기대 수치 줄·계획(개선방안) 칸)에는 있지만
  * 실적 근거(known — 근거 파일·원장 실적 칸·실사 답변)에는 없는 숫자. 지표 재료 카드는 목표 표지 줄을 담아 실적 모음에 넣지 않음. 원장 목표가 없으면 빈 목록
  */
 export function ledgerTargetDoneWarnings(spec: ReportSectionSpec, k: Pick<EvKnown, "known" | "ledgerTargets">): string[] {
   if (!k.ledgerTargets.trim()) return [];
-  return doneWithTargets(spec, numbersOf(k.ledgerTargets), knownNumbers({}, k.known), "과제 원장 추진성과(기대성과)·계량지표 목표에만 있는 숫자를 완료형 문장에 썼습니다 — 실적 자료(실적 파일·원장 월별 실적)에 없으면 「…을 목표로 설정」처럼 목표로 씁니다");
+  return doneWithTargets(spec, numbersOf(k.ledgerTargets), knownNumbers({}, k.known), "과제 원장 추진성과(기대성과)·계량지표 목표·계획(개선방안) 칸에만 있는 숫자를 완료형 문장에 썼습니다 — 실적 자료(실적 파일·원장 월별 실적)에 없으면 「…을 목표로 설정」처럼 목표로 씁니다");
 }
 
 /** 평가내용 묶음별 재료 글(사업 방식): 지표 파일(그 평가내용 번호) + 그 평가내용에 확정한 원장 글. 0 = 지표 공통(번호 0 파일·원장 + 평가구분 공통 파일) */

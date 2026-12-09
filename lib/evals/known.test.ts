@@ -80,6 +80,18 @@ test("원장 목표·기대 칸(결함 5 → 2026-11-24 결정): 계량지표 �
   assert.ok(knownNumbers(made.card, made.known).has("200"));
 });
 
+test("원장 계획·지적 칸(2026-12-09 결정): Plan 칸 숫자는 known에 없고 ledgerTargets에, '25 지적 칸 숫자는 known·ledgerTargets에 없고 인용 대조(quoteOnly)에, Do 칸 숫자는 그대로 known — 만들 때 = 다시 셀 때", () => {
+  const data = { ...(BIZ_ROW.data as Record<string, unknown>), act: { findings: ["∙ 참여기업 30개사에 그침"], selfAssessment: [] }, plan: { lines: ["∙ ’26년 참여기업 50개사로 확대"] } };
+  const ledgers = confirmedLedgers([{ card_id: "card-b1", eval_no: 0, status: "confirmed" }], [{ ...BIZ_ROW, data }]);
+  const k = evKnown({ files: [], ledgers, planSubject: false });
+  assert.ok(!nums(k.known).has("50") && nums(k.ledgerTargets).has("50"), "Plan 칸 → 목표 근거");
+  assert.ok(!nums(k.known).has("30") && !nums(k.ledgerTargets).has("30") && k.quoteOnly.includes("참여기업 30개사에 그침"), "지적 칸 → 인용 대조만");
+  assert.ok(nums(k.known).has("37") && nums(k.known).has("412"), "Do·월별 실적은 그대로 실적 근거");
+  const made = evBuild({ unit: UNIT_C, files: [], ledgers });
+  assert.equal(made.known, evEngineKnown(k));
+  assert.deepEqual(evBuild({ unit: UNIT_C, files: [], ledgers: [{ ...BIZ_ROW, taskNo: "1-가", teamName: "가나기획팀", data, dataRev: 3, evalNo: 0 }] }), made, "다시 세기 재료 모양으로도 같은 값");
+});
+
 test("목표 자리에 쓴 원장 목표값은 없는 숫자 아님(2026-11-24 결정) · 원장에 없는 숫자는 그대로 없는 숫자 · 만들 때 = 다시 셀 때", () => {
   const data = { ...(BIZ_ROW.data as Record<string, unknown>), kpi: { rows: [{ name: "더미 매출", nameRaw: "더미 매출", unit: "억원", prev: "1.21억원", target: "1.59억원" }] }, outcome: { quantitative: ["∙ 더미 참여기업 29개사"], qualitative: [] } };
   const row = { ...BIZ_ROW, data };

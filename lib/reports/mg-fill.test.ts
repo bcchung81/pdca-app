@@ -301,7 +301,7 @@ test("다시 쓰기: 받은 블록은 그 블록만 바뀌고(사람이 고친 �
   assert.deepEqual(run.usage.input, usage.input * res(run).length);
 });
 
-test("다시 쓰기 앞 절(lead — 평가구분 지표 작성 지침, 2026-11-25): 있으면 블록 요청마다 맨 앞에 그 절 + 빈 줄 + 예전 요청 글, 없으면(경영관리) 예전 요청 글과 바이트까지 같음", async () => {
+test("다시 쓰기 앞 절(lead — 평가구분 지표 작성 지침, 2026-11-25): 있으면 블록 요청마다 「이번 요청」 바로 앞(tail 맨 앞)에 그 절 + 빈 줄, 없으면(경영관리) 예전 요청 글과 바이트까지 같음", async () => {
   const grow = (b: Block) => ({ ...b, items: [...b.items, b.label === "추진내용" ? "직무교육 120명 수료로 현장 역량을 높임" : "참여 기관 23곳으로 늘려 협업 범위를 넓힘"] });
   const plain: string[] = [];
   const led: string[] = [];
@@ -309,8 +309,8 @@ test("다시 쓰기 앞 절(lead — 평가구분 지표 작성 지침, 2026-11-
   await runMgFill(baseSpec, input, deps(okCall(grow, plain)));
   await runMgFill(baseSpec, input, { ...deps(okCall(grow, led)), lead });
   assert.ok(plain.length > 0 && plain.length === led.length);
-  led.forEach((s, i) => assert.equal(s, `${lead}\n\n${plain[i]}`, `${i}번 요청`));
-  // 2026-11-26 캐시 재배치: 블록 요청 글은 근거 절이 앞(「근거 — 카드」), 이번 요청 머리·블록이 뒤 — lead는 그 앞(캐시 구간 첫머리)
+  led.forEach((s, i) => assert.equal(s, plain[i].replace("\n\n「이번 요청 — 블록 고치기」", `\n\n${lead}\n\n「이번 요청 — 블록 고치기」`), `${i}번 요청`));
+  // 블록 요청 글은 근거 절이 앞(「근거 — 카드」), lead는 근거 뒤·「이번 요청」 바로 앞
   assert.ok(plain.every((s) => s.startsWith("「근거 — 카드」") && s.includes("\n\n「이번 요청 — 블록 고치기」") && !s.includes("지표 작성 지침")), "lead 없으면 블록 고치기 요청 글 그대로");
   // 빈 글 lead도 붙이지 않음
   const empty: string[] = [];
@@ -321,16 +321,16 @@ test("다시 쓰기 앞 절(lead — 평가구분 지표 작성 지침, 2026-11-
 // 2026-11-26 블록 요청 캐시 재배치(근거를 캐시 구간으로)
 const growDistinct = (b: Block) => ({ ...b, items: [...b.items, b.label === "추진내용" ? "직무교육 120명 수료로 현장 역량을 높임" : "참여 기관 23곳으로 늘려 협업 범위를 넓힘"] });
 
-test("캐시 구간(2026-11-26): 보강 한 번의 블록 요청은 cached(지표 작성 지침 + 근거 절)가 바이트까지 같고 블록마다 tail(이번 요청 머리 → 지금 블록)만 다름", async () => {
+test("캐시 구간(2026-11-26): 보강 한 번의 블록 요청은 cached(근거 절)가 lead 없이 바이트까지 같고 블록마다 tail(지표 작성 지침 → 이번 요청 머리 → 지금 블록)만 다름", async () => {
   const raw: BlockPrompt[] = [];
   const lead = "「지표 작성 지침」 — 더미";
   await runMgFill(baseSpec, { ...input, known: "근거 글 — 참여 기관 23곳" }, { ...deps(okCall(growDistinct, [], raw)), lead });
   assert.ok(raw.length >= 2, `블록 요청 ${raw.length}번`);
   assert.ok(raw.every((p) => p.cached === raw[0].cached), "연속 호출의 캐시 접두가 같음");
   assert.ok(new Set(raw.map((p) => p.tail)).size > 1, "블록마다 끝부분이 다름");
-  assert.ok(raw[0].cached.startsWith(`${lead}\n\n「근거 — 카드」`), "지침 → 근거 순");
+  assert.ok(raw[0].cached.startsWith("「근거 — 카드」") && !raw[0].cached.includes(lead), "근거만 cached");
   assert.match(raw[0].cached, /근거 글 — 참여 기관 23곳/);
-  assert.ok(raw.every((p) => p.tail.startsWith("「이번 요청 — 블록 고치기」") && p.tail.includes("「지금 블록(JSON)」") && !p.tail.includes("「근거 — ")));
+  assert.ok(raw.every((p) => p.tail.startsWith(`${lead}\n\n「이번 요청 — 블록 고치기」`) && p.tail.includes("「지금 블록(JSON)」") && !p.tail.includes("「근거 — ")));
 });
 
 test("다시 쓰기: 근거 밖 숫자·종류 바꾸기·칸 수 바꾸기·바꾸지 않음·호출 실패는 받지 않고 1차 글 유지(다음 블록은 계속)", async () => {

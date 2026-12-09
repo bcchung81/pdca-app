@@ -170,13 +170,29 @@ test("원장 숫자 근거 모양(결함 5 → 2026-11-24 결정): 계량지표 
   assert.deepEqual([e.data.kpi.rows[0].prev, e.data.kpi.rows[0].target, e.data.kpi.rows[0].expected], ["120", "", ""]);
   assert.deepEqual(e.data.outcome.quantitative, []);
   assert.deepEqual(e.data.outcome.qualitative, ["∙ 정성 성과 줄"]);
-  assert.deepEqual(e.targets, ["더미 지표 건수 150 160", "∙ ’26년 성과 공동구매 58억원 달성", "∙ 수출상담액 200만불 달성 예상"]);
+  assert.deepEqual(e.targets, ["∙ 개선 계획 줄", "더미 지표 건수 150 160", "∙ ’26년 성과 공동구매 58억원 달성", "∙ 수출상담액 200만불 달성 예상"]);
   const card = evCardJson(UNIT_C, confirmedLedgers([{ card_id: "card-b1", eval_no: 0, status: "confirmed" }], [{ ...BIZ_ROW, data }]));
   const text = cardOutline(card);
   for (const s of ["kpi.rows.0.prev | 120", "[1-가] 더미 지표 건수", "kpi.rows.0.target | 목표(근거 아님) 150", "kpi.rows.0.expected | 예상(근거 아님) 160", "∙ [1-가] 목표(근거 아님) ’26년 성과 공동구매 58억원 달성", "∙ [1-가] 목표(근거 아님) 수출상담액 200만불 달성 예상", "∙ [1-가] 정성 성과 줄"]) assert.ok(text.includes(s), s);
   // 올해 실적 재료는 원장 그대로 — 목표·예상 값은 「목표」·「예상 칸」 표지로만 보임
   const a = evActuals(confirmedLedgers([{ card_id: "card-b1", eval_no: 0, status: "confirmed" }], [{ ...BIZ_ROW, data }]), "2026-11-24", "criteria");
   assert.deepEqual([a.kpi[0].target, a.kpi[0].expected], ["150", "160"]);
+});
+
+test("계획·지적 칸(2026-12-09 결정): 주요사업 [Plan] 조치 및 개선방향·경영관리 개선방안은 targets(목표 근거), '25 지적 칸은 quotes(인용 대조), Do·Check·자체평가·월별 실적은 그대로 — 지표 재료 카드 글은 원본 칸 그대로", () => {
+  const biz = { ...(BIZ_ROW.data as Record<string, unknown>), act: { findings: ["∙ 참여기업 30개사에 그침"], selfAssessment: ["∙ 자체평가 만족도 81점"] }, plan: { lines: ["∙ ’26년 참여기업 50개사로 확대"] } };
+  const b = evLedgerEvidence(biz);
+  assert.deepEqual([b.data.plan.lines, b.data.act.findings, b.data.act.selfAssessment, b.data.do.lines, b.data.check.items], [[], [], ["∙ 자체평가 만족도 81점"], ["∙ 상담회 운영 37회"], ["∙ 분기 점검 실시"]]);
+  assert.equal(b.targets[0], "∙ ’26년 참여기업 50개사로 확대");
+  assert.deepEqual(b.quotes, ["∙ 참여기업 30개사에 그침"]);
+  const mg = { ...(MG_ROW.data as Record<string, unknown>), findings: { rows: [{ finding: ["∙ 결제 지연 12건 지적"], plan: [{ table: { rows: [[{ lines: ["점검"] }, { lines: ["월 2회"] }]] } }] }] } };
+  const m = evLedgerEvidence(mg);
+  assert.deepEqual([m.data.feedback.rows[0], m.data.findings.rows[0]], [{ self: ["∙ 자체평가 둘"], plan: [] }, { finding: [], plan: [] }]);
+  assert.deepEqual([m.targets.slice(0, 2), m.quotes], [["∙ 개선방안 둘", "점검 | 월 2회"], ["∙ 결제 지연 12건 지적"]]);
+  assert.deepEqual(m.data.do, (MG_ROW.data as { do: unknown }).do, "추진내용·월별 실적은 그대로");
+  // 모델이 읽는 지표 재료 카드는 원본 칸 글 그대로(계획·지적 줄 유지)
+  const text = cardOutline(evCardJson(UNIT_C, confirmedLedgers(["card-b1", "card-m1"].map((card_id) => ({ card_id, eval_no: 0, status: "confirmed" })), [{ ...BIZ_ROW, data: biz }, { ...MG_ROW, data: mg }])));
+  for (const s of ["∙ [1-가] ’26년 참여기업 50개사로 확대", "∙ [1-가] 참여기업 30개사에 그침", "∙ [3-1] 개선방안 둘", "∙ [3-1] 결제 지연 12건 지적", "월 2회"]) assert.ok(text.includes(s), s);
 });
 
 test("추진성과 정량 칸 전체 = 기대성과(2026-11-24 결정): 표시 낱말 없는 수치 줄·「A → B」·표도 근거 아님 — 지표 재료 카드엔 표지로 남고 성과 재료·올해 실적 줄에서 빠짐, 정성 칸 기대 수치 줄도 표지로 남음", () => {
@@ -191,7 +207,7 @@ test("추진성과 정량 칸 전체 = 기대성과(2026-11-24 결정): 표시 �
   const e = evLedgerEvidence(data);
   assert.deepEqual(e.data.outcome.quantitative, []);
   assert.deepEqual(e.data.outcome.qualitative, ["∙ 인지도 강화"]);
-  assert.deepEqual(e.targets, ["더미 고용 229명", ...quantitative.slice(0, 4), "상담액 | 200만불", "∙ 만족도 90점 기대"]);
+  assert.deepEqual(e.targets, ["∙ 개선방안 둘", "더미 고용 229명", ...quantitative.slice(0, 4), "상담액 | 200만불", "∙ 만족도 90점 기대"]);
   const ledgers = confirmedLedgers([{ card_id: "card-m1", eval_no: 0, status: "confirmed" }], [{ ...MG_ROW, data }]);
   const card = evCardJson(UNIT_C, ledgers);
   const text = cardOutline(card);

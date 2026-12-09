@@ -224,11 +224,12 @@ function UnitSettingsFields({ pages, assigned, evals, limits, itemLimits }: { pa
 }
 
 /** 지표 하나의 작성 지침: 평가구분 설정의 목록(줄을 펼친 자리)과 지표 초안 작업대의 지침 창(?guide=1)에서 바로 저장. className = 놓이는 자리의 여백 */
-export function UnitGuideForm({ unitId, version, label, guide, limits, className = "px-5 pb-4 max-md:px-4" }: { unitId: string; version: string; label: string; guide: string | null; limits: SettingsLimits; className?: string }) {
+export function UnitGuideForm({ unitId, version, base, label, guide, limits, className = "px-5 pb-4 max-md:px-4" }: { unitId: string; version: string; base: string; label: string; guide: string | null; limits: SettingsLimits; className?: string }) {
   const [state, action, pending] = useActionState<EvalFormState, FormData>(saveUnitGuide, idle);
   return (
     <form action={action} className={`flex flex-col gap-3 ${className}`}>
       <input type="hidden" name="unit" value={unitId} />
+      <input type="hidden" name="base" value={base} />
       <GuideField key={version} words={{ label: `${label} — ${UNIT_GUIDE.label}`, help: UNIT_GUIDE.help }} guide={guide} max={limits.guideMax} minRows={14} hideLabel />
       <div className="flex items-center gap-3">
         <button type="submit" disabled={pending} className={T.btnPrimary}>
@@ -241,11 +242,12 @@ export function UnitGuideForm({ unitId, version, label, guide, limits, className
 }
 
 /** 평가구분 탭: 공통 지침 */
-export function KindGuideForm({ kind, version, guide, limits }: { kind: string; version: string; guide: string | null; limits: SettingsLimits }) {
+export function KindGuideForm({ kind, version, base, guide, limits }: { kind: string; version: string; base: string; guide: string | null; limits: SettingsLimits }) {
   const [state, action, pending] = useActionState<EvalFormState, FormData>(saveKindGuide, idle);
   return (
     <form action={action} className="flex flex-col gap-3 p-5 max-md:p-4">
       <input type="hidden" name="kind" value={kind} />
+      <input type="hidden" name="base" value={base} />
       <GuideField key={version} words={KIND_GUIDE} guide={guide} max={limits.guideMax} minRows={14} hideLabel />
       <div className="flex items-center gap-3">
         <button type="submit" disabled={pending} className={T.btnPrimary}>
