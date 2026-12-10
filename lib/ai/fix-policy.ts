@@ -5,7 +5,7 @@
 import { fitReport, fitScore } from "../reports/fit.ts";
 import type { SectionCheck } from "../reports/section.ts";
 
-/** 고치기를 시작해도 되는 마지막 시각(집필 호출 시작부터 ms) — 800초 함수 제한에서 저장·준비 여유를 뺌 */
+/** 고치기를 시작해도 되는 마지막 시각(ms) — 서버 액션 진입(Prepared.entryAt — 준비 포함, 2026-12-10 X-01)부터, 진입 시각이 없으면 집필 호출 시작부터. 800초 함수 제한에서 저장 여유를 뺌 */
 export const FIX_DEADLINE_MS = 690_000;
 
 /**
@@ -30,7 +30,7 @@ export interface FirstIssues {
 
 export type FixDecision = { fix: true } | { fix: false; reason: "none" | "prose-only" | "time" };
 
-/** elapsedMs = 집필 호출 시작부터 지금까지, firstMs = 1차 호출에 걸린 시간 */
+/** elapsedMs = 서버 액션 진입(Prepared.entryAt)부터 지금까지 — 진입 시각이 없으면 집필 호출 시작부터, firstMs = 1차 호출에 걸린 시간 */
 export function shouldFix(issues: FirstIssues, elapsedMs: number, firstMs: number, deadlineMs = FIX_DEADLINE_MS): FixDecision {
   const structural = Boolean(issues.need) || issues.year > 0 || issues.compose > 0 || (issues.title ?? 0) > 0;
   if (!structural) return { fix: false, reason: issues.prose > 0 ? "prose-only" : "none" };

@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { runJob } from "./job-run.ts";
+import { runJob, withPrep } from "./job-run.ts";
 import { JOB_CRASH_MSG, type JobOutcome, type JobRow, jobState } from "./jobs.ts";
-import { startAiRequest, startAiRequests } from "./request-log.ts";
+import { type AiRequestFinish, startAiRequest, startAiRequests } from "./request-log.ts";
 import { fakeAiRequestRpc } from "./request-log-fake.ts";
 
 /** 결과·닫기 기록만 남기는 가짜 sink */
@@ -179,4 +179,18 @@ test("여러 안 묶음: 작업 종류는 첫 행에만(묶음 하나가 작업 
     f.tables.ai_requests.map((r) => r.job ?? null),
     ["alts", null, null],
   );
+});
+
+test("withPrep(X-01): 작업 행(첫 행) 끝맺기에만 timings.prep = 지금 − 진입(ms, 0 밑 없음) — 기능 timings와 합치고 오류 끝맺음에도, 나머지 행(여러 안)은 그대로", async () => {
+  const got: Array<[number, unknown]> = [];
+  const req = (id: number) => ({ id, finish: async (o: AiRequestFinish) => void got.push([id, o.timings]) });
+  const [first, second] = withPrep([req(1), req(2)], 1_000, 151_000);
+  await first.finish({ status: "ok", timings: { call: 42 } });
+  await first.finish({ status: "error", error: "x" });
+  await second.finish({ status: "ok", timings: { call: 7 } });
+  assert.deepEqual(got, [[1, { call: 42, prep: 150_000 }], [1, { prep: 150_000 }], [2, { call: 7 }]]);
+  assert.equal(withPrep([req(3)], 5_000, 4_000).length, 1);
+  const [late] = withPrep([req(3)], 5_000, 4_000);
+  await late.finish({ status: "ok" });
+  assert.deepEqual(got.at(-1), [3, { prep: 0 }]);
 });

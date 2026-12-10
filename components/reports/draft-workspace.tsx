@@ -515,9 +515,10 @@ export function DraftWorkspace(
       )}
       {props.locked && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-warn-bg px-5 py-2 text-ui text-warn max-md:hidden">
-          <span>확정(또는 제출)한 보고서의 과제입니다 — 고치려면 「경평 초안」에서 확정 취소(또는 제출 취소)를 해 주세요.</span>
-          <Link href="/my/report" className={T.btnSm}>
-            경평 초안 열기
+          <span>확정(승인)·제출한 보고서의 과제라 누구도 고칠 수 없습니다 — 확정·제출을 취소하면(성과관리팀은 보고서 검토의 「승인 풀기」) 고칠 수 있습니다.</span>
+          {/* 부서는 경평 초안 허브, 성과관리팀·관리자는 이 보고서 검토(thread.submit — derive.ts threadOf) */}
+          <Link href={props.thread.submit?.href ?? "/my/report"} className={T.btnSm}>
+            {props.thread.submit?.href.startsWith("/reports/") ? "보고서 검토 열기" : "경평 초안 열기"}
           </Link>
         </div>
       )}

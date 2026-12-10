@@ -129,11 +129,11 @@ export async function runDraftBlockEdit(uid: string, raw: { blockIndex: number; 
   const t0 = Date.now();
   try {
     if (req.kind === "ask") {
-      const call = await callReportBlock({ kind: "ask", prompt, kb: p.kb, mg });
+      const call = await callReportBlock({ kind: "ask", prompt, kb: p.kb, mg, entryAt: p.entryAt });
       await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
       return { ok: true, kind: "ask", blockIndex: req.blockIndex, answer: cleanLine(call.output.answer, 4000) || "(답이 비었습니다)" };
     }
-    const call = await callReportBlock({ kind: "edit", prompt, kb: p.kb, mg });
+    const call = await callReportBlock({ kind: "edit", prompt, kb: p.kb, mg, entryAt: p.entryAt });
     await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
     // 인용·말풍선·우수사례·정의는 근거 원문에서 찾은 것만(초안 검증과 같은 근거), 모양을 바꿨으면 이 트랙·근거로 쓸 수 있는 모양만
     const hay = quoteHay(p);
@@ -173,11 +173,11 @@ async function runResultEdit(uid: string, d: NonNullable<Awaited<ReturnType<type
   const t0 = Date.now();
   try {
     if (req.kind === "ask") {
-      const call = await callReportBlock({ kind: "ask", prompt, kb: p.kb });
+      const call = await callReportBlock({ kind: "ask", prompt, kb: p.kb, entryAt: p.entryAt });
       await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
       return { ok: true, kind: "ask", blockIndex: RESULT_INDEX, answer: cleanLine(call.output.answer, 4000) || "(답이 비었습니다)" };
     }
-    const call = await callReportBlock({ kind: "result", prompt, kb: p.kb });
+    const call = await callReportBlock({ kind: "result", prompt, kb: p.kb, entryAt: p.entryAt });
     await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
     const before = resultBoxOf(d.spec);
     const v = verifyResultEdit(before, call.output, cleanLine);
@@ -250,7 +250,7 @@ export async function previewBlockShapes(uid: string, raw: { blockIndex: number;
   if (!ai.ok) return { ok: false, message: ai.message };
   const t0 = Date.now();
   try {
-    const call = await callReportBlock({ kind: "shapes", prompt, kb: p.kb, mg });
+    const call = await callReportBlock({ kind: "shapes", prompt, kb: p.kb, mg, entryAt: p.entryAt });
     await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
     const hay = quoteHay(p);
     const { options, dropped } = cleanShapeOptions(before, call.output, cleanLine, (q) => quoteFoundIn(hay, q), rules, req.want);
@@ -464,11 +464,11 @@ async function runUnitBlockEdit(unitId: string, raw: { blockIndex: number; kind:
   const t0 = Date.now();
   try {
     if (req.kind === "ask") {
-      const call = await callReportBlock({ kind: "ask", prompt, mg: true, sets });
+      const call = await callReportBlock({ kind: "ask", prompt, mg: true, sets, entryAt: p.entryAt });
       await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
       return { ok: true, kind: "ask", blockIndex: req.blockIndex, answer: cleanLine(call.output.answer, 4000) || "(답이 비었습니다)" };
     }
-    const call = await callReportBlock({ kind: "edit", prompt, mg: true, sets });
+    const call = await callReportBlock({ kind: "edit", prompt, mg: true, sets, entryAt: p.entryAt });
     await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
     const hay = quoteHay(p);
     const v = verifyBlockEdit(before, call.output.block, cleanLine, (q) => quoteFoundIn(hay, q), rules, { unit: true });
@@ -512,7 +512,7 @@ async function previewUnitBlockShapes(unitId: string, raw: { blockIndex: number;
   if (!ai.ok) return { ok: false, message: ai.message };
   const t0 = Date.now();
   try {
-    const call = await callReportBlock({ kind: "shapes", prompt, mg: true, sets });
+    const call = await callReportBlock({ kind: "shapes", prompt, mg: true, sets, entryAt: p.entryAt });
     await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
     const hay = quoteHay(p);
     const { options, dropped } = cleanShapeOptions(before, call.output, cleanLine, (q) => quoteFoundIn(hay, q), rules, req.want);

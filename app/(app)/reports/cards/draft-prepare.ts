@@ -25,6 +25,8 @@ import { type ReportFile, type SectionContext, type SiblingCard, type SiblingLay
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { type AiRequestStart, startAiRequest, startAiRequests } from "../../../../lib/ai/request-log.ts";
 import { type AiJobStart, launchAiJob, startAiJob } from "../../../../lib/ai/background.ts";
+import { withPrep } from "../../../../lib/ai/job-run.ts";
+import { OUTLINE_SIDE_COLS, outlineSideKey } from "../../../../lib/reports/draft-store.ts";
 import type { JobKind } from "../../../../lib/ai/jobs.ts";
 import { isMgmtCard } from "../../../../lib/cards/mgmt-card.ts";
 import { type MgDraftContext, mgCardAsOf, mgMarkers } from "../../../../lib/reports/mg-draft.ts";
@@ -59,7 +61,8 @@ export const MISSING_MATERIAL_MSG = "고른 자료 중 찾을 수 없는 것이 
 /** 「승인하고 집필」에서 사람이 자료를 새로 고르지 않았는데 구성안에 저장된 근거가 지워진 경우 — 지운 자료를 빼고 쓰면 구성안이 그 자료를 전제로 짜였을 수 있어 막고 다시 만들게 함 */
 export const OUTLINE_MATERIAL_GONE_MSG = "구성안을 만든 뒤 근거 자료가 지워졌거나 바뀌었습니다 — 구성안을 다시 만들어 주세요.";
 
-export const DRAFT_LOCKED_MSG = "확정(승인)·제출한 보고서의 과제입니다 — 고치려면 「경평 초안」에서 확정(또는 제출)을 취소해 주세요.";
+/** 제출·승인한 보고서의 과제 — 역할과 상관없이 쓰기 거절(2026-12-10 X-12). 부서는 「확정 취소」·「제출 취소」, 성과관리팀은 「승인 풀기」(메모) 뒤 고침 */
+export const DRAFT_LOCKED_MSG = "확정(승인)·제출한 보고서의 과제라 고칠 수 없습니다 — 「경평 초안」에서 확정·제출을 취소하면(성과관리팀은 「승인 풀기」) 고칠 수 있습니다.";
 
 export const refresh = (uid: string) => {
   revalidatePath(`/reports/cards/${uid}`);
@@ -111,6 +114,10 @@ export interface Prepared {
   splitSiblings: SplitSibling[];
   /** 시작할 때 읽은 초안 행의 updated_at(없던 행이면 null) — AI 결과를 저장할 때 그 사이 사람이 고쳤으면 덮지 않음(saveDraftRow) */
   base: string | null;
+  /** base와 같이 읽은 구성안 쪽 지문(lib/reports/draft-store.ts outlineSideKey) — 구성안만 쓰는 저장은 본문만 바뀌었으면 씀(saveOutlineSide, 2026-12-10 X-03) */
+  outlineBase: string;
+  /** 서버 액션 진입 시각(ms — 근거 모으기 전, 2026-12-10 X-01): 함수 시간 예산(고치기·보강 기한·API 호출 마감)의 기준점 */
+  entryAt: number;
   /**
    * 경영관리: 사람이 고른 주요사업 경평 초안·원장·붙임(lib/reports/mg-biz.ts — 2026-11-12). 없으면 null(주요사업 카드는 늘 null).
    * docs는 이 카드 첨부(files·picked)와 따로 둠 — 초안 근거 목록(spec.sources)에는 biz 항목(sources)만 적음
@@ -163,6 +170,7 @@ export async function prepareDraft(uid: string, sources?: DraftSources, opts: { 
   // 주체 열쇠가 지표(unit:<지표 id>)면 지표 갈래(app/(app)/evals/prepare-unit.ts — 같은 모양). 카드(uuid)는 아래 그대로
   const unitId = unitOf(uid);
   if (unitId) return prepareUnitDraft(unitId, sources, opts);
+  const entryAt = Date.now();
   const me = await requireUser("/reports/cards");
   const supabase = await createClient();
   const { data: card } = await supabase.from("cards").select("id, eval_unit_id, task_no, data, status, data_rev, team_id, edition, updated_at").eq("uid", uid).maybeSingle();
@@ -170,13 +178,15 @@ export async function prepareDraft(uid: string, sources?: DraftSources, opts: { 
   if (card.status !== "active") return { ok: false, message: "보관한 과제는 초안을 만들지 않습니다." };
   // readOnly(블록 질문 — 초안을 바꾸지 않음): 카드를 읽을 수 있으면(RLS — 주관 부서 등) 물을 수 있음
   if (!opts.readOnly && me.role === "dept_user" && card.team_id !== me.team?.id) return { ok: false, message: "자기 부서 과제만 초안을 만들 수 있습니다." };
-  if (!opts.readOnly && me.role === "dept_user" && (await reportLockedFor(supabase, card, Number(currentPeriod().slice(0, 4))))) return { ok: false, message: DRAFT_LOCKED_MSG };
+  // 제출·승인한 보고서의 과제는 누구도 못 씀(2026-12-10 X-12 — 판 되돌리기·보강 다시와 같은 서버 판정, DB 트리거는 부서만)
+  if (!opts.readOnly && (await reportLockedFor(supabase, card, Number(currentPeriod().slice(0, 4))))) return { ok: false, message: DRAFT_LOCKED_MSG };
 
 
   const year = Number(currentPeriod().slice(0, 4));
   // 시작할 때의 초안 행 버전(AI가 몇 분 쓰는 동안 사람이 고친 것을 덮지 않게 — 저장 때 이 값과 같아야 씀)
-  const { data: cur } = await supabase.from("card_report_drafts").select("updated_at").eq("card_id", card.id).eq("year", year).maybeSingle();
+  const { data: cur } = await supabase.from("card_report_drafts").select(`updated_at, ${OUTLINE_SIDE_COLS}`).eq("card_id", card.id).eq("year", year).maybeSingle();
   const base: string | null = cur?.updated_at ?? null;
+  const outlineBase = outlineSideKey(cur);
   const cardIds = [...new Set(sources?.card ?? [])];
   const reportIds = [...new Set(sources?.report ?? [])];
   // 첨부: 화면이 기본으로 전부 고르고 사람은 빼기만(참고자료 설계 1단계·D8 — 6건·20MB 한도 없앰). 이 카드의 전용 자료·이 카드가 속한 보고서의 추가자료만(다른 카드·보고서 id는 안 읽힘)
@@ -208,7 +218,7 @@ export async function prepareDraft(uid: string, sources?: DraftSources, opts: { 
   const skipped = [...cardText.failed, ...reportText.failed].map((f) => `「${f.name}」(${f.error})`);
 
   // 경영관리 카드: 대상사업·실행과제·목차·형제 짜임·주요사업 전년 절(rpt25-biz) 대신 지표의 전년 보고서 골격(rpt25-mg)으로 — 평가 근거·공통 지식 묶음은 같은 함수가 트랙으로 가름
-  if (isMgmtCard(card.data)) return prepareMgDraft({ me, supabase, card, year, picked, files, skipped, base }, bizIdsOf(sources?.biz));
+  if (isMgmtCard(card.data)) return prepareMgDraft({ me, supabase, card, year, picked, files, skipped, base, outlineBase, entryAt }, bizIdsOf(sources?.biz));
   const { data: sib } = await supabase.from("cards").select("id, task_no, tb:data->>targetBusiness, etn:data->>executionTaskNo, et:data->>executionTask").eq("eval_unit_id", card.eval_unit_id).eq("status", "active");
   const siblings: SiblingCard[] = (sib ?? []).map((c: { id: string; task_no: string; tb: string | null; etn: string | null; et: string | null }) => ({
     id: c.id,
@@ -257,7 +267,7 @@ export async function prepareDraft(uid: string, sources?: DraftSources, opts: { 
   const own = sectionHints(card.data, prior, files, lens, actuals, year).filter((h) => h.own);
   // 선별을 닮은 순으로 채웠거나 선별이 켜졌는데 통째로 넣었으면 그 표지(selectTag — 그 밖에는 빈 글이라 예전 mode 그대로)
   const mode = `${ctx.module}p${files.length ? `+${files.length}f` : ""}${prior.length ? `+${prior.length}prior` : ""}${lens.length ? `+${lens.length}lens` : ""}${selectTag(kb)}`;
-  return { ok: true, me, supabase, card, year, picked, files, skipped, ctx, prior, siblingsLayout, lens, actuals, known, quoteOnly, years: { past, current }, own, mode, kb, mg: null, mgSiblings: [], splitSiblings, base, biz: null };
+  return { ok: true, me, supabase, card, year, picked, files, skipped, ctx, prior, siblingsLayout, lens, actuals, known, quoteOnly, years: { past, current }, own, mode, kb, mg: null, mgSiblings: [], splitSiblings, base, outlineBase, entryAt, biz: null };
 }
 
 /**
@@ -265,7 +275,7 @@ export async function prepareDraft(uid: string, sources?: DraftSources, opts: { 
  * 숫자 근거 = 카드·첨부·실사 답변 + 그 지표 2025 보고서 전 장·핵심공통항목(KCA 자신의 수치 — loadMgNumberEvidence). 판면은 맞추지 않고 분량 목표(목차·쪽 배정 쪽수 — loadMgCardPages, 2026-10-12 D1)만 요청·경고에 쓰며,
  * 형제 짜임은 같은 지표 다른 카드의 구성안 절(loadMgSiblings — 주요사업의 형제 초안 짜임과 다름)
  */
-async function prepareMgDraft(x: Pick<Prepared, "me" | "supabase" | "card" | "year" | "picked" | "files" | "skipped" | "base">, bizIds: string[] = []): Promise<{ ok: true } & Prepared> {
+async function prepareMgDraft(x: Pick<Prepared, "me" | "supabase" | "card" | "year" | "picked" | "files" | "skipped" | "base" | "outlineBase" | "entryAt">, bizIds: string[] = []): Promise<{ ok: true } & Prepared> {
   const { supabase, card, files } = x;
   const data = card.data as { taskNo?: string };
   // 지표 문맥(편람 항목표·2025 골격·숫자 근거·평가 관점·형제 구성안·분량 목표)은 경평 보고서 지표(옮긴 카드는 옮긴 지표 — reportUnitOf, 2026-12-08).
@@ -339,8 +349,10 @@ export interface ReportJob {
  * 근거 모으기·권한·잠금은 부르는 쪽이 이미 함(prepareDraft)
  */
 export async function beginJob(p: Prepared, kind: JobKind, mode = p.mode, n?: number): Promise<({ ok: true } & ReportJob) | { ok: false; message: string }> {
-  const job = await startAiJob({ userId: p.me.id, cardId: p.card.id, kind, mode, n });
-  if (!job.ok) return job;
+  const started = await startAiJob({ userId: p.me.id, cardId: p.card.id, kind, mode, n });
+  if (!started.ok) return started;
+  // 작업 행 끝맺기에 준비 ms(timings.prep — 진입 → 작업 행 시작)
+  const job = { ...started, reqs: withPrep(started.reqs, p.entryAt) };
   return { ok: true, job, ai: job.reqs[0], p: { ...p, supabase: job.db as Prepared["supabase"] } };
 }
 

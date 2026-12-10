@@ -70,7 +70,7 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   const year = Number(currentPeriod().slice(0, 4));
   // 경영관리 카드만: 참고할 주요사업 경평 초안 후보(그 카드를 읽을 수 있는 사람에게만 DB 함수가 돌려줌 — 없거나 오류면 빈 목록이라 주요사업 화면·권한 없는 사람은 그대로) — 카드만 있으면 되므로 재료 조회와 겹침
   const bizP = timer.wrap("biz", mg ? loadBizRefs(supabase, card.id, year) : Promise.resolve([]));
-  const { draft, report, matRows, sibs, outlineSort, locked, priorSections, lens, inspectionLabel, signed, reportMats, comments, edits, described, spec, brokenSpec, stored, recount: recountP, imageFiles: imageP } = await loadReportCardData(supabase, card, { year, staff, staffView });
+  const { draft, report, matRows, sibs, outlineSort, locked, priorSections, lens, inspectionLabel, signed, reportMats, comments, edits, described, spec, brokenSpec, stored, recount: recountP, imageFiles: imageP } = await loadReportCardData(supabase, card, { year, staffView });
   timer.mark("data");
   const prior = priorChoices(card.data, priorSections);
   const { cardFiles, reportFiles } = sourceFilesOf({ matRows, signed, report, reportMats, described }, card.id);

@@ -98,6 +98,7 @@ export default async function UnitPartsPage({ params, searchParams }: PageProps<
         unit={unit}
         canWrite={r.canWrite}
         canConfirm={r.canConfirm}
+        aiEnabled={!process.env.VERCEL}
         parts={r.parts}
         html={unitPartsHtml(r.view, { marks: true })}
         css={REPORT_CSS + UNIT_PARTS_CSS}

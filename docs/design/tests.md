@@ -707,3 +707,15 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `lib/cards/report-href.test.ts`·`lib/auth/preview-url.test.ts`(덧붙임) | 부서 화면 보기의 카드 옆 창 「경평 초안」 링크가 team을 이음, 과제별 초안은 team 없이도 from이 부서 화면 보기 주소면 부서 화면 보기(서버 쓰기 거절) |
 | `lib/cards/path-label.test.ts` | 칸 번호 없는 행 경로가 「표 N행 NaN칸」으로 깨지지 않음 |
 | `app/(app)/materials/image-model.test.ts`(덧붙임)·`lib/cards/my-todo.test.ts`(바뀐 기대) | 확인 페이지 빈 상태 셋(아직 읽지 않음·읽지 못함·판독할 그림 없음)·확인 전 칩 판정, 「M개 반영 · K개 남음」 |
+
+## 오픈 점검 후속(2026-12-10, `.team/op/` — 시간 기준점·구성안 저장·승인 뒤 잠금·R5 운영 거절)이 더한 시험
+
+| 시험 | 막는 회귀 |
+|---|---|
+| `lib/ai/time-budget.test.ts` | Vercel에서 API 호출 마감이 서버 액션 진입 기준(진입 + 770초, 지난 호출은 안 부름)·자동 고치기 기한도 진입 기준(진입 700초 전이면 고치기 안 함), Vercel 밖·진입 시각 없음은 예전 그대로(가짜 SDK — 네트워크·벽시계 없음) |
+| `app/(app)/reports/cards/time-wiring.test.ts` | AI 작업 액션을 쓰는 화면(자동 탐색)의 `maxDuration` 800(예외 R5 parts — Vercel 거절 근거 단언), 보강 네 곳의 `t0: p.entryAt`·Vercel 기한, `firstMs` = 1차 집필 호출 시간, 집필 입력 `entryAt`, AI 구성안 저장·여러 안 고르기의 지문 비교, `beginJob`·`beginUnitJob`의 `withPrep` |
+| `lib/reports/draft-store.test.ts` `saveOutlineSide` | AI 구성안 저장: 본문만 바뀜 → 저장, 구성안 내용·상태·`outline_at`·승인 칸이 바뀜 → 충돌(사람 구성안을 덮지 않음), 행이 없던 때 23505, 지문은 jsonb 키 순서와 무관 |
+| `app/(app)/reports/cards/subject-seam.test.ts`(덧붙임) | 제출·승인 보고서의 과제: 성과관리팀·관리자도 쓰기 16개 거절(작업 시작 전)·블록 질문은 허용·작성 중은 허용, 화면 잠금 계산 / 주요사업 집필 1차 저장 버전을 최종 저장 base로 이어받기·1차 충돌이면 멈춤·1차 오류면 계속 / 작업 행 `timings.prep` |
+| `lib/ai/job-run.test.ts` `withPrep` | 준비 ms는 작업 첫 행에만, 오류 끝맺음에도 |
+| `lib/reports/unit-parts-ai-env.test.ts` | 운영(VERCEL)에서 R5 「AI로 문장 채우기」를 AI 호출 전에 거절, 화면은 서버 판정(`aiEnabled`)으로 단추를 숨김(정적 대조) |
+| `lib/evals/plan-callsites.test.ts` | 지표 구성안 호출부: `evAssemble` 블록 상한 ≥ 환산 쪽 `planBlockCap` · 절 다시 짜기가 `evPlanTrim`에 `prev`를 넘김 · 저장된 근거로 부르는 `prepareUnitDraft` 곳마다 「근거 삭제」 문구로 바꿔 알림 |

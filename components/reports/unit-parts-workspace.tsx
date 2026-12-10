@@ -49,12 +49,14 @@ function filledAiCells(spec: UnitPartView["spec"]): number {
  * 왼쪽 = 미리보기 종이(장 순서 — 서버가 unitPartsHtml로 그림, 저장하면 서버가 다시 그려 보냄), 오른쪽 = 부분 탭(표지 · 지적 · 전년 대비 · 성과분석).
  * 입력은 부분마다 「고친 칸」 표(EditMap)에 쌓였다가 「저장」에서 버전 조건으로 서버 액션 saveUnitPartEdits에 보냄(60칸씩).
  * 「재료로 다시 채우기」는 코드 칸만(쓴 글은 남음), 「확정」은 성과관리팀 이상.
- * 「AI로 문장 채우기」(R5c, 성과관리팀 이상): 모든 부분 또는 지금 부분의 빈 ai 칸만(덮어쓰기는 화면 안 확인 뒤), 도는 동안 진행 줄(AiProgress — 경과 시간·보통 걸리는 시간만), 끝나면 없는 숫자·알림.
+ * 「AI로 문장 채우기」(R5c, 성과관리팀 이상 · 운영 Vercel에서는 숨김 — 로컬 CLI로만): 모든 부분 또는 지금 부분의 빈 ai 칸만(덮어쓰기는 화면 안 확인 뒤), 도는 동안 진행 줄(AiProgress — 경과 시간·보통 걸리는 시간만), 끝나면 없는 숫자·알림.
  */
 export function UnitPartsWorkspace(props: {
   unit: string;
   canWrite: boolean;
   canConfirm: boolean;
+  /** 「AI로 문장 채우기」를 보일지(서버 판정 — 운영 Vercel은 false, 로컬 CLI로만) */
+  aiEnabled: boolean;
   parts: UnitPartView[];
   /** 미리보기 종이 HTML과 그 CSS(REPORT_CSS + UNIT_PARTS_CSS) */
   html: string;
@@ -230,7 +232,7 @@ export function UnitPartsWorkspace(props: {
   };
   const aiDirty = aiAsk ? aiKeys(aiAsk.all).reduce((n, k) => n + dirtyOf(k), 0) : 0;
   const aiFilled = aiAsk ? aiKeys(aiAsk.all).reduce((n, k) => n + filledAiCells(partOf(k)!.spec), 0) : 0;
-  const canAi = editable && props.canConfirm && parts.some((p) => AI_PARTS.includes(p.part));
+  const canAi = props.aiEnabled && editable && props.canConfirm && parts.some((p) => AI_PARTS.includes(p.part));
 
   const askDirty = ask ? ask.reduce((n, k) => n + dirtyOf(k), 0) : 0;
   const status = current ? (current.saved ? (current.status === "confirmed" ? "확정" : "초안") : "저장 전") : "";

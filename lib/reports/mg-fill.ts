@@ -797,7 +797,7 @@ export interface MgFillDeps {
   prompts: PromptSet;
   /** 블록 하나 AI 호출(서버: 호출 기록 + lib/ai/run.ts callReportBlock edit·경영관리, 연기 시험: callReportBlock만). 던지면 그 블록만 실패. prompt.cached는 보강 한 번 동안 바이트까지 같음(캐시 구간) */
   call: (prompt: BlockPrompt, target: FillTarget) => Promise<FillCall>;
-  /** 집필 호출을 시작한 시각(ms) — 기한 셈의 기준(주요사업 자동 고치기와 같음) */
+  /** 기한 셈의 기준 시각(ms) — 서버는 서버 액션 진입(Prepared.entryAt — 준비·1차 집필까지 함수 시간에 셈, 2026-12-10 X-01), 연기 시험은 집필 호출 시작. 로컬 상한(보강 시작 + MG_FILL.maxSec)은 이 값과 무관 */
   t0: number;
   /** 1차(집필) 호출 ms — 첫 보강 블록의 시간 어림(그 뒤는 직전 블록 호출 ms) */
   firstMs: number;

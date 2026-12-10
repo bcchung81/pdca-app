@@ -40,7 +40,7 @@ const fillCall =
     if (!ai.ok) return { ok: false, stop: true, message: ai.message };
     const t0 = Date.now();
     try {
-      const call = await callReportBlock({ kind: "edit", prompt, kb: p.kb, mg: true });
+      const call = await callReportBlock({ kind: "edit", prompt, kb: p.kb, mg: true, entryAt: p.entryAt });
       await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
       return { ok: true, output: call.output, usage: call.usage, model: modelLabel(call) };
     } catch (e) {
@@ -66,7 +66,7 @@ async function writeMgDraftWork(p: Prepared & { mg: MgDraftContext }, r: ReportJ
   const ai = r.ai;
   const t0 = Date.now();
   try {
-    const call = await callReportDraftMg({ card: card.data, ctx: p.mg, year, files: mgAiFiles(p), lens, actuals, kb: p.kb, plan, revise });
+    const call = await callReportDraftMg({ card: card.data, ctx: p.mg, year, files: mgAiFiles(p), lens, actuals, kb: p.kb, plan, revise, entryAt: p.entryAt });
     const firstMs = Date.now() - t0;
     // 토큰은 검증 전에 기록(검증이 예외를 던져도 쓴 토큰이 남음)
     await ai.finish({ status: "ok", model: call.provider === "cli" ? `cli/${call.model}` : call.model, usage: call.usage, timings: { call: firstMs } });
@@ -101,7 +101,8 @@ async function writeMgDraftWork(p: Prepared & { mg: MgDraftContext }, r: ReportJ
       row,
       p.base,
       async () => {
-        const run = await runMgFill(spec, fillIn, { prompts: reportBlockPromptsMg().prompts, call: fillCall(p), t0, firstMs, deadlineMs: fixDeadlineMs() });
+        // 기한은 서버 액션 진입부터(t0 = p.entryAt — 준비·1차 집필 시간까지 함수 800초 안, X-01). 첫 블록 어림(firstMs)은 1차 집필 호출 시간 그대로
+        const run = await runMgFill(spec, fillIn, { prompts: reportBlockPromptsMg().prompts, call: fillCall(p), t0: p.entryAt, firstMs, deadlineMs: fixDeadlineMs() });
         if (!run) return null;
         const patch = mgFillPatch({ spec, warnings }, run, fillIn);
         return { patch: { spec: patch.spec, warnings: patch.warnings, unknown_numbers: patch.unknownNumbers }, value: run };
@@ -181,7 +182,8 @@ async function writeDraftWork(r: ReportJob, plan?: Composition, revise?: PlanRev
   let conflict: string | null = null;
   try {
     const { call, check: v, passes, usage, trace } = await callReportSectionFitted(
-      { card: card.data, ctx, year, files, prior, siblings: siblingsLayout, lens, actuals, plan, revise: plan ? revise : undefined, kb: p.kb },
+      // entryAt: 자동 고치기 기한·API 호출 마감을 서버 액션 진입부터 셈(X-01)
+      { card: card.data, ctx, year, files, prior, siblings: siblingsLayout, lens, actuals, plan, revise: plan ? revise : undefined, kb: p.kb, entryAt: p.entryAt },
       // 승인된 구성안의 배치(전폭·단 띠·가로 반씩)는 AI가 아니라 구성안이 정함 — 판면 어림 전에 입힘
       // 갈래 칩도 승인된 구성안에서 코드가 옮김(spec.sub.chip — 판면 어림이 칩을 붙인 제목으로 셈)
       (out) => verifySection(out, card.data, plan?.split?.chip ? { ...ctx, chip: plan.split.chip } : ctx, known, siblingsLayout, quoteOnly, year, own, plan ? (blocks) => applyPlanLayout(plan, blocks) : undefined, years, actuals.today),
@@ -234,7 +236,7 @@ const unitFillCall =
     if (!ai.ok) return { ok: false, stop: true, message: ai.message };
     const t0 = Date.now();
     try {
-      const call = await callReportBlock({ kind: "edit", prompt, mg: true, sets: p.unit.engine.sets });
+      const call = await callReportBlock({ kind: "edit", prompt, mg: true, sets: p.unit.engine.sets, entryAt: p.entryAt });
       await ai.finish({ status: "ok", model: modelLabel(call), usage: call.usage, timings: { call: Date.now() - t0 } });
       return { ok: true, output: call.output, usage: call.usage, model: modelLabel(call) };
     } catch (e) {
@@ -258,7 +260,7 @@ async function writeUnitDraftWork(r: UnitJob, plan: Composition & { mg: NonNulla
   const ai = r.ai;
   const t0 = Date.now();
   try {
-    const call = await callReportDraftMg({ card: card.data, ctx: p.mg, year, files, lens, actuals, plan, revise, engine: p.unit.engineDraft });
+    const call = await callReportDraftMg({ card: card.data, ctx: p.mg, year, files, lens, actuals, plan, revise, engine: p.unit.engineDraft, entryAt: p.entryAt });
     const firstMs = Date.now() - t0;
     await ai.finish({ status: "ok", model: call.provider === "cli" ? `cli/${call.model}` : call.model, usage: call.usage, timings: { call: firstMs } });
     const v = verifyMgDraft(call.output, card.data, plan, p.mg, known, quoteOnly, year, actuals.today);
@@ -288,7 +290,7 @@ async function writeUnitDraftWork(r: UnitJob, plan: Composition & { mg: NonNulla
       p.base,
       async () => {
         // 지표 작성 지침을 블록 요청 맨 앞에(2026-11-25 — 보강도 지표 지침을 따름). 경영관리 보강(writeMgDraftWork)은 lead 없이 그대로
-        const run = await runMgFill(spec, fillIn, { prompts: p.unit.engine.sets.block.prompts, call: unitFillCall(p), t0, firstMs, deadlineMs: fixDeadlineMs(), lead: p.unit.fillLead });
+        const run = await runMgFill(spec, fillIn, { prompts: p.unit.engine.sets.block.prompts, call: unitFillCall(p), t0: p.entryAt, firstMs, deadlineMs: fixDeadlineMs(), lead: p.unit.fillLead });
         if (!run) return null;
         const patch = mgFillPatch({ spec, warnings }, run, fillIn);
         return { patch: { spec: patch.spec, warnings: [...patch.warnings.filter((w) => !extra.includes(w)), ...unitWarnings(patch.spec, p)], unknown_numbers: patch.unknownNumbers }, value: run };
@@ -354,7 +356,7 @@ async function fillMgAgainWork(r: ReportJob, d: FillAgainDraft): Promise<ReportD
   const t0 = Date.now();
   try {
     const fillIn: MgFillInput = { card: p.card.data, known: p.known, quoteOnly: p.quoteOnly, year: p.year, today: p.actuals.today, ...againFixed(d), refs: relevantRefs(p.kb), ...(p.promptKnown ? { promptKnown: p.promptKnown } : {}) };
-    const run = await runMgFill(d.spec, fillIn, { prompts: reportBlockPromptsMg().prompts, call: fillCall(p), t0, firstMs: FILL_AGAIN_FIRST_MS, deadlineMs: fixDeadlineMs() });
+    const run = await runMgFill(d.spec, fillIn, { prompts: reportBlockPromptsMg().prompts, call: fillCall(p), t0: p.entryAt, firstMs: FILL_AGAIN_FIRST_MS, deadlineMs: fixDeadlineMs() });
     return await finishFillAgain(ai, t0, run, async (got) => {
       const patch = mgFillPatch({ spec: d.spec, warnings: withoutFillWarnings(d.warnings) }, got, fillIn);
       const saved = await saveDraftRow(p.supabase, { cardId: p.card.id, year: p.year }, { spec: patch.spec, warnings: patch.warnings, unknown_numbers: patch.unknownNumbers }, d.version);
@@ -379,7 +381,7 @@ async function fillUnitAgainWork(r: UnitJob, d: FillAgainDraft): Promise<ReportD
   const t0 = Date.now();
   try {
     const fillIn: MgFillInput = { card: p.card.data, known: p.known, quoteOnly: p.quoteOnly, year: p.year, today: p.actuals.today, ...againFixed(d), refs: [], volume: evFillVolume(evItemPages(p.unit.view), p.unit.view.pagesBasis), ...(p.unit.min ? { rounds: p.unit.min.fillRounds } : {}), subject: "unit" };
-    const run = await runMgFill(d.spec, fillIn, { prompts: p.unit.engine.sets.block.prompts, call: unitFillCall(p), t0, firstMs: FILL_AGAIN_FIRST_MS, deadlineMs: fixDeadlineMs(), lead: p.unit.fillLead });
+    const run = await runMgFill(d.spec, fillIn, { prompts: p.unit.engine.sets.block.prompts, call: unitFillCall(p), t0: p.entryAt, firstMs: FILL_AGAIN_FIRST_MS, deadlineMs: fixDeadlineMs(), lead: p.unit.fillLead });
     return await finishFillAgain(ai, t0, run, async (got) => {
       const extra = new Set(unitWarnings(d.spec, p));
       const patch = mgFillPatch({ spec: d.spec, warnings: withoutFillWarnings(d.warnings) }, got, fillIn);

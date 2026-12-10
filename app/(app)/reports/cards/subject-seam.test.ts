@@ -20,8 +20,12 @@ const STUBS: Record<string, string> = {
 const me = async () => globalThis.__seam.me;
 export const getCurrentUser = me; export const requireUser = me; export const requireRole = me; export const requireAtLeast = me;`,
   "lib/supabase/server.ts": "export async function createClient() { globalThis.__seam.clients += 1; return globalThis.__seam.db; }",
-  // AI 작업 시작은 인자만 기록하고 시작하지 않음(작업 클라이언트·after는 요청 밖에서 못 씀)
-  "lib/ai/background.ts": "export async function startAiJob(o) { (globalThis.__seam.jobs ??= []).push(o); return { ok: false, message: '시험: 작업을 시작하지 않음' }; } export function launchAiJob() {}",
+  // AI 작업 시작은 인자만 기록하고 시작하지 않음(작업 클라이언트·after는 요청 밖에서 못 씀) — startJob을 주면 그 답으로 시작하고 작업(work)은 시험이 직접 돌림
+  "lib/ai/background.ts":
+    "export async function startAiJob(o) { (globalThis.__seam.jobs ??= []).push(o); return globalThis.__seam.startJob ? globalThis.__seam.startJob(o) : { ok: false, message: '시험: 작업을 시작하지 않음' }; } export function launchAiJob(s, work) { globalThis.__seam.work = work; }",
+  // 주요사업 집필 AI(callReportSectionFitted)만 시험이 주면 갈아 끼움(나머지는 진짜 — ?real로 진짜 모듈을 불러옴)
+  "lib/ai/run.ts": `export * from "${abs("lib/ai/run.ts")}?real"; import { callReportSectionFitted as real } from "${abs("lib/ai/run.ts")}?real";
+export function callReportSectionFitted(...a) { return globalThis.__seam.fitted ? globalThis.__seam.fitted(...a) : real(...a); }`,
   "lib/auth/preview.ts": `export { PREVIEW_WRITE_MSG } from "${abs("lib/auth/preview-url.ts")}";
 export async function previewWriteBlocked() { return globalThis.__seam.preview === true; }`,
 };
@@ -58,7 +62,7 @@ const { loadDraftKnown, loadUnitRecountInputs } = await import("../../../../lib/
 const { evBuild } = await import("../../../../lib/evals/known.ts");
 
 type Row = Record<string, unknown>;
-type Seam = { me: unknown; db: unknown; preview?: boolean; clients: number; jobs?: Array<Record<string, unknown>> };
+type Seam = { me: unknown; db: unknown; preview?: boolean; clients: number; jobs?: Array<Record<string, unknown>>; startJob?: (o: Record<string, unknown>) => unknown; work?: () => Promise<{ ok: boolean; message: string }>; fitted?: (...a: never[]) => unknown };
 const g = globalThis as unknown as { __seam: Seam };
 
 /** 표마다 행을 두고 eq·in·is·neq로 거르는 가짜 클라이언트 — 다른 고르기(select·order·not·gte·like…)는 부른 기록만 남기고 그대로 이음 */
@@ -529,4 +533,167 @@ test("분량 보강 다시(fillReportDraftAgain, 2026-12-07): 지표 — 부서 
   // 앞의 assert.equal(…, undefined)가 좁힌 형을 풀어 다시 읽음
   const cardJob = (g.__seam as Seam).jobs?.[0] as Row | undefined;
   assert.deepEqual({ cardId: cardJob?.cardId, kind: cardJob?.kind, mode: cardJob?.mode }, { cardId: "card-m1", kind: "fill", mode: "fill+again+1f" });
+});
+
+// ── 제출·승인 보고서의 과제별 초안: 역할과 상관없이 쓰기 거절(2026-12-10 X-12) ─────────────────────────────
+
+const V = "2026-11-22T00:00:00Z";
+const BIZ_V3 = { ...UNIT_SPEC, card: { id: "card-b1", taskNo: "1-가", title: "더미 주요사업 과제" }, sources: [{ kind: "card", id: "m-b1", name: "더미 실적.pdf" }], ev: undefined, mg: undefined };
+const MG_V3 = { ...UNIT_SPEC, card: { id: "card-m1", taskNo: "3-1", title: "더미 경영관리 과제" }, sources: [{ kind: "card", id: "m-m1", name: "더미 간담회.pdf" }], ev: undefined };
+const lockTables = (status: string): Record<string, Row[]> => ({
+  ...CARD_TABLES(),
+  reports: [
+    { id: 11, eval_unit_id: "BZ-1", team_id: 7, year: 2026, status },
+    { id: 12, eval_unit_id: "MG-3", team_id: 8, year: 2026, status },
+  ],
+  card_report_drafts: [
+    { card_id: "card-b1", year: 2026, spec: BIZ_V3, warnings: [], outline: { version: 1, blocks: [], materials: [] }, outline_status: "draft", updated_at: V },
+    { card_id: "card-m1", year: 2026, spec: MG_V3, warnings: [], outline: { version: 1, blocks: [], materials: [], mg: { axis: "", parts: [UNIT_PART] } }, outline_status: "approved", updated_at: V },
+  ],
+});
+/** 과제별 초안 쓰기 액션 전부(작업 시작·AI·저장 — 판 되돌리기는 version-actions.ts가 이미 누구나 잠금) */
+const WRITES: Array<[string, () => Promise<{ ok: boolean; message?: string }>]> = [
+  ["바로 만들기", () => actions.runReportSectionDraft(BIZ_UID, { card: ["m-b1"], report: [] })],
+  ["구성안 만들기(주요사업)", () => outlineActions.runReportOutline(BIZ_UID, { card: ["m-b1"], report: [] })],
+  ["구성안 만들기(경영관리)", () => outlineActions.runReportOutline(MG_UID, { card: ["m-m1"], report: [] })],
+  ["절 다시 짜기", () => outlineActions.regenerateMgPart(MG_UID, UNIT_PART.key, { story: "" } as never, "더 짧게")],
+  ["여러 안(주요사업)", () => outlineActions.runOutlineAlternatives(BIZ_UID, { alts: [{ story: "단계 전개형" }, { story: "로드맵형" }] as never, sources: { card: ["m-b1"], report: [] } })],
+  ["여러 안(경영관리 절)", () => outlineActions.runOutlineAlternatives(MG_UID, { alts: [{ story: "전략수립형" }, { story: "문제·해결형" }] as never, part: UNIT_PART.key })],
+  ["여러 안 고르기(경영관리 절)", () => outlineActions.adoptOutlineAlternative(MG_UID, { out: {}, frame: { story: "" } as never, part: UNIT_PART.key, version: V })],
+  ["구성안 고치기", () => outlineActions.saveReportOutline(BIZ_UID, { fit: true })],
+  ["승인하고 집필", () => outlineActions.approveReportOutline(BIZ_UID)],
+  ["블록 고치기", () => editActions.runDraftBlockEdit(BIZ_UID, { blockIndex: 0, kind: "edit", request: "줄여 주세요", quote: "", version: V })],
+  ["모양 바꾸기 안", () => editActions.previewBlockShapes(BIZ_UID, { blockIndex: 0, version: V })],
+  ["모양 적용", () => editActions.applyBlockShape(BIZ_UID, { blockIndex: 0, out: { kind: "bullets" } as never, version: V })],
+  ["직접 고침", () => editActions.saveDraftTexts(BIZ_UID, { edits: [{ path: "blocks.0.items.0", text: "고친 글" }], version: V })],
+  ["블록 고치기 되돌리기", () => editActions.undoDraftBlockEdit(BIZ_UID, 1, V)],
+  ["BP 표시", () => actions.setReportSectionBp(BIZ_UID, true)],
+  ["분량 보강 다시", () => actions.fillReportDraftAgain(MG_UID)],
+];
+
+test("X-12: 제출·승인한 보고서의 과제는 성과관리팀·관리자도 쓰기 전부 거절(AI 작업·호출 기록 전) — 작성 중이면 잠금에 안 걸림, 블록 질문(읽기)은 잠금에 안 걸림", async () => {
+  for (const me of [PMO, ME]) {
+    for (const status of ["submitted", "approved"]) {
+      for (const [name, run] of WRITES) {
+        const f = fakeDb(lockTables(status), { start_ai_request: () => null });
+        g.__seam = { me, db: f.db, clients: 0 };
+        const r = await run();
+        assert.deepEqual({ ok: r.ok, message: r.message }, { ok: false, message: prep.DRAFT_LOCKED_MSG }, `${me.role} · ${status} · ${name}`);
+        assert.equal(g.__seam.jobs, undefined, `${name}: 작업을 시작하지 않음`);
+        assert.ok(!f.log.includes("rpc start_ai_request"), `${name}: 호출 기록을 열지 않음`);
+      }
+      // 블록 질문(readOnly — 초안을 바꾸지 않음)은 잠금에 안 걸리고 호출 기록까지 감
+      const f = fakeDb(lockTables(status), { start_ai_request: () => null });
+      g.__seam = { me, db: f.db, clients: 0 };
+      const ask = await editActions.runDraftBlockEdit(BIZ_UID, { blockIndex: 0, kind: "ask", request: "근거는?", quote: "", version: V });
+      assert.notEqual(ask.ok === false && ask.message, prep.DRAFT_LOCKED_MSG, `${me.role} · ${status} · 블록 질문`);
+      assert.ok(f.log.includes("rpc start_ai_request"), "블록 질문은 AI 호출 기록까지 감");
+    }
+  }
+  // 대조군: 작성 중(drafting)·보고서 없음이면 같은 액션이 잠금 문구로 거절되지 않음
+  for (const status of ["drafting", "preparing"]) {
+    for (const [name, run] of WRITES) {
+      const f = fakeDb(lockTables(status), { start_ai_request: () => null });
+      g.__seam = { me: PMO, db: f.db, clients: 0 };
+      const r = await run();
+      assert.notEqual(r.message, prep.DRAFT_LOCKED_MSG, `${status} · ${name}`);
+    }
+  }
+});
+
+test("X-12 화면: 과제별 초안 화면 재료(loadReportCardData)는 성과관리팀 보기에서도 잠금을 계산(쓰기 도구를 막는 canWrite의 재료)", async () => {
+  const f = fakeDb(lockTables("approved"));
+  // 자료 서명 주소(저장소)는 이 시험과 무관 — 빈 답
+  const db = { ...f.db, storage: { from: () => ({ createSignedUrls: async () => ({ data: [] }) }) } };
+  g.__seam = { me: PMO, db, clients: 0 };
+  // staff: 고치기 전 서명(staff면 잠금을 안 셈)으로 불러도 성과관리팀 잠금이 나와야 함 — 지금 서명에는 없는 칸이라 형을 풀어 넘김
+  const d = await cardLoad.loadReportCardData(db as never, BIZ_CARD as never, { year: 2026, staffView: true, staff: true } as never);
+  assert.equal(d.locked, true);
+});
+
+// ── 주요사업 집필 저장 순서(OP1-01)·시간 기준점(X-01) — writeDraftWork를 가짜 집필 AI·작업 클라이언트로 끝까지 돌림 ──────────────
+
+/** 작업 클라이언트(after 안 저장 — 사용자 권한): update·insert·eq·select를 기록하고 policy(몇 번째 쓰기, 쓰기)로 답함 */
+function jobDbOf(policy: (n: number, w: { table: string; op: string; row: Row; conds: Row }) => { data: unknown; error: unknown }) {
+  const writes: Array<{ table: string; op: string; row: Row; conds: Row }> = [];
+  const rpcs: Array<[string, Row]> = [];
+  const db = {
+    from(table: string) {
+      const w = { table, op: "", row: {} as Row, conds: {} as Row };
+      const b = {
+        update: (row: Row) => ((w.op = "update"), (w.row = row), b),
+        insert: (row: Row) => ((w.op = "insert"), (w.row = row), b),
+        eq: (k: string, v: unknown) => ((w.conds[k] = v), b),
+        setHeader: () => b,
+        select: async () => (writes.push(w), policy(writes.length, w)),
+      };
+      return b;
+    },
+    async rpc(fn: string, args: Row) {
+      rpcs.push([fn, args]);
+      return { data: true, error: null };
+    },
+  };
+  return { db, writes, rpcs };
+}
+const START_V = "2026-11-01T00:00:00Z";
+const CHECK = { spec: { ...BIZ_V3, blocks: [] }, warnings: [], unknownNumbers: [], yearIssues: [], composeIssues: [], proseIssues: [], titleIssues: [], droppedShapes: [] };
+const CALL = { output: {}, model: "fake", provider: "api", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 }, promptVersion: "report-draft@00000000" };
+
+/** 바로 만들기 시작 → (준비 150초 지남) → 작업 본문을 돌림. fitted = 가짜 집필(1차 저장 onFirst를 부르고 고치기 한 번 한 셈) */
+async function runBizDraft(policy: Parameters<typeof jobDbOf>[0]) {
+  const job = jobDbOf(policy);
+  const finishes: Array<Record<string, unknown>> = [];
+  const inputs: Array<Record<string, unknown>> = [];
+  const { db } = fakeDb(CARD_TABLES());
+  const entryAt = Date.now();
+  g.__seam = {
+    me: ME,
+    db,
+    clients: 0,
+    startJob: (o) => {
+      mock.timers.tick(150_000);
+      return { ok: true, db: job.db, reqs: [{ ok: true, id: 41, finish: async (x: Record<string, unknown>) => void finishes.push(x) }], requestId: 41, kind: o.kind, userId: o.userId, cardId: o.cardId };
+    },
+    fitted: (async (input: Record<string, unknown>, _verify: unknown, opts: { onFirst: (f: unknown) => Promise<boolean> }) => {
+      inputs.push(input);
+      const go = await opts.onFirst({ call: CALL, check: CHECK });
+      return { call: CALL, check: CHECK, passes: go ? 1 : 0, usage: CALL.usage, trace: { drafts: [], chose: 0, firstMs: 10, ...(go ? { fixMs: 5 } : { skipped: "stopped" }) } };
+    }) as never,
+  };
+  const started = await actions.runReportSectionDraft(BIZ_UID, { card: ["m-b1"], report: [] });
+  assert.deepEqual(started, { ok: true, message: "초안을 쓰기 시작했습니다 — 다른 화면으로 가도 서버에서 끝까지 씁니다.", requestId: 41 });
+  const out = await g.__seam.work!();
+  g.__seam.fitted = undefined;
+  g.__seam.startJob = undefined;
+  return { out, ...job, finishes, inputs, entryAt };
+}
+
+test("OP1-01: 1차 저장이 성공하면 최종 저장은 그 버전(1차 저장이 돌려준 updated_at)을 조건으로 — 1차 저장 뒤에만 first_saved", async () => {
+  const r = await runBizDraft((n, w) => (n === 1 ? { data: [{ updated_at: "v1" }], error: null } : w.conds.updated_at === "v1" ? { data: [{ updated_at: "v2" }], error: null } : { data: [], error: null }));
+  assert.equal(r.out.ok, true, r.out.message);
+  assert.deepEqual(r.writes.map((w) => [w.op, w.conds.updated_at]), [["update", START_V], ["update", "v1"]], "최종 저장 base = 1차 저장 버전");
+  assert.deepEqual(r.rpcs.map(([fn, a]) => [fn, a.p_phase]), [["mark_ai_request_phase", "first_saved"]]);
+});
+
+test("OP1-01: 1차 저장이 충돌이면 고치기를 멈추고 최종 저장 없이 충돌 글, first_saved 없음 · 충돌 아닌 1차 오류면 고치기를 이어 가고 시작 버전으로 최종 저장", async () => {
+  const { DRAFT_CONFLICT_MSG } = await import("../../../../lib/reports/draft-store.ts");
+  const c = await runBizDraft(() => ({ data: [], error: null }));
+  assert.deepEqual(c.out, { ok: false, message: DRAFT_CONFLICT_MSG });
+  assert.equal(c.writes.length, 1);
+  assert.deepEqual(c.rpcs, []);
+  const e = await runBizDraft((n) => (n === 1 ? { data: null, error: { code: "42501", message: "시험: 권한" } } : { data: [{ updated_at: "v9" }], error: null }));
+  assert.equal(e.out.ok, true, e.out.message);
+  assert.deepEqual(e.writes.map((w) => w.conds.updated_at), [START_V, START_V]);
+  assert.deepEqual(e.rpcs, []);
+});
+
+test("X-01: 작업 행 끝맺기 timings에 준비 ms(prep — 진입 → 작업 행 시작)가 있고 call은 그대로(집필 시간), 집필 AI 입력의 entryAt = 진입 시각", async () => {
+  const r = await runBizDraft((n) => ({ data: [{ updated_at: `v${n}` }], error: null }));
+  assert.equal(r.finishes.length, 1);
+  const timings = r.finishes[0].timings as Record<string, number>;
+  assert.equal(timings.prep, 150_000, "준비 150초");
+  assert.equal(typeof timings.call, "number");
+  assert.ok(timings.call < 150_000, "call은 집필 호출 시간 — 준비 시간을 안 더함");
+  assert.equal(r.inputs[0].entryAt, r.entryAt);
 });

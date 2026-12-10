@@ -11,6 +11,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { loadMaterialTexts } from "../../../lib/ai/attachments.ts";
 import { type AiJobStart, launchAiJob, startAiJob } from "../../../lib/ai/background.ts";
+import { withPrep } from "../../../lib/ai/job-run.ts";
 import type { JobKind } from "../../../lib/ai/jobs.ts";
 import { MATERIAL_COLS, type MaterialRow, PARSER_VERSION, withImageChecks } from "../../../lib/ai/material-text.ts";
 import { RECORDED_MODEL_MS, matchRecordedModel } from "../../../lib/ai/recorded-model.ts";
@@ -42,7 +43,7 @@ import type { ResultBox } from "../../../lib/reports/block-edit.ts";
 import { type Composition, readComposition } from "../../../lib/reports/composition.ts";
 import { type EvDraftMeta, evSourceIds } from "../../../lib/reports/draft-recount.ts";
 import { type DraftPick, missingSources } from "../../../lib/reports/draft-sources.ts";
-import { type DraftSaveResult, saveUnitDraftRow } from "../../../lib/reports/draft-store.ts";
+import { type DraftSaveResult, OUTLINE_SIDE_COLS, outlineSideKey, saveUnitDraftRow } from "../../../lib/reports/draft-store.ts";
 import { DRAFT_SAVE_HEADER, type DraftSaveKind } from "../../../lib/reports/draft-versions.ts";
 import { LENS_LABEL } from "../../../lib/reports/lens.ts";
 import type { MgDraftContext } from "../../../lib/reports/mg-draft.ts";
@@ -181,6 +182,8 @@ async function confirmedOf(supabase: SupabaseClient, matches: EvalMatchRow[]): P
  * lenient(직접 고침·되돌리기)는 못 찾은 자료를 빼고, loose(저장된 근거)에 든 id는 지웠으면 뺌(draft-sources.ts missingSources). readOnly(블록 질문)는 읽기 판정·확정 중에도 됨
  */
 export async function prepareUnitDraft(unitId: string, sources?: DraftSources, opts: { lenient?: boolean; readOnly?: boolean; loose?: DraftSources } = {}): Promise<({ ok: true } & UnitPrepared) | { ok: false; message: string }> {
+  // 서버 액션 진입 시각(함수 시간 예산의 기준점 — prepareDraft와 같음, X-01)
+  const entryAt = Date.now();
   const gate = await unitGate(unitId, !opts.readOnly);
   if (!gate.ok) return gate;
   const { me, evalKind } = gate;
@@ -190,7 +193,7 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
     supabase.from("eval_unit_settings").select(UNIT_COLS).eq("eval_unit_id", unitId).eq("year", year).maybeSingle(),
     supabase.from("eval_kind_settings").select(KIND_COLS).eq("kind", evalKind).eq("year", year).maybeSingle(),
     supabase.from("eval_unit_cards").select("card_id, eval_no, status").eq("eval_unit_id", unitId).eq("year", year),
-    supabase.from("eval_unit_drafts").select("updated_at, confirmed_at").eq("eval_unit_id", unitId).eq("year", year).maybeSingle(),
+    supabase.from("eval_unit_drafts").select(`updated_at, confirmed_at, ${OUTLINE_SIDE_COLS}`).eq("eval_unit_id", unitId).eq("year", year).maybeSingle(),
     loadEvSiblings(supabase, evalKind, year),
   ]);
   const row = unitRow as UnitRow | null;
@@ -257,6 +260,8 @@ export async function prepareUnitDraft(unitId: string, sources?: DraftSources, o
     mgSiblings: [],
     splitSiblings: [],
     base,
+    outlineBase: outlineSideKey(cur),
+    entryAt,
     biz: null,
     unit: {
       id: unitId,
@@ -329,8 +334,10 @@ export interface UnitJob {
 
 /** 지표 경평 초안 AI 작업 시작(같은 지표·같은 묶음 작업 중복 막기 → 1분 5회·동시 2건 → running 행 — lib/ai/background.ts startAiJob unitId). n = 여러 안 수 */
 export async function beginUnitJob(p: UnitPrepared, kind: JobKind, mode = p.mode, n?: number): Promise<({ ok: true } & UnitJob) | { ok: false; message: string }> {
-  const job = await startAiJob({ userId: p.me.id, unitId: p.unit.id, kind, mode, n });
-  if (!job.ok) return job;
+  const started = await startAiJob({ userId: p.me.id, unitId: p.unit.id, kind, mode, n });
+  if (!started.ok) return started;
+  // 작업 행 끝맺기에 준비 ms(timings.prep — beginJob과 같음)
+  const job = { ...started, reqs: withPrep(started.reqs, p.entryAt) };
   return { ok: true, job, ai: job.reqs[0], p: { ...p, supabase: job.db as Prepared["supabase"] } };
 }
 
@@ -429,7 +436,7 @@ export async function loadUnitOutline(unitId: string, write = true) {
   const supabase = await createClient();
   const year = EVAL_YEAR;
   const [{ data: row }, { data: unitRow }, { data: matchRows }] = await Promise.all([
-    supabase.from("eval_unit_drafts").select("outline, outline_warnings, updated_at, confirmed_at").eq("eval_unit_id", unitId).eq("year", year).maybeSingle(),
+    supabase.from("eval_unit_drafts").select(`outline_warnings, updated_at, confirmed_at, ${OUTLINE_SIDE_COLS}`).eq("eval_unit_id", unitId).eq("year", year).maybeSingle(),
     supabase.from("eval_unit_settings").select(UNIT_COLS).eq("eval_unit_id", unitId).eq("year", year).maybeSingle(),
     supabase.from("eval_unit_cards").select("card_id, eval_no, status").eq("eval_unit_id", unitId).eq("year", year),
   ]);
@@ -445,7 +452,7 @@ export async function loadUnitOutline(unitId: string, write = true) {
   /** 읽은 행의 버전 — 고친 구성안은 이 값이 그대로일 때만 저장 */
   const version: string = row.updated_at;
   const hayKey = evidenceOf(card, outline.materials.filter((m) => m.found).map((m) => m.quote).join("\n")).hayKey;
-  return { ok: true as const, me: gate.me, supabase, unitId, year, outline, card, view, ctx: sectionContext(card, [], null), materialWarnings, hayKey, version, limits: evLimits(view.evals.length, evThemeCount(view), evEqPages(view.pages, outline.mg?.pageMm)) };
+  return { ok: true as const, me: gate.me, supabase, unitId, year, outline, card, view, ctx: sectionContext(card, [], null), materialWarnings, hayKey, version, outlineBase: outlineSideKey(row), limits: evLimits(view.evals.length, evThemeCount(view), evEqPages(view.pages, outline.mg?.pageMm)) };
 }
 
 /** 이 사용자가 이 지표로 최근 7일 안에 끝낸 feature 호출 기록과 맞춘 모델 표기(lib/ai/recorded-model.ts recordedModel의 지표판 — card_id null + mode 앞머리) */

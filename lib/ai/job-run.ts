@@ -3,6 +3,17 @@
 // (멈춘 running 행이 동시 실행 제한에 남지 않게). 결과를 못 남기면 호출 기록을 error로 닫아 화면이 실패로 보게 함(running으로 남은 행은 finish 조건상 이미 끝난 것이면 그대로).
 
 import { JOB_CRASH_MSG, type JobOutcome } from "./jobs.ts";
+import type { AiRequestFinish } from "./request-log.ts";
+
+/**
+ * 작업 행(첫 호출 기록)의 끝맺기에 준비 ms를 합침(timings.prep = 서버 액션 진입 → 작업 행 시작, 2026-12-10 X-01 — 준비 + 작업이 함수 800초 안인지 운영 기록으로 봄).
+ * 오류 끝맺음에도 남음. 여러 안의 나머지 행·보강 블록 행에는 넣지 않음(작업에 한 번만)
+ */
+export function withPrep<R extends { finish: (o: AiRequestFinish, now?: number) => Promise<void> }>(reqs: R[], entryAt: number, now = Date.now()): R[] {
+  const prep = Math.max(0, Math.round(now - entryAt));
+  const [first, ...rest] = reqs;
+  return first ? [{ ...first, finish: (o: AiRequestFinish, at?: number) => first.finish({ ...o, timings: { ...o.timings, prep } }, at) }, ...rest] : reqs;
+}
 
 export interface JobSink {
   /** 결과 한 행 넣기(ai_results — 본인 권한). 실패면 오류 글, 성공이면 null */

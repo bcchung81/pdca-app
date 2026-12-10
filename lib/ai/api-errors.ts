@@ -80,3 +80,11 @@ export function remainingMs(startMs: number, nowMs: number, totalMs: number = AP
 
 /** 마감을 넘었나(남은 시간 0) — 넘었으면 다음 키·재시도를 시작하지 않고 시간 초과로 끝냄 */
 export const deadlinePassed = (startMs: number, nowMs: number, totalMs: number = API_TOTAL_MS): boolean => remainingMs(startMs, nowMs, totalMs) <= 0;
+
+/**
+ * 호출 마감(API_TOTAL_MS)을 세는 기준 시각(2026-12-10 X-01): Vercel에서 서버 액션 진입 시각(entryAt)을 받으면 그 시각 — 마감 = 진입 + 770초라
+ * 준비(옛 판 자료 다시 읽기 등)·앞 호출(1차 집필·보강 블록)에 쓴 시간을 빼고 함수 800초 안에서 끝남(남는 30초 = 저장·끝 기록 여유). 그 밖(로컬·진입 시각 없음)은 지금(호출마다 770초)
+ */
+export function deadlineFrom(nowMs: number, entryAt?: number, env: Record<string, string | undefined> = process.env): number {
+  return entryAt !== undefined && env.VERCEL ? Math.min(entryAt, nowMs) : nowMs;
+}

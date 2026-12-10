@@ -23,13 +23,14 @@ export type { DraftSources, ReportDraftState } from "./draft-prepare.ts";
 export async function setReportSectionBp(uid: string, bp: boolean): Promise<ReportDraftState> {
   // 지표 초안(unit:<지표 id>)에는 BP(우수사례 — 주요사업 소항목 표시)가 없음
   if (unitOf(uid)) return { ok: false, message: "지표 초안에는 BP(우수사례) 표시가 없습니다." };
-  const me = await requireUser("/reports/cards");
+  await requireUser("/reports/cards");
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const supabase = await createClient();
   const { data: card } = await supabase.from("cards").select("id, eval_unit_id, task_no, team_id").eq("uid", uid).maybeSingle();
   if (!card) return { ok: false, message: "카드를 찾을 수 없습니다." };
   const year = Number(currentPeriod().slice(0, 4));
-  if (me.role === "dept_user" && (await reportLockedFor(supabase, card, year))) return { ok: false, message: DRAFT_LOCKED_MSG };
+  // 제출·승인한 보고서의 과제는 누구도(X-12 — prepareDraft와 같음)
+  if (await reportLockedFor(supabase, card, year)) return { ok: false, message: DRAFT_LOCKED_MSG };
   const { data: draft } = await supabase.from("card_report_drafts").select("spec, updated_at").eq("card_id", card.id).eq("year", year).maybeSingle();
   const spec = readSection(draft?.spec);
   if (!spec || !draft) return { ok: false, message: "초안이 없습니다." };

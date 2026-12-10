@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { DRAFT_CONFLICT_MSG, UNIT_DRAFT_CONFLICT_MSG, UNIT_PART_CONFLICT_MSG, saveDraftRow, saveUnitDraftRow, saveUnitPartRow } from "./draft-store.ts";
+import { DRAFT_CONFLICT_MSG, UNIT_DRAFT_CONFLICT_MSG, UNIT_PART_CONFLICT_MSG, outlineSideKey, saveDraftRow, saveOutlineSide, saveUnitDraftRow, saveUnitPartRow } from "./draft-store.ts";
 
 /** 한 표(기본 card_report_drafts)만 흉내 내는 가짜 클라이언트(update·insert + eq 조건 + select) — 저장 때마다 updated_at이 바뀜 */
 function fakeDb(initial: Record<string, any> | null, expectTable = "card_report_drafts") {
@@ -32,6 +32,21 @@ function fakeDb(initial: Record<string, any> | null, expectTable = "card_report_
           };
           return q;
         },
+        // 행 읽기(구성안 쪽 지문 다시 세기 — saveOutlineSide)
+        select() {
+          const conds: Record<string, unknown> = {};
+          const q: any = {
+            eq(k: string, v: unknown) {
+              conds[k] = v;
+              return q;
+            },
+            async maybeSingle() {
+              calls.push("read");
+              return { data: row && Object.entries(conds).every(([k, v]) => row![k] === v) ? { ...row } : null, error: null };
+            },
+          };
+          return q;
+        },
         insert(values: Record<string, unknown>) {
           return {
             async select() {
@@ -45,7 +60,11 @@ function fakeDb(initial: Record<string, any> | null, expectTable = "card_report_
       };
     },
   };
-  return { db, get row() { return row; }, calls };
+  /** 그사이 다른 저장(사람·다른 작업)이 행을 바꿈 — updated_at도 바뀜 */
+  const touch = (patch: Record<string, unknown>) => {
+    row = { ...(row ?? {}), ...patch, updated_at: `t${++tick}` };
+  };
+  return { db, get row() { return row; }, calls, touch };
 }
 
 const key = { cardId: "주요사업1/1-가", year: 2026 };
@@ -180,4 +199,73 @@ test("saveUnitDraftRow: 확정된 행(정책 USING confirmed_at is null — 0행
   const r = await saveUnitDraftRow(db, { evalUnitId: "SG-1", year: 2026 }, { spec: {} }, "t0", "restore");
   assert.deepEqual(r, { ok: false, conflict: true, message: UNIT_DRAFT_CONFLICT_MSG });
   assert.deepEqual(seen, [{ "x-draft-save": "restore" }]);
+});
+
+// ── 구성안만 쓰는 저장(saveOutlineSide — 2026-12-10 X-03): 시작 뒤 본문만 바뀌었으면 쓰고, 구성안 쪽(내용·상태·AI가 만든 때·승인)이 바뀌었으면 충돌 ──
+
+const O1 = { version: 1, blocks: [{ kind: "bullets", label: "가" }], materials: [] };
+const O2 = { version: 1, blocks: [{ kind: "table", label: "나" }], materials: [] };
+/** AI 구성안 저장이 쓰는 칸(outline-actions.ts outlineRow와 같은 칸) */
+const aiOutline = (o: unknown) => ({ outline: o, outline_status: "draft", outline_warnings: [], outline_model: "m", outline_at: "2026-12-10T01:00:00Z", outline_approved_by: null, outline_approved_at: null });
+const START = { card_id: key.cardId, year: 2026, spec: { a: "1차 초안" }, outline: O1, outline_status: "draft", outline_at: "2026-12-08T03:43:00+00:00", outline_approved_by: null, outline_approved_at: null, updated_at: "t0" };
+
+test("saveOutlineSide(X-03 a): 시작 뒤 본문(spec)만 바뀌었으면 구성안을 저장하고 본문은 그대로 — 행 전체 조건(saveDraftRow)이면 충돌이던 경우", async () => {
+  const f = fakeDb(START);
+  const side = outlineSideKey(f.row);
+  f.touch({ spec: { a: "사람이 직접 고친 본문" } });
+  // 예전 저장(행 전체 updated_at 조건)은 이 경우 결과를 버렸음(운영 12-09 실제 1건)
+  assert.equal((await saveDraftRow(f.db, key, aiOutline(O2), "t0")).ok, false);
+  const r = await saveOutlineSide(f.db, key, aiOutline(O2), "t0", side);
+  assert.deepEqual(r, { ok: true, version: "t2" });
+  assert.deepEqual(f.row?.outline, O2);
+  assert.deepEqual(f.row?.spec, { a: "사람이 직접 고친 본문" }, "본문은 덮지 않음");
+});
+
+test("saveOutlineSide(X-03 b): 시작 뒤 구성안 내용만 바뀜(사람 고침 — outline_at은 그대로)이면 충돌 — 사람 구성안을 덮지 않음", async () => {
+  const f = fakeDb(START);
+  const side = outlineSideKey(f.row);
+  f.touch({ outline: { ...O1, blocks: [{ kind: "bullets", label: "사람이 고친 라벨" }] } });
+  assert.equal(f.row?.outline_at, START.outline_at, "사람 고침은 outline_at을 안 바꿈(draft-thread.ts)");
+  const r = await saveOutlineSide(f.db, key, aiOutline(O2), "t0", side);
+  assert.deepEqual(r, { ok: false, conflict: true, message: DRAFT_CONFLICT_MSG });
+  assert.equal((f.row?.outline as { blocks: Array<{ label: string }> }).blocks[0].label, "사람이 고친 라벨");
+});
+
+test("saveOutlineSide(X-03 c): 시작 뒤 승인(outline_status·outline_approved_at·by)만 바뀌었으면 충돌 — 승인한 구성안을 AI가 draft로 되돌리지 않음", async () => {
+  for (const patch of [{ outline_status: "approved" }, { outline_approved_at: "2026-12-10T02:00:00+00:00" }, { outline_approved_by: "u-1" }, { outline_at: "2026-12-09T00:00:00+00:00" }]) {
+    const f = fakeDb(START);
+    const side = outlineSideKey(f.row);
+    f.touch(patch);
+    const r = await saveOutlineSide(f.db, key, aiOutline(O2), "t0", side);
+    assert.deepEqual(r, { ok: false, conflict: true, message: DRAFT_CONFLICT_MSG }, JSON.stringify(patch));
+    assert.deepEqual(f.row?.outline, O1);
+  }
+});
+
+test("saveOutlineSide(X-03 d): 시작 때 행이 없었는데 그사이 구성안 있는 행이 생겼으면 충돌, 구성안 없는 행(본문만)이면 그 행에 씀", async () => {
+  const side = outlineSideKey(null);
+  const withOutline = fakeDb({ ...START });
+  assert.deepEqual(await saveOutlineSide(withOutline.db, key, aiOutline(O2), null, side), { ok: false, conflict: true, message: DRAFT_CONFLICT_MSG });
+  assert.deepEqual(withOutline.row?.outline, O1);
+  const bodyOnly = fakeDb({ card_id: key.cardId, year: 2026, spec: { a: "바로 만들기 초안" }, updated_at: "t3" });
+  const r = await saveOutlineSide(bodyOnly.db, key, aiOutline(O2), null, side);
+  assert.equal(r.ok, true);
+  assert.deepEqual(bodyOnly.row?.outline, O2);
+  assert.deepEqual(bodyOnly.row?.spec, { a: "바로 만들기 초안" });
+});
+
+test("saveOutlineSide: 아무것도 안 바뀌었으면 한 번에 저장(다시 읽지 않음), jsonb 키 순서가 달라도 같은 지문, 지표 표(eval_unit_drafts)도 같은 규칙·지표 충돌 글", async () => {
+  const f = fakeDb(START);
+  const r = await saveOutlineSide(f.db, key, aiOutline(O2), "t0", outlineSideKey(START));
+  assert.deepEqual(r, { ok: true, version: "t1" });
+  assert.deepEqual(f.calls, ["update card_id,updated_at,year"]);
+  assert.equal(outlineSideKey({ outline: { materials: [], blocks: [{ label: "가", kind: "bullets" }], version: 1 } }), outlineSideKey({ outline: O1 }));
+  assert.notEqual(outlineSideKey({ outline: O1 }), outlineSideKey({ outline: O2 }));
+  const uk = { evalUnitId: "SG-91", year: 2026 };
+  const u = fakeDb({ ...START, card_id: undefined, eval_unit_id: "SG-91" }, "eval_unit_drafts");
+  const uside = outlineSideKey(u.row);
+  u.touch({ spec: { a: "본문만" } });
+  assert.equal((await saveOutlineSide(u.db, uk, aiOutline(O2), "t0", uside)).ok, true);
+  u.touch({ outline: O1 });
+  assert.deepEqual(await saveOutlineSide(u.db, uk, aiOutline(O2), "t2", uside), { ok: false, conflict: true, message: UNIT_DRAFT_CONFLICT_MSG });
 });

@@ -108,8 +108,8 @@ const held = <T,>(p: Promise<T>): Promise<T> => (p.catch(() => {}), p);
  * 없는 숫자 다시 세기·그림 판독 확인 전은 초안 행만 오면 시작해 평가 관점·전년 절 읽기와 겹침(recount·imageFiles — 약속, 화면이 기다림).
  * 평가 관점과 다시 세기는 대응표 키를 한 번만 읽어 같이 씀. 모두 로그인 사용자 권한(RLS)으로 읽음.
  */
-export async function loadReportCardData(supabase: SupabaseClient, card: CardRow, opts: { year: number; staff: boolean; staffView: boolean }) {
-  const { year, staff, staffView } = opts;
+export async function loadReportCardData(supabase: SupabaseClient, card: CardRow, opts: { year: number; staffView: boolean }) {
+  const { year, staffView } = opts;
   // 경평 보고서 지표(옮긴 카드는 옮긴 지표 — reportUnitOf, 2026-12-08): 보고서·평가 관점·앞뒤 과제·목차 순서. 카드 전용 자료·점검표는 카드 그대로
   const ru = reportUnitOf(card);
   const draftP = Promise.resolve(
@@ -145,8 +145,8 @@ export async function loadReportCardData(supabase: SupabaseClient, card: CardRow
       ? supabase.from("cards").select("id, uid, task_no, title, eval_unit_id").in("eval_unit_id", reportUnitSources(ru)).eq("status", "active").then((r) => ({ data: r.data && reportCardsOf(ru, r.data) }))
       : supabase.from("cards").select("id, uid, task_no, title, eval_unit_id").in("eval_unit_id", reportUnitSources(ru)).eq("team_id", card.team_id).eq("status", "active").then((r) => ({ data: r.data && reportCardsOf(ru, r.data) })),
     staffView ? supabase.from("report_outline").select("card_id, sort").eq("year", year).eq("eval_unit_id", ru) : Promise.resolve({ data: [] as Array<{ card_id: string; sort: number }> }),
-    // 부서 잠금(최종 판정은 DB 트리거 guard_card_report_draft) — 제출·승인 중인 보고서의 과제는 부서가 못 고침
-    !staff ? reportLockedFor(supabase, card, year) : Promise.resolve(false),
+    // 잠금 — 제출·승인 중인 보고서의 과제는 누구도 못 고침(2026-12-10 X-12 — 서버 액션이 같은 판정, DB 트리거 guard_card_report_draft는 부서만)
+    reportLockedFor(supabase, card, year),
     priorP,
     lensP,
     // 최종 점검표(보완 점검과 같은 규칙 — 보낸·확인한 것 중 점검월이 가장 늦은 1건) — 구성안 요청의 「월간 점검 보완 요청」과 진행 줄

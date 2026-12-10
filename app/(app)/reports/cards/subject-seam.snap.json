@@ -116,6 +116,7 @@
      "title": "더미 실행과제"
     }
    },
+   "entryAt": 1795402800000,
    "files": [
     {
      "id": "m-b1",
@@ -164,6 +165,7 @@
    "mgSiblings": [],
    "mode": "0.5p+2f",
    "ok": true,
+   "outlineBase": "9318536c7a8f9758",
    "own": [],
    "picked": [
     {
@@ -190,6 +192,7 @@
   },
   "reads": [
    "from cards",
+   "from reports",
    "from card_report_drafts",
    "from card_materials",
    "from reports",
@@ -327,6 +330,7 @@
      "title": "더미 경영관리 과제"
     }
    },
+   "entryAt": 1795402800000,
    "files": [
     {
      "id": "m-m1",
@@ -470,6 +474,7 @@
    "mgSiblings": [],
    "mode": "mg+1f+0prior",
    "ok": true,
+   "outlineBase": "9318536c7a8f9758",
    "own": [],
    "picked": [
     {
@@ -487,6 +492,7 @@
   },
   "reads": [
    "from cards",
+   "from reports",
    "from card_report_drafts",
    "from card_materials",
    "from reports",

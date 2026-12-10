@@ -251,6 +251,8 @@ export async function fillUnitPartsAi(unit: string, versions: Partial<Record<Uni
   const w = await prepareWrite(unit);
   if (!w.ok) return w;
   if (!atLeast(w.me.role, "pmo")) return { ok: false, message: "AI로 문장 채우기는 성과관리팀만 합니다." };
+  // 「로컬 CLI로만」 결정 — Vercel은 늘 API 경로라 AI를 부르기 전에 거절
+  if (process.env.VERCEL) return { ok: false, message: "운영에서는 AI로 문장을 채우지 않습니다. 로컬 앱에서 채워 주세요." };
   const asked = Object.keys(versions ?? {}) as UnitPartKey[];
   if (asked.some((k) => !mgUnitPartKeys(unit).includes(k))) return { ok: false, message: "이 지표에 없는 부분입니다." };
   const keys = asked.filter(isUnitAiPart);

@@ -39,7 +39,7 @@ import { type DescribeInput, describeKindLabel } from "./describe.ts";
 import { type MatchResult, matchPrompt, matchShared } from "./match.ts";
 import { streamClock } from "./stream-timing.ts";
 import { writingSignal } from "./phase-scope.ts";
-import { API_TOTAL_MS, apiErrorKind, apiErrorMessage, deadlinePassed, remainingMs, shouldRetryApi, switchesKey } from "./api-errors.ts";
+import { API_TOTAL_MS, apiErrorKind, apiErrorMessage, deadlineFrom, deadlinePassed, remainingMs, shouldRetryApi, switchesKey } from "./api-errors.ts";
 import { canFixAgain, continueAfterFirst, draftScore, fixDeadlineMs, shouldFix, type FirstIssues } from "./fix-policy.ts";
 import { type AiFeature, type Effort, FEATURE_MAX_TOKENS, outlineEffortOverride, specForFeature } from "./models.ts";
 import { isMgmtCard } from "../cards/mgmt-card.ts";
@@ -138,6 +138,8 @@ async function structuredApi<T extends z.ZodType>(opts: {
   media?: { kind: "image" | "pdf"; mime: string; data: string };
   /** effort 덮어쓰기(환경변수 명시값이 앞섬) — 평가구분 지표 구성안 */
   effort?: Effort;
+  /** 서버 액션 진입 시각(ms) — 있으면 Vercel에서 호출 마감을 진입 + 770초로(lib/ai/api-errors.ts deadlineFrom, X-01) */
+  entryAt?: number;
 }): Promise<{ output: z.infer<T>; model: string; usage: Usage }> {
   const allKeys = apiKeysFrom(process.env);
   if (allKeys.length === 0) throw new AiUnavailableError("AI 키(ANTHROPIC_API_KEY)가 설정되지 않았습니다. 관리자에게 알려 주세요.");
@@ -153,8 +155,8 @@ async function structuredApi<T extends z.ZodType>(opts: {
   };
   // 키 순서: 기본 키가 늘 먼저 — 번갈아 쓰지 않음(프롬프트 캐시가 조직 단위라 키를 오가면 캐시가 끊김). 크레딧 부족으로 거절된 키만 뒤로 보냄
   const keys = keyOrder(allKeys, exhaustedKeys);
-  // 호출 전체 마감(키 교차·재시도 포함, 첫 시도 시작부터) — 시도마다 남은 시간만큼의 signal을 SDK에 넘겨 스트림 생성 중에도 끊음
-  const startedAt = Date.now();
+  // 호출 전체 마감(키 교차·재시도 포함, 첫 시도 시작부터 — Vercel에서 진입 시각을 받으면 진입부터) — 시도마다 남은 시간만큼의 signal을 SDK에 넘겨 스트림 생성 중에도 끊음
+  const startedAt = deadlineFrom(Date.now(), opts.entryAt);
   // 첫 응답·첫 글 시각(시도마다 다시 시작 — 성공한 시도 기준)
   const clock = streamClock(Date.now);
   // 첫 글 블록이 시작되면 작업 단계 writing(작업 안의 같은 기능 호출일 때만 — lib/ai/phase-scope.ts)
@@ -268,11 +270,11 @@ const reportFiles = (docs: ReadonlyArray<MaterialDoc & Pick<ReportFile, "relatio
  * AI 한 번(API·CLI 공용) — shared = 요청 앞에 붙이는 공통 지식 덩이. 보내기 전에 입력 크기를 확인(넘치면 자르지 않고 BudgetError).
  * API는 덩이마다 캐시 표지(시스템 글과 답 스키마가 같은 호출끼리만 같은 사업 카드가 앞부분을 나눠 씀 — 스키마를 바꾸면 캐시가 무효), CLI는 같은 글을 요청 앞에 이어 붙임
  */
-async function knowledgeStructured<T extends z.ZodType>(o: { feature: AiFeature; system: string; shared: string[]; prompt: string; schema: T; files: PromptFile[]; ttl: "5m" | "1h"; timeoutMs?: number; maxTokens?: number; promptTail?: string; cachePrompt?: boolean; effort?: Effort }): Promise<{ output: z.infer<T>; model: string; provider: AiProvider; usage: Usage }> {
+async function knowledgeStructured<T extends z.ZodType>(o: { feature: AiFeature; system: string; shared: string[]; prompt: string; schema: T; files: PromptFile[]; ttl: "5m" | "1h"; timeoutMs?: number; maxTokens?: number; promptTail?: string; cachePrompt?: boolean; effort?: Effort; entryAt?: number }): Promise<{ output: z.infer<T>; model: string; provider: AiProvider; usage: Usage }> {
   const text = o.promptTail ? `${o.prompt}\n\n${o.promptTail}` : o.prompt;
   checkBudget(o.system, [...o.shared, text].join("\n\n"), o.files);
   if (aiProvider() === "api") {
-    const r = await structuredApi({ feature: o.feature, system: o.system, shared: o.shared, prompt: o.prompt, schema: o.schema, maxTokens: o.maxTokens ?? FEATURE_MAX_TOKENS[o.feature], ttl: o.ttl, promptTail: o.promptTail === undefined ? undefined : `\n\n${o.promptTail}`, cachePrompt: o.cachePrompt, effort: o.effort });
+    const r = await structuredApi({ feature: o.feature, system: o.system, shared: o.shared, prompt: o.prompt, schema: o.schema, maxTokens: o.maxTokens ?? FEATURE_MAX_TOKENS[o.feature], ttl: o.ttl, promptTail: o.promptTail === undefined ? undefined : `\n\n${o.promptTail}`, cachePrompt: o.cachePrompt, effort: o.effort, entryAt: o.entryAt });
     return { ...r, provider: "api" };
   }
   return structuredCli({ feature: o.feature, system: o.system, prompt: [...o.shared, text].join("\n\n"), schema: o.schema, timeoutMs: o.timeoutMs, effort: o.effort });
@@ -436,21 +438,24 @@ export interface ReportSectionInput {
   revise?: PlanRevise | null;
   /** 과제별 공통 지식 묶음(규칙 범위 전부 — 참고자료 설계 2단계). 있으면 ①~③을 요청 앞에, 목록표를 요청 글 첫머리에 */
   kb?: KnowledgeBundle;
+  /** 서버 액션 진입 시각(ms — 함수 시간 예산의 기준점, X-01): 호출 마감(structuredApi)과 자동 고치기 기한(callReportSectionFitted)을 진입부터 셈. 없으면 호출 시작부터 */
+  entryAt?: number;
 }
 
 /**
  * 경평 초안 블록 고치기·질문(드래그 「AI 수정 요청」·「질문」 — lib/reports/block-edit.ts). 블록 하나라 초안보다 짧음(근거는 요청 글에 글로 넣음, 첨부 PDF 원본은 안 붙임)
  */
-export async function callReportBlock(input: { kind: "edit"; prompt: BlockPrompt; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }): Promise<{ output: BlockEditOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
-export async function callReportBlock(input: { kind: "ask"; prompt: BlockPrompt; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }): Promise<{ output: BlockAskOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
-export async function callReportBlock(input: { kind: "shapes"; prompt: BlockPrompt; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }): Promise<{ output: BlockShapesOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
-export async function callReportBlock(input: { kind: "result"; prompt: BlockPrompt; kb?: KnowledgeBundle }): Promise<{ output: ResultEditOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
-export async function callReportBlock(input: { kind: "edit" | "ask" | "shapes" | "result"; prompt: BlockPrompt; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets }) {
+// entryAt = 서버 액션 진입 시각(호출 마감의 기준점 — ReportSectionInput.entryAt과 같음)
+export async function callReportBlock(input: { kind: "edit"; prompt: BlockPrompt; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets; entryAt?: number }): Promise<{ output: BlockEditOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
+export async function callReportBlock(input: { kind: "ask"; prompt: BlockPrompt; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets; entryAt?: number }): Promise<{ output: BlockAskOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
+export async function callReportBlock(input: { kind: "shapes"; prompt: BlockPrompt; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets; entryAt?: number }): Promise<{ output: BlockShapesOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
+export async function callReportBlock(input: { kind: "result"; prompt: BlockPrompt; kb?: KnowledgeBundle; entryAt?: number }): Promise<{ output: ResultEditOutput; model: string; provider: AiProvider; usage: Usage; promptVersion: string }>;
+export async function callReportBlock(input: { kind: "edit" | "ask" | "shapes" | "result"; prompt: BlockPrompt; kb?: KnowledgeBundle; mg?: boolean; sets?: MgEngineSets; entryAt?: number }) {
   // 요청 글은 근거(cached — 요청 글 표지)와 이번 요청 머리·블록(tail — 표지 없음) 두 조각(2026-11-26): 같은 초안·같은 보강의 연속 호출이 시스템 + 공통 지식 + 근거를 캐시로 읽음(lib/reports/block-edit.ts BlockPrompt)
   // 추진성과 상자 고치기(result — 2026-10-13)는 주요사업만(경영관리 초안은 상자가 없음) — 같은 기능 키 report_block, 시스템 글도 블록 고치기와 같음
   if (input.kind === "result") {
     const { prompts, schema } = reportBlockPrompts();
-    const r = await reportStructured("report_block", fillFrom(prompts, "system", "system", {}), schema.result, [], () => input.prompt.cached, input.kb, { tail: input.prompt.tail });
+    const r = await reportStructured("report_block", fillFrom(prompts, "system", "system", {}), schema.result, [], () => input.prompt.cached, input.kb, { tail: input.prompt.tail, entryAt: input.entryAt });
     return { ...r, promptVersion: prompts.version };
   }
   // 경영관리 초안은 report-block-mg(역할·입력이 경영관리용 — 공통 지식 절도 knowledge-mg). 「다른 모양으로」(shapes)도 같은 기능 키 report_block(호출 한도·effort·상한 그대로)
@@ -460,10 +465,10 @@ export async function callReportBlock(input: { kind: "edit" | "ask" | "shapes" |
   const kbp = input.mg ? (input.sets?.draft ?? reportDraftPromptsMg()).prompts : undefined;
   const r =
     input.kind === "edit"
-      ? await reportStructured("report_block", system, schema.edit, [], () => input.prompt.cached, input.kb, { kbp, tail: input.prompt.tail })
+      ? await reportStructured("report_block", system, schema.edit, [], () => input.prompt.cached, input.kb, { kbp, tail: input.prompt.tail, entryAt: input.entryAt })
       : input.kind === "shapes"
-        ? await reportStructured("report_block", system, schema.shapes, [], () => input.prompt.cached, input.kb, { kbp, tail: input.prompt.tail })
-        : await reportStructured("report_block", system, schema.ask, [], () => input.prompt.cached, input.kb, { kbp, tail: input.prompt.tail });
+        ? await reportStructured("report_block", system, schema.shapes, [], () => input.prompt.cached, input.kb, { kbp, tail: input.prompt.tail, entryAt: input.entryAt })
+        : await reportStructured("report_block", system, schema.ask, [], () => input.prompt.cached, input.kb, { kbp, tail: input.prompt.tail, entryAt: input.entryAt });
   return { ...r, promptVersion: prompts.version };
 }
 
@@ -479,7 +484,7 @@ async function reportStructured<T extends z.ZodType>(
   ask: (files: ReportFile[]) => string,
   kb?: KnowledgeBundle,
   // 공통 지식 절(kb.*)을 꺼낼 묶음 — 경영관리는 report-draft-mg(_shared/knowledge-mg.md), CLI 제한 시간 — 경영관리 집필은 절이 여럿이라 길게
-  opts: { kbp?: PromptSet; timeoutMs?: number; tail?: string; cachePrompt?: boolean; effort?: Effort } = {},
+  opts: { kbp?: PromptSet; timeoutMs?: number; tail?: string; cachePrompt?: boolean; effort?: Effort; entryAt?: number } = {},
 ): Promise<{ output: z.infer<T>; model: string; provider: AiProvider; usage: Usage }> {
   const files = reportFiles(docs);
   const kbp = opts.kbp ?? reportDraftPrompts().prompts;
@@ -487,7 +492,7 @@ async function reportStructured<T extends z.ZodType>(
   // 캐시 수명: 모두 5분. 블록 요청(report_block)은 2026-10-12부터 1시간이었으나 2026-11-26 운영 이력에서 분량 보강은 시작 간격이 중앙 19초·최대 42초로 5분 안에 이어지고
   // 사람이 누른 호출은 혼자 부른 1건뿐이라, 1시간은 첫 쓰기 웃돈(1.25배 → 2배)만 더했음. 사람이 5분~1시간 간격으로 다시 누르는 비율이 32%를 넘으면 1시간이 쌈
   const ttl = "5m";
-  const r = await knowledgeStructured({ feature, system, shared: kb ? sharedTexts(kbp, kb) : [], prompt, schema, files, ttl, timeoutMs: opts.timeoutMs ?? 420_000, promptTail: opts.tail, cachePrompt: opts.cachePrompt, effort: opts.effort });
+  const r = await knowledgeStructured({ feature, system, shared: kb ? sharedTexts(kbp, kb) : [], prompt, schema, files, ttl, timeoutMs: opts.timeoutMs ?? 420_000, promptTail: opts.tail, cachePrompt: opts.cachePrompt, effort: opts.effort, entryAt: opts.entryAt });
   return { output: r.output, model: r.model, provider: r.provider, usage: r.usage };
 }
 
@@ -507,7 +512,7 @@ export async function callReportSection(input: ReportSectionInput): Promise<Sect
   const tail = input.fit ? fitPrompt(prompts, ctx, input.fit.draft, input.fit.report, input.fit.need, input.fit.year, input.fit.compose, input.fit.prose, input.fit.unknown, input.fit.title, Boolean(input.plan)) : undefined;
   // CLI 제한 10분: 2026-10-09 연기 시험 1-가 집필 2회 602초(한 번 약 300초 — 예전 7분 제한과 여유가 적음, effort xhigh)
   // 자동 고치기 호출은 기능 키를 따로(report_fix — effort·상한은 집필 report_section과 같음: 고치기만 high로 낮춘 B2c는 문장 품질이 떨어져 미채택, 그 뒤 B4로 구성안·집필·고치기를 함께 high)
-  const r = await reportStructured(input.fit ? "report_fix" : "report_section", reportSystem(prompts), schema, input.files ?? [], ask, input.kb, { timeoutMs: 600_000, tail, cachePrompt: !input.fit });
+  const r = await reportStructured(input.fit ? "report_fix" : "report_section", reportSystem(prompts), schema, input.files ?? [], ask, input.kb, { timeoutMs: 600_000, tail, cachePrompt: !input.fit, entryAt: input.entryAt });
   // 이야기 틀은 승인된 구성안 것을 코드가 넣음(AI가 적은 틀 이름은 무시 — 첫 집필·판면 맞추기 모두 이 함수를 지남)
   return { ...r, output: withPlanStory(r.output, input.plan), promptVersion: prompts.version };
 }
@@ -569,7 +574,7 @@ export async function callReportOutline(input: ReportOutlineInput): Promise<Outl
   const fixed = input.story ? frameworkOf(input.story)?.story : undefined;
   const ask = reportOutlineAsk(input);
   // CLI 제한 10분(경영관리와 같음): 2026-10-09 연기 시험 1-가 구성안 412초(출력 5.7만 토큰 — effort xhigh) — 예전 7분 제한에 걸릴 뻔함
-  const r = await reportStructured("report_outline", outlineSystem(prompts), schema, input.files ?? [], ask, input.kb, { timeoutMs: 600_000 });
+  const r = await reportStructured("report_outline", outlineSystem(prompts), schema, input.files ?? [], ask, input.kb, { timeoutMs: 600_000, entryAt: input.entryAt });
   return { ...r, output: withFixedStory(r.output, fixed), promptVersion: prompts.version };
 }
 
@@ -621,6 +626,8 @@ export interface MgReportInput {
   engine?: MgEngineInput;
   /** 평가구분 지표만: 이야기 틀 후보 신호 재료(lib/evals/hints.ts evHintInput — 도식 후보와 같은 글, 2026-12-09). 없으면 이 카드·첨부 그대로 */
   hintInput?: { card: LooseJson; files: ReportFile[] };
+  /** 서버 액션 진입 시각(ms) — 호출 마감의 기준점(ReportSectionInput.entryAt과 같음) */
+  entryAt?: number;
 }
 
 /** 구성안 분량 글 선택값(평가구분 지표만 — 경영관리는 빈 객체라 지금 글) */
@@ -694,7 +701,7 @@ export async function callReportOutlineMg(input: MgReportInput & { memo?: string
   const ask = mgOutlineAsk(input);
   // 요청이 주요사업의 약 두 배(지표 공통 지식 ③에 전년 보고서·실사 답변이 다 들어감 — 8-1 실측 약 17.7만 자)라 CLI 제한을 집필과 같게
   // CLI 제한 15분 — 2026-11-12 측정: 참고 없음 구성안 출력 약 6만 토큰으로 10분 근처, 주요사업 2건 참고 시 10분 초과 2회·900초 제한으로 총 633.8초 성공 — 로컬 CLI만, Vercel은 api(환경변수 CLAUDE_CLI_TIMEOUT_MS가 앞섬)
-  const r = await reportStructured("report_outline", outlineSystem(prompts), schema, input.files ?? [], ask, input.kb, { kbp: draft, timeoutMs: 900_000, effort: outlineEffortOverride(!!input.engine) });
+  const r = await reportStructured("report_outline", outlineSystem(prompts), schema, input.files ?? [], ask, input.kb, { kbp: draft, timeoutMs: 900_000, effort: outlineEffortOverride(!!input.engine), entryAt: input.entryAt });
   return { ...r, promptVersion: prompts.version };
 }
 
@@ -719,7 +726,7 @@ export async function callReportDraftMg(input: MgReportInput & { plan: Compositi
   const { prompts, schema } = input.engine?.sets?.draft ?? reportDraftPromptsMg();
   const ask = mgDraftAsk(input);
   // CLI 제한 15분 — 2026-11-12 측정: 참고 없음 구성안 출력 약 6만 토큰으로 10분 근처, 주요사업 2건 참고 시 10분 초과 2회·900초 제한으로 총 633.8초 성공 — 로컬 CLI만, Vercel은 api(환경변수 CLAUDE_CLI_TIMEOUT_MS가 앞섬)
-  const r = await reportStructured("report_section", reportSystem(prompts), schema, input.files ?? [], ask, input.kb, { kbp: prompts, timeoutMs: 900_000 });
+  const r = await reportStructured("report_section", reportSystem(prompts), schema, input.files ?? [], ask, input.kb, { kbp: prompts, timeoutMs: 900_000, entryAt: input.entryAt });
   return { ...r, promptVersion: prompts.version };
 }
 
@@ -799,8 +806,10 @@ export async function callReportSectionFitted(
   const trace: FitTrace = { drafts: [note(best.check)], chose: 0, firstMs };
   let passes = 0;
   const deadline = opts.deadlineMs ?? fixDeadlineMs();
+  // 기한 셈의 기준점: 서버 액션 진입(input.entryAt — 준비 시간까지 함수 800초 안에 듦, X-01), 없으면 이 집필 호출 시작
+  const since = input.entryAt ?? t0;
   trace.issues = { need, year: year.length, compose: compose.length, prose: prose.length, title: title.length };
-  const decision = shouldFix(trace.issues, Date.now() - t0, firstMs, deadline);
+  const decision = shouldFix(trace.issues, Date.now() - since, firstMs, deadline);
   if (!decision.fix) trace.skipped = decision.reason;
   // 고치기 전에 1차 초안을 먼저 저장(끊겨도 남게) — 저장이 멈추라고 하면(충돌) 고치지 않음
   const go = await continueAfterFirst(decision, opts.onFirst, best);
@@ -831,7 +840,7 @@ export async function callReportSectionFitted(
   const left = fitReport(best.check.spec);
   const again2: FitNeed | null = left.total > left.budget * OVER_AGAIN ? "over" : left.total < left.budget * UNDER_AGAIN ? "under" : null;
   // 시간: 지금까지 + 직전 고치기 시간 × 1.1이 기한 안일 때만(canFixAgain — 기한은 Vercel에서만, 계획서 §10 E7)
-  if (passes && again2 && canFixAgain(Date.now() - t0, trace.fixMs ?? 0, deadline)) {
+  if (passes && again2 && canFixAgain(Date.now() - since, trace.fixMs ?? 0, deadline)) {
     const tAgain = Date.now();
     try {
       const again = await callReportSection({ ...input, fit: { draft: best.call.output, report: left, need: again2, year: best.check.yearIssues, compose: best.check.composeIssues, prose: best.check.proseIssues, unknown: best.check.unknownNumbers, title: best.check.titleIssues } });
