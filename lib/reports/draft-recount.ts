@@ -356,6 +356,11 @@ export interface RecountView extends UnknownView {
   error?: unknown;
 }
 
+/** 다시 세지 않는 보기(열람 전용 계정 — 첨부·공통 지식을 못 읽어 다시 세면 없는 숫자가 부풀므로 저장값 그대로, 막힘 표지 없음) */
+export function storedView(stored: { unknown: unknown; warnings: readonly string[] }): RecountView {
+  return { ...unknownView(stored.unknown, []), imagePending: [], warnings: [...stored.warnings] };
+}
+
 /** 다시 세지 못한 초안의 보기: 칠할 숫자는 저장값(믿지 않는다는 막힘 경고와 함께), 경고 맨 앞에 「없는 숫자 확인 불가」 */
 export function recountFailed(stored: { unknown: unknown; warnings: readonly string[] }, reason: string, error?: unknown): RecountView {
   return { ...unknownView(stored.unknown, []), imagePending: [], warnings: [recountFailWarning(reason), ...stored.warnings], failed: reason, ...(error === undefined ? {} : { error }) };

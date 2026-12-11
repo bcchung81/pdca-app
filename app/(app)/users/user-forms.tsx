@@ -3,7 +3,7 @@
 import { useActionState, useMemo, useState, useTransition } from "react";
 import { NAME_MAX } from "../../../lib/users/name.ts";
 import type { AssignCard } from "../../../lib/users/service.ts";
-import { type UserFormState, inviteUser, setEvalManager, setUserActive, setUserAssignments, updateUser } from "./actions";
+import { type UserFormState, inviteUser, setEvalManager, setUserActive, setUserAssignments, setViewScopes, updateUser } from "./actions";
 import { T } from "../../../components/ui/kit";
 
 type Team = { id: number; name: string; hq: string | null };
@@ -89,7 +89,7 @@ export function UserEditForm({
       </label>
       <label className={label}>
         팀
-        <TeamSelect teams={teams} value={user.teamId} required={role === "dept_user"} />
+        <TeamSelect teams={teams} value={user.teamId} required={role === "dept_user" && !isAdmin} />
       </label>
       {isAdmin ? (
         <label className={label}>
@@ -124,7 +124,7 @@ export function InviteForm({ teams, isAdmin }: { teams: Team[]; isAdmin: boolean
       </label>
       <label className={label}>
         팀
-        <TeamSelect teams={teams} value={null} required={role === "dept_user"} />
+        <TeamSelect teams={teams} value={null} required={role === "dept_user" && !isAdmin} />
       </label>
       {isAdmin ? (
         <label className={label}>
@@ -134,7 +134,10 @@ export function InviteForm({ teams, isAdmin }: { teams: Team[]; isAdmin: boolean
       ) : (
         <p className="text-xs text-muted">역할: 부서 담당자 (성과관리팀·관리자 계정은 관리자가 만듭니다)</p>
       )}
-      <p className="text-xs leading-5 text-muted">메일은 보내지 않습니다. 만든 뒤 그 사람이 로그인 화면에서 메일 링크를 받아 들어옵니다. 부서 담당자는 고른 팀의 과제가 담당으로 지정되고, 담당으로 지정된 과제만 보입니다.</p>
+      <p className="text-xs leading-5 text-muted">
+        메일은 보내지 않습니다. 만든 뒤 그 사람이 로그인 화면에서 메일 링크를 받아 들어옵니다. 부서 담당자는 고른 팀의 과제가 담당으로 지정되고, 담당으로 지정된 과제만 보입니다.
+        {isAdmin ? " 부서장·기관장 같은 열람 전용 계정은 팀 없이 부서 담당자로 만든 뒤 옆 창에서 열람 범위를 지정합니다." : ""}
+      </p>
       <div className="flex items-center gap-3">
         <button type="submit" disabled={pending} className={primary}>
           {pending ? "만드는 중…" : "계정 만들기"}
@@ -178,6 +181,68 @@ export function EvalManagerEditor({ userId, options, isAdmin, canAdd, note }: { 
           {msg.text}
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * 옆 창: 열람 범위(관리자만) — 없음 / 전체 / 팀 여러 개. 열람 전용 계정은 과제원장·경평 초안을 부서 화면 보기(읽기 전용)로만 봄.
+ * 지정은 활성·팀 없는 부서 담당자만(canAdd — DB 트리거도 막음), 해제는 언제나. 「저장」을 눌러야 반영
+ */
+export function ViewScopeEditor({ userId, teams, value, canAdd, note }: { userId: string; teams: Team[]; value: { all: boolean; teamIds: number[] } | null; canAdd: boolean; note: string }) {
+  const [mode, setMode] = useState<"none" | "all" | "teams">(!value ? "none" : value.all ? "all" : "teams");
+  const [picked, setPicked] = useState(() => new Set(value?.teamIds ?? []));
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const toggle = (id: number) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const save = () =>
+    start(async () => {
+      const r = await setViewScopes(userId, { all: mode === "all", teamIds: mode === "teams" ? [...picked] : [] });
+      setMsg({ ok: r.ok, text: r.message });
+    });
+  const modes = [
+    { v: "none", label: "없음" },
+    { v: "all", label: "전체 팀" },
+    { v: "teams", label: "팀 고르기" },
+  ] as const;
+  return (
+    <div className="flex flex-col gap-2 border-t border-line pt-4">
+      <h3 className="text-xs font-semibold text-muted">열람 범위</h3>
+      <div role="radiogroup" aria-label="열람 범위" className="flex flex-wrap gap-x-4 gap-y-1.5">
+        {modes.map((m) => (
+          <label key={m.v} className="flex items-center gap-1.5 text-sm text-ink">
+            <input type="radio" name={`view-scope-${userId}`} checked={mode === m.v} disabled={pending || (m.v !== "none" && !canAdd)} onChange={() => setMode(m.v)} />
+            {m.label}
+          </label>
+        ))}
+      </div>
+      {mode === "teams" && (
+        <div className="max-h-56 overflow-y-auto rounded-md border border-line">
+          {teams.map((t) => (
+            <label key={t.id} className="flex min-w-0 cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-row-hover">
+              <input type="checkbox" checked={picked.has(t.id)} disabled={pending} onChange={() => toggle(t.id)} className="shrink-0" />
+              <span className="min-w-0 truncate text-ink">{t.name}</span>
+              {t.hq ? <span className="shrink-0 text-xs text-muted">{t.hq}</span> : null}
+            </label>
+          ))}
+        </div>
+      )}
+      <p className="text-xs leading-5 text-muted">{note}</p>
+      <div className="flex items-center gap-3">
+        <button type="button" disabled={pending || (mode === "teams" && picked.size === 0)} onClick={save} className={primary}>
+          {pending ? "저장 중…" : "열람 범위 저장"}
+        </button>
+        {msg && (
+          <p role={msg.ok ? "status" : "alert"} className={`min-w-0 text-sm ${msg.ok ? "text-muted-2" : "text-error"}`}>
+            {msg.text}
+          </p>
+        )}
+      </div>
     </div>
   );
 }

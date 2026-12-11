@@ -5,6 +5,7 @@ import { cardOutline } from "../../../../../lib/ai/writer.ts";
 import { mgLinkIndex } from "../../../../../lib/ai/run.ts";
 import { requireUser } from "../../../../../lib/auth/dal.ts";
 import { deptScope } from "../../../../../lib/auth/scope.ts";
+import { myViewScope } from "../../../../../lib/auth/view-scope.ts";
 import { currentPeriod } from "../../../../../lib/cards/view.ts";
 import { isMgmtCard } from "../../../../../lib/cards/mgmt-card.ts";
 import { returnTarget, safeReturn, withReturn } from "../../../../../lib/nav/return-to.ts";
@@ -48,15 +49,17 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   const timer = pageTimer("/reports/cards/[uid]");
   const me = await requireUser(`/reports/cards/${uid}`);
   const staff = me.role !== "dept_user";
+  // 열람 전용 계정(lib/auth/view-scope.ts)은 ?team=이 없어도 늘 부서 화면 보기 — 성과관리팀 화면(staffView)으로는 가지 않음
+  const viewer = staff ? null : await myViewScope(me);
   // 부서 화면 보기(deptView — 아래 preview는 초안 미리보기 노드라 이름을 달리 둠): ?team=이 있으면 팀을 못 찾아도 읽기 전용(fail-closed)
   // ?team=이 없어도 돌아갈 주소(from)가 부서 화면 보기 주소면 그 team으로 부서 화면 보기(2026-12-07 UXR #1 방어 — team을 떨어뜨린 링크로 와도 쓰기 화면이 열리지 않게)
   const fromTeam = from && isPreviewUrl(from) ? (new URL(from, "http://local").searchParams.get("team") ?? "") : "";
   const teamParam = (Array.isArray(sp.team) ? sp.team[0] : sp.team) || fromTeam;
-  const scope = staff && teamParam ? await deptScope(me, { ...sp, team: teamParam }) : null;
+  const scope = (staff && teamParam) || viewer ? await deptScope(me, { ...sp, team: teamParam }) : null;
   const deptView = Boolean(scope);
   const viewTeam = scope?.team ?? null;
   // 부서 화면 보기에서 이어지는 링크에 붙일 쿼리(카드·과제별 초안·보고서 검토도 읽기 전용으로 열림)
-  const teamQ = deptView ? `team=${encodeURIComponent(teamParam)}` : "";
+  const teamQ = deptView && teamParam ? `team=${encodeURIComponent(teamParam)}` : "";
   const teamQs = teamQ ? `?${teamQ}` : "";
   // 성과관리팀 화면 그대로(부서 화면 보기면 부서 담당자처럼 — 앞뒤 과제는 그 부서 안에서 과제번호 순)
   const staffView = staff && !deptView;
@@ -70,7 +73,7 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   const year = Number(currentPeriod().slice(0, 4));
   // 경영관리 카드만: 참고할 주요사업 경평 초안 후보(그 카드를 읽을 수 있는 사람에게만 DB 함수가 돌려줌 — 없거나 오류면 빈 목록이라 주요사업 화면·권한 없는 사람은 그대로) — 카드만 있으면 되므로 재료 조회와 겹침
   const bizP = timer.wrap("biz", mg ? loadBizRefs(supabase, card.id, year) : Promise.resolve([]));
-  const { draft, report, matRows, sibs, outlineSort, locked, priorSections, lens, inspectionLabel, signed, reportMats, comments, edits, described, spec, brokenSpec, stored, recount: recountP, imageFiles: imageP } = await loadReportCardData(supabase, card, { year, staffView });
+  const { draft, report, matRows, sibs, outlineSort, locked, priorSections, lens, inspectionLabel, signed, reportMats, comments, edits, described, spec, brokenSpec, stored, recount: recountP, imageFiles: imageP } = await loadReportCardData(supabase, card, { year, staffView, storedOnly: Boolean(viewer) });
   timer.mark("data");
   const prior = priorChoices(card.data, priorSections);
   const { cardFiles, reportFiles } = sourceFilesOf({ matRows, signed, report, reportMats, described }, card.id);
@@ -110,7 +113,7 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   const needs = checkNeedsOf(spec, card.data);
   const outline = outlineDataOf(composition, draft, spec, outlineModule, card.data);
   const imageChecks = imageCheckTodos(imageFiles, `/reports/cards/${uid}${teamQs}`);
-  const thread = threadOf({ uid, composition, outline, draft, spec, stale, edits, needs, warnings, comments: cardCommentsOf(comments, uid), year, locked, staff, deptView, teamQs, report, imageChecks });
+  const thread = threadOf({ uid, composition, outline, draft, spec, stale, edits, needs, warnings, comments: cardCommentsOf(comments, uid), year, locked, staff: staff || deptView, deptView, teamQs, report, imageChecks });
   // 올해 계량 실적은 카드 원장에서 읽음 — 결손 지표는 카드 화면(AI 작성지원 「실적 반영」)으로 보냄(2026-11-02)
   const cardHref = withReturn(`/cards/${uid}${teamQs}`, `/reports/cards/${uid}${teamQs}`);
   timer.done();

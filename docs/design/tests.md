@@ -733,3 +733,13 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `lib/reports/table-claims.test.ts` | 구성안 재료의 표 열 오독(’25 목표 칸 값을 ’25 실적으로)이 「원문 확인」을 받던 회귀(SG-1) · 3단 열 머리 · 거짓 양성(열 머리 없음·같은 값 두 칸·빈 칸·행 못 고름) |
 | `lib/evals/plan-callsites.test.ts`(덧붙임)·`mg-draft.test.ts` 「집필 점검 연결」 | 쪽 근거 `basis`·`themes`가 evAssemble·run.ts volumeOpts로 안 넘어감 · outline-actions가 `addMgDataBlocks`에 year를 안 넘김 · verifyMgDraft·recheck가 제목 수치 시점을 안 냄(연결부 — 비평 R3) |
 | `lib/prompts/prompts.test.ts` | -ev 판 고정(draft @b4ca9043·outline @ecda03f6·block @dd184803), 경영관리 판 그대로, 구성안 절 목록 = 경영관리 + `EV_OUTLINE_SECTIONS` |
+
+## 열람 전용 계정(2026-12-11, `.team/vw11/`)이 더한 시험
+
+| 시험 | 막는 회귀 |
+|---|---|
+| `lib/db/migrations.test.ts` 「열람 범위(view_scopes …)」 | 팀 범위·전체 열람자가 지정 팀 활성 과제의 원장·작성본·이력·초안·판·목차·보고서·원본 그림을 못 읽음 / 다른 팀·보관 카드가 보임 / 쓰기(cards·card_versions·card_report_drafts·reports·report_draft_edits·report_comments)가 열림 / `start_ai_request`가 통과 / 첨부·점검표·추가자료·코멘트·공통 지식이 보임 / 관리자 아닌 지정·팀 있는 계정·pmo·사용 중지 지정 / 팀이 생긴 뒤에도 범위가 남음 |
+| `lib/db/grants.test.ts` 「열람 범위 표」 | 정책 3개·PK = (id)·집합 함수 grant·열람 집합이 쓰기 정책에 섞임 |
+| `lib/auth/view-scope.test.ts` | 성과관리팀·팀 있는 담당자·중지 계정이 열람자로 바뀜 · 비열람자의 부서 목록이 바뀜 · 범위 밖 팀이 보임 · 서버 액션 입력 위조 |
+| `lib/nav/nav-items.test.ts` 열람자 메뉴 | 열람자에게 점검·공통 지식·현황·평가구분 메뉴가 보임 · 기존 부서 담당자 메뉴가 바뀜 |
+| `lib/users/plan.test.ts` `deptTeamMissing` | 성과관리팀이 팀 없는 담당자를 만듦 · 관리자가 열람자용 팀 없는 담당자를 못 만듦 |

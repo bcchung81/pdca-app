@@ -76,6 +76,12 @@ const blank = (status: PlanStatus, input: PlanInput, name: string, email: string
   changes: [],
 });
 
+/**
+ * 계정 만들기·고치기(옆 창)에서 팀이 빠져 거절할지: 부서 담당자는 팀이 접근 범위라 필요 — 관리자만 팀 없이 둘 수 있음(열람 전용 계정, lib/auth/view-scope.ts).
+ * 붙여넣기 등록(planRow)은 그대로 팀 필수
+ */
+export const deptTeamMissing = (actorRole: AppRole, role: AppRole, teamId: number | null) => role === "dept_user" && teamId === null && actorRole !== "admin";
+
 /** 한 줄 판정. seen은 앞선 줄에서 나온 이메일(중복 검사용) — planRows가 채웁니다 */
 export function planRow(input: PlanInput, ctx: PlanContext, seen: ReadonlySet<string> = new Set()): PlannedRow {
   const checked = checkDisplayName(input.name);

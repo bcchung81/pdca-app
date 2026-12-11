@@ -10,7 +10,7 @@ import { visibleEvalKinds } from "../../../lib/tracks/current.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import { listUsers } from "../../../lib/users/queries.ts";
 import { assignmentView } from "../../../lib/users/service.ts";
-import { ActiveToggle, AssignmentEditor, EvalManagerEditor, InviteForm, UserEditForm } from "./user-forms";
+import { ActiveToggle, AssignmentEditor, EvalManagerEditor, InviteForm, UserEditForm, ViewScopeEditor } from "./user-forms";
 
 export const metadata: Metadata = { title: "사용자·담당 과제 · 경평AI비서" };
 
@@ -93,6 +93,25 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
     />
   ) : null;
 
+  // 열람 범위(관리자만): 팀 없는 부서 담당자(열람 전용 후보)나 이미 범위가 있는 계정에만
+  const viewSection =
+    isAdmin && editing && editing.role === "dept_user" && (editing.teamId === null || editing.viewScope) ? (
+      <ViewScopeEditor
+        key={`${editing.id}:${JSON.stringify(editing.viewScope)}`}
+        userId={editing.id}
+        teams={teams}
+        value={editing.viewScope}
+        canAdd={editing.active && editing.teamId === null}
+        note={
+          editing.teamId !== null
+            ? "팀이 있는 계정에는 새로 지정할 수 없습니다(해제는 할 수 있습니다)."
+            : !editing.active
+              ? "사용 중지된 계정에는 새로 지정할 수 없습니다(해제는 할 수 있습니다)."
+              : "부서장·기관장 같은 열람 전용 계정: 고른 팀(전체면 모든 팀)의 과제원장·경평 초안을 읽기만 합니다. 쓰기·AI·점검·공통 지식은 없습니다."
+        }
+      />
+    ) : null;
+
   const peek = panelOpen ? (
     <aside
       role="dialog"
@@ -129,6 +148,7 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
               user={{ id: editing!.id, email: editing!.email, displayName: editing!.displayName, role: editing!.role, teamId: editing!.teamId }}
             />
             {evalSection}
+            {viewSection}
             {editing!.role === "dept_user" && editing!.teamId ? (
               <Link href={`/my?team=${editing!.teamId}`} className={`${T.btnSm} w-fit`}>
                 이 팀 담당자 화면 보기
@@ -214,6 +234,11 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
                         {u.evalKinds.length > 0 && (
                           <span className="ml-1 rounded-chip border border-field-line px-[5px] text-xs leading-5 text-muted-2" title={`평가담당: ${u.evalKinds.join("·")}`}>
                             평가담당
+                          </span>
+                        )}
+                        {u.viewScope && (
+                          <span className="ml-1 rounded-chip border border-field-line px-[5px] text-xs leading-5 text-muted-2" title="열람 전용 — 과제원장·경평 초안 읽기만">
+                            열람 전용 · {u.viewScope.all ? "전체" : `팀 ${u.viewScope.teamIds.length}`}
                           </span>
                         )}
                       </td>

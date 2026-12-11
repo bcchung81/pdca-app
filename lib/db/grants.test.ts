@@ -188,6 +188,9 @@ const TABLE_WRITES = [
   "authenticated INSERT public.task_map",
   "authenticated UPDATE public.task_map",
   "authenticated DELETE public.task_map",
+  // 열람 범위 지정(관리자만 — 정책 is_admin + 표지, 지정 가드·감사 트리거 — 20261211120000)
+  "authenticated INSERT public.view_scopes",
+  "authenticated DELETE public.view_scopes",
 ];
 
 const SEQUENCES = [
@@ -269,7 +272,7 @@ test("카드 작성본 판 기록 표(card_version_edits — 20261127100000): �
   );
   assert.deepEqual(t.map((x) => [x.role, x.sel, x.ins, x.upd, x.del]), [["anon", false, false, false, false], ["authenticated", true, false, false, false]]);
   const policies = (await clientPolicies()).filter((p) => p.tbl === "card_version_edits").map((p) => `${p.name}:${p.cmd}:${p.qual}`);
-  assert.deepEqual(policies, ["card_version_edits_read:r:(private.is_staff() OR (card_id = ANY (private.my_card_ids()::text[])))"], "읽기 정책 하나뿐(card_versions_read와 같은 판정 — 20261208100000 집합 꼴)");
+  assert.deepEqual(policies, ["card_version_edits_read:r:(private.is_staff() OR (card_id = ANY (private.my_card_ids()::text[])) OR (card_id = ANY (private.view_card_ids()::text[])))"], "읽기 정책 하나뿐(card_versions_read와 같은 판정 — 20261208100000 집합 꼴 + 열람 범위 20261211120000)");
   const seq = await rows<{ p: boolean }>("select has_sequence_privilege('authenticated', 'public.card_version_edits_id_seq', 'USAGE') or has_sequence_privilege('anon', 'public.card_version_edits_id_seq', 'USAGE') as p");
   assert.equal(seq[0].p, false, "시퀀스 권한 없음");
   const fn = await rows<{ definer: boolean; auth: boolean; anon: boolean }>(
@@ -709,4 +712,33 @@ test("정책 식(public·storage)에 행마다 부르는 카드 판정 함수가
   } finally {
     await db.exec("reset role");
   }
+});
+
+// ── 열람 범위(부서장·기관장 — 20261211120000) ─────────────────────────────
+test("열람 범위 표(view_scopes — 20261211120000): 정책은 명령별 셋(읽기·넣기·지우기 — 고치기 없음), 외래 키 열은 PK가 아님(PostgREST 다대다 모호 방지), 집합 함수 셋은 private security definer·로그인 사용자만 실행, 트리거 함수는 실행 권한 없음, 읽기 정책 10개에만 열람 집합이 OR로 붙음", async () => {
+  const policies = (await clientPolicies()).filter((p) => p.tbl === "view_scopes").map((p) => `${p.name}:${p.cmd}`);
+  assert.deepEqual(policies, ["view_scopes_delete:d", "view_scopes_insert:a", "view_scopes_read:r"]);
+  const pk = await rows<{ cols: string }>("select pg_get_constraintdef(oid) as cols from pg_constraint where conrelid = 'public.view_scopes'::regclass and contype = 'p'");
+  assert.deepEqual(pk.map((x) => x.cols), ["PRIMARY KEY (id)"]);
+  const fns = await rows<{ f: string; definer: boolean; auth: boolean; anon: boolean }>(
+    `select p.proname as f, p.prosecdef as definer, has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth, has_function_privilege('anon', p.oid, 'EXECUTE') as anon
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'private' and p.proname in ('view_team_ids', 'view_card_ids', 'view_card_uids', 'guard_view_scope', 'log_view_scope_access_event') order by 1`,
+  );
+  assert.deepEqual(fns.map((x) => [x.f, x.definer, x.auth, x.anon]), [
+    ["guard_view_scope", true, false, false],
+    ["log_view_scope_access_event", true, false, false],
+    ["view_card_ids", true, true, false],
+    ["view_card_uids", true, true, false],
+    ["view_team_ids", true, true, false],
+  ]);
+  const r = await rows<{ sel: boolean; w: boolean }>("select has_table_privilege('anon', 'public.view_scopes', 'SELECT') as sel, has_table_privilege('anon', 'public.view_scopes', 'INSERT') or has_table_privilege('anon', 'public.view_scopes', 'DELETE') as w");
+  assert.deepEqual(r[0], { sel: false, w: false }, "비로그인");
+  // 열람 집합은 읽기 정책에만(쓰기 정책에 붙으면 열람자가 쓰게 됨)
+  const withView = [...(await clientPolicies()), ...(await clientPolicies("storage"))].filter((p) => /view_(team|card)_u?ids/.test(`${p.qual} ${p.check}`));
+  assert.deepEqual(withView.filter((p) => p.cmd !== "r" || /view_/.test(p.check ?? "")).map((p) => p.name), [], "쓰기 정책에 열람 집합");
+  assert.deepEqual(withView.map((p) => p.name).sort(), [
+    "card_edits_read", "card_originals_objects_read", "card_report_draft_versions_read", "card_report_drafts_read", "card_version_edits_read",
+    "card_versions_read", "cards_read", "report_draft_edits_read", "report_outline_read", "reports_read",
+  ]);
 });

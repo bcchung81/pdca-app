@@ -97,6 +97,11 @@ const DEPT: NavItem[] = [
 ];
 /** 성과관리팀·관리자: 부서를 골라 담당자에게 보이는 그대로(읽기 전용) */
 const DEPT_VIEW: NavItem[] = [{ href: "/my", label: "부서 화면 보기", icon: "mytasks", tabs: [...DEPT_TABS, { href: "/my/report", label: "경평 초안" }] }];
+/** 열람 전용 계정(부서장·기관장 — lib/auth/view-scope.ts): 과제원장·경평 초안을 부서 화면 보기(읽기 전용)로만 — 점검·공통 지식·현황 없음 */
+const VIEWER: NavItem[] = [
+  { href: "/my", label: "과제원장", icon: "mytasks" },
+  { href: "/my/report", label: "경평 초안", icon: "draft", also: ["/reports"] },
+];
 /** 평가구분 보기(기관장평가·동반성장)의 메뉴 — 평가구분이 달라도 같은 화면(데이터만 가름) */
 const EVAL: NavItem[] = [
   { href: "/evals", label: "지표 초안", icon: "draft" },
@@ -120,9 +125,11 @@ const ADMIN: NavItem[] = [
 /**
  * 역할별 메뉴. 윗 역할은 아랫 역할의 화면을 모두 봅니다(관리자 > 성과관리팀 > 부서 담당자).
  * 성과관리팀·관리자에게 부서 담당자 메뉴는 「부서 화면 보기」 — 부서를 골라 담당자에게 보이는 그대로 확인합니다.
- * 머리띠에서 평가구분(기관장평가·동반성장)을 고르면 그 평가구분 메뉴(지표 초안·설정)에 성과관리팀·관리자는 사용자·관리 메뉴를 더함. 보기가 없거나 카드 트랙이면 예전 그대로
+ * 머리띠에서 평가구분(기관장평가·동반성장)을 고르면 그 평가구분 메뉴(지표 초안·설정)에 성과관리팀·관리자는 사용자·관리 메뉴를 더함. 보기가 없거나 카드 트랙이면 예전 그대로.
+ * 열람 전용 계정(viewer)은 보기와 상관없이 열람 메뉴 둘만
  */
-export function navSectionsFor(role: AppRole, view?: EvalView): NavSection[] {
+export function navSectionsFor(role: AppRole, view?: EvalView, viewer = false): NavSection[] {
+  if (viewer) return [{ id: "dept", title: "열람", items: VIEWER }];
   if (view && isEvalKind(view)) {
     const sections: NavSection[] = [{ id: "eval", title: view, items: EVAL }];
     if (atLeast(role, "pmo")) sections.push({ id: "pmo", title: "성과관리팀", items: [USERS] }, adminSection(role));

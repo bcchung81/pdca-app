@@ -6,7 +6,7 @@ import { followupBasis } from "../../../../../lib/ai/followup.ts";
 import { latestInspection } from "../../../../../lib/ai/writer-knowledge.ts";
 import { inspectionSourceLabel } from "../../../../../lib/reports/inspection-input.ts";
 import { loadLens, loadLensScopes } from "../../../../../lib/reports/lens-queries.ts";
-import { readDraftSpec, recountFailed } from "../../../../../lib/reports/draft-recount.ts";
+import { readDraftSpec, recountFailed, storedView } from "../../../../../lib/reports/draft-recount.ts";
 import { recountStored } from "../../../../../lib/reports/draft-recount-queries.ts";
 import { loadImagePending } from "../../../materials/image-pending-load.ts";
 import { loadPriorSections } from "../../../../../lib/reports/prior-queries.ts";
@@ -108,7 +108,7 @@ const held = <T,>(p: Promise<T>): Promise<T> => (p.catch(() => {}), p);
  * 없는 숫자 다시 세기·그림 판독 확인 전은 초안 행만 오면 시작해 평가 관점·전년 절 읽기와 겹침(recount·imageFiles — 약속, 화면이 기다림).
  * 평가 관점과 다시 세기는 대응표 키를 한 번만 읽어 같이 씀. 모두 로그인 사용자 권한(RLS)으로 읽음.
  */
-export async function loadReportCardData(supabase: SupabaseClient, card: CardRow, opts: { year: number; staffView: boolean }) {
+export async function loadReportCardData(supabase: SupabaseClient, card: CardRow, opts: { year: number; staffView: boolean; storedOnly?: boolean }) {
   const { year, staffView } = opts;
   // 경평 보고서 지표(옮긴 카드는 옮긴 지표 — reportUnitOf, 2026-12-08): 보고서·평가 관점·앞뒤 과제·목차 순서. 카드 전용 자료·점검표는 카드 그대로
   const ru = reportUnitOf(card);
@@ -126,7 +126,7 @@ export async function loadReportCardData(supabase: SupabaseClient, card: CardRow
   const checkP = draftP.then((draft) => ({ ...readDraftSpec(draft?.spec), stored: { unknown: draft?.unknown_numbers, warnings: Array.isArray(draft?.warnings) ? draft.warnings.map(String) : [] } }));
   const recount = held(
     checkP.then(({ spec, issue, stored }) =>
-      spec ? recountStored(supabase, card, spec, year, stored, { lens: lensP, linked: scopeP.then((s) => s.all), priorSections: priorP, reportId: reportP.then((r) => r?.id ?? null) }) : issue ? recountFailed(stored, issue) : null,
+      spec && opts.storedOnly ? storedView(stored) : spec ? recountStored(supabase, card, spec, year, stored, { lens: lensP, linked: scopeP.then((s) => s.all), priorSections: priorP, reportId: reportP.then((r) => r?.id ?? null) }) : issue ? recountFailed(stored, issue) : null,
     ),
   );
   // 그림 수치 확인(2026-12-07 그림 판독): 이 초안 근거 자료(카드 전용 자료·추가자료) 중 판독 확인 전이 있는 파일 — spec만 있으면 됨

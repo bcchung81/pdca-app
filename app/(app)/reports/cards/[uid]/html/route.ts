@@ -1,9 +1,10 @@
 import type { NextRequest } from "next/server";
 import { requireUser } from "../../../../../../lib/auth/dal.ts";
+import { myViewScope } from "../../../../../../lib/auth/view-scope.ts";
 import { currentPeriod } from "../../../../../../lib/cards/view.ts";
 import { fmtDateTime } from "../../../../../../lib/format.ts";
 import { REPORT_DOC_CSP_META } from "../../../../../../lib/reports/doc-csp.ts";
-import { readDraftSpec, recountFailWarning } from "../../../../../../lib/reports/draft-recount.ts";
+import { readDraftSpec, recountFailWarning, storedView } from "../../../../../../lib/reports/draft-recount.ts";
 import { recountStored } from "../../../../../../lib/reports/draft-recount-queries.ts";
 import { DRAFT_VERSION_META } from "../../../../../../lib/reports/dom-hwpx/policy.ts";
 import { sectionDocument } from "../../../../../../lib/reports/section-html.ts";
@@ -39,7 +40,9 @@ export async function GET(request: NextRequest, { params }: RouteContext<"/repor
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "content-disposition": "inline", "cache-control": "private, no-store" } });
   }
   // 다시 세기는 던지지 않음 — 근거 읽기·다시 세기가 실패하면 저장값만 칠하고 failed(막힘 띠)
-  const recount = await recountStored(supabase, card, spec, year, { unknown: draft?.unknown_numbers, warnings: [] });
+  // 열람 전용 계정은 첨부·공통 지식을 못 읽어 다시 세면 부풂 — 저장값 그대로(과제별 초안 화면과 같음)
+  const stored = { unknown: draft?.unknown_numbers, warnings: [] };
+  const recount = (await myViewScope(me)) ? storedView(stored) : await recountStored(supabase, card, spec, year, stored);
   const doc = renderDoc(() => sectionDocument(spec, recount.unknown, meta), card.id);
   if (doc === null) return brokenDoc("초안을 그리지 못함");
   const html = recount.failed ? doc.replace("<body>", `<body>\n${failBand(recountFailWarning(recount.failed))}`) : doc;

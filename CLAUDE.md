@@ -256,6 +256,7 @@ Node 24가 TypeScript를 빌드 없이 바로 실행합니다(`"type": "module"`
 - 팀 표기는 **틀리게 자동 확정하지 않음**(접근 범위가 곧 팀): 자동 확정은 전체 일치·조각 일치·본부명+팀명 셋뿐, 나머지는 추천만. 글자 유사도로 팀을 고르지 않음. 서버는 반영 때 처음부터 다시 판정(`planRows`), 한 번에 300줄
 - **접근 범위는 담당자 지정 기준**(`20261001100000_assignee_access.sql`): 부서 담당자는 `card_assignees`에 지정된 과제만(같은 팀이어도 예외 없음), 성과관리팀·관리자는 전체. **보고서·추가자료·검토 코멘트는 팀 단위**(`private.can_read_report`, 일부러 둠). 지정은 같은 팀 안에서만(`guard_card_assignee`). 예외: 평가담당은 과제 매칭을 위해 두 트랙 활성 과제의 원장 JSON(`eval_card_ledgers`)·원본 배치와 원장 그림(`eval_card_view`, 보기만·AI 재료 아님)을 rpc로 읽음(카드 전용 자료·경평 초안은 안 줌)
 - **삭제 = 사용 중지**. 성과관리팀은 부서 담당자만, 본인·마지막 활성 관리자는 못 함(마지막 활성 관리자는 DB 트리거도), DB 갱신이 성공한 뒤에만 auth ban. 권한 변경 기록은 DB 트리거(`access_events`)
+- **열람 전용**(부서장·기관장, `20261211120000_view_scopes.sql`): 팀 없는 부서 담당자 + 관리자만 지정하는 `view_scopes`(팀, null = 전체) → 그 팀 활성 과제의 원장·작성본·이력·경평 초안·보고서 행만 읽음 — **읽기 정책에만** OR(`view_card_ids`·`view_team_ids`), `can_read_card`·`can_read_report`·`is_member`는 넓히지 않음(AI·쓰기 관문). 앱은 늘 부서 화면 보기(`lib/auth/view-scope.ts myViewScope`, `previewWriteBlocked` 늘 참, 메뉴 과제원장·경평 초안 둘), 없는 숫자는 다시 세지 않고 저장값(`storedView` — 첨부를 못 읽음). 관리자만 부서 담당자를 팀 없이 만들고(`deptTeamMissing`), 열람 범위가 있으면 팀·성과관리팀 권한을 못 줌
 
 상세: `docs/design/users.md`
 

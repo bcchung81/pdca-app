@@ -9,6 +9,7 @@ import { REPORT_STATUS_TONE } from "../../../../components/ui/status-tone.ts";
 import { T, Tag } from "../../../../components/ui/kit";
 import { requireUser } from "../../../../lib/auth/dal.ts";
 import { deptScope } from "../../../../lib/auth/scope.ts";
+import { myViewScope } from "../../../../lib/auth/view-scope.ts";
 import { fmtDateTime } from "../../../../lib/format.ts";
 import { returnTarget, withReturn } from "../../../../lib/nav/return-to.ts";
 import { REPORT_STATUS_LABEL, readBlocks } from "../../../../lib/reports/model.ts";
@@ -39,9 +40,10 @@ export default async function ReportReviewPage({ params, searchParams }: PagePro
   const report = await getReport(supabase, id);
   if (!report) notFound();
   const staff = me.role !== "dept_user";
-  // 부서 화면 보기: ?team=이 있으면 팀을 못 찾아도 읽기 전용(fail-closed)
-  const teamParam = (Array.isArray(sp.team) ? sp.team[0] : sp.team) ?? "";
-  const scope = staff && teamParam ? await deptScope(me, sp) : null;
+  // 부서 화면 보기: ?team=이 있으면 팀을 못 찾아도 읽기 전용(fail-closed). 열람 전용 계정은 ?team=이 없어도 늘(팀은 이 보고서의 팀)
+  const viewer = staff ? null : await myViewScope(me);
+  const teamParam = (Array.isArray(sp.team) ? sp.team[0] : sp.team) || (viewer ? String(report.teamId) : "");
+  const scope = (staff && teamParam) || viewer ? await deptScope(me, { ...sp, team: teamParam }) : null;
   const deptView = Boolean(scope);
   const viewTeam = scope?.team ?? null;
   const teamQ = deptView ? `team=${encodeURIComponent(teamParam)}` : "";
@@ -49,7 +51,12 @@ export default async function ReportReviewPage({ params, searchParams }: PagePro
   // 다시 세지 못한 과제는 recountFail(막힘 표지·확인 목록), 모양 검사에 걸린 초안은 spec 없이 옴(2026-11-17 3차)
   const [comments, cardsForReport, teamCards] = await Promise.all([
     listComments(supabase, id),
-    loadSubmitCards(supabase, report.year, { evalUnitId: report.evalUnitId, teamId: report.teamId }).then((m) => recountSubmitCards(supabase, report, m.get(submitKey(report.evalUnitId, report.teamId)) ?? [])),
+    loadSubmitCards(supabase, report.year, { evalUnitId: report.evalUnitId, teamId: report.teamId }).then((m) => {
+      const cards = m.get(submitKey(report.evalUnitId, report.teamId)) ?? [];
+      // 열람 전용 계정은 첨부·공통 지식을 못 읽어 다시 세면 없는 숫자가 부풂 — 저장값 그대로
+      const kept: Awaited<ReturnType<typeof recountSubmitCards>> = cards;
+      return viewer ? kept : recountSubmitCards(supabase, report, cards);
+    }),
     loadTeamSubmitCards(supabase, id),
   ]);
   const readiness = submitReadiness(cardsForReport);

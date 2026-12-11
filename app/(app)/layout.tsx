@@ -11,6 +11,7 @@ import { type FindItem, QuickFind } from "../../components/shell/quick-find";
 import { SideNav } from "../../components/shell/side-nav";
 import { TrackSwitch } from "../../components/shell/track-switch";
 import { homeFor } from "../../lib/auth/access.ts";
+import { myViewScope } from "../../lib/auth/view-scope.ts";
 import { ROLE_LABEL, getCurrentUser } from "../../lib/auth/dal.ts";
 import { compareTaskNo, compareUnitId } from "../../lib/cards/view.ts";
 import { navBadges } from "../../lib/nav-badges.ts";
@@ -30,7 +31,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   const who = user.displayName || user.email;
   // 사용자만 있으면 되는 읽기는 한 단계로: 보기·평가구분·과제 빠른 찾기 목록(볼 수 있는 카드만 — RLS). 배지는 보기·트랙이 정해지는 대로(부서 담당자의 트랙은 같은 카드 목록에서 셈)
   // 보기(카드 트랙 + 지표가 있는 평가구분): 평가구분 보기면 카드 트랙 배지를 세지 않음(lib/tracks/views.ts — 보이는 평가구분이 없으면 예전과 같음)
-  const [view, evalKinds, { data: cards }, badges] = await Promise.all([
+  const [view, evalKinds, { data: cards }, badges, viewScope] = await Promise.all([
     getView(),
     visibleEvalKinds(),
     activeCards(),
@@ -38,6 +39,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       const cardTrack = cardTrackOf(view);
       return cardTrack ? navBadges(user, track) : Promise.resolve<Record<string, number>>({});
     }),
+    myViewScope(user),
   ]);
   const first = <X,>(v: X | X[] | null): X | null => (Array.isArray(v) ? (v[0] ?? null) : v);
   const findItems: FindItem[] = (cards ?? [])
@@ -47,7 +49,8 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   const tracks = new Set((cards ?? []).map((c) => first(c.unit)?.track));
   const views = visibleViews({ cardTracks: new Set((["경영관리", "주요사업"] as TrackId[]).filter((t) => tracks.has(t))), evalKinds });
   const place = [user.team?.hq, ROLE_LABEL[user.role]].filter(Boolean).join(" · ");
-  const sections = navSectionsFor(user.role, view);
+  // 열람 전용 계정(lib/auth/view-scope.ts)은 열람 메뉴 둘만, 홈은 과제원장(/my)
+  const sections = viewScope ? navSectionsFor(user.role, view, true) : navSectionsFor(user.role, view);
 
   return (
     // 앱 틀은 한 화면(h-dvh) 안에서 각 화면이 스스로 스크롤함 — 문서 전체는 스크롤하지 않음. relative + overflow-hidden은 위치 기준이
@@ -90,7 +93,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
             }
           />
           {/* 로고(심볼 + 글자) = 홈(역할별 첫 화면 — 부서 담당자는 내 과제, 성과관리팀·관리자는 현황) */}
-          <Link href={homeFor(user.role, view)} title="홈으로" aria-label="경평AI비서 — 홈으로" className="flex shrink-0 items-center no-underline hover:opacity-80">
+          <Link href={viewScope ? "/my" : homeFor(user.role, view)} title="홈으로" aria-label="경평AI비서 — 홈으로" className="flex shrink-0 items-center no-underline hover:opacity-80">
             <BrandLogo />
           </Link>
           {views.length >= 2 && <TrackSwitch track={view} views={views} />}

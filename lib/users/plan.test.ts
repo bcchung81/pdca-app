@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AppRole } from "../auth/access.ts";
-import { extractEmail, planRow, planRows, type PlanContext } from "./plan.ts";
+import { deptTeamMissing, extractEmail, planRow, planRows, type PlanContext } from "./plan.ts";
 import type { ExistingSnapshot, TeamRef } from "./types.ts";
 
 const QI: TeamRef = { id: 2, name: "검사기획팀", hq: "전파기반본부" };
@@ -105,4 +105,11 @@ test("성과관리팀 권한 + 기존 계정: 부서 담당자는 올리고(담�
   assert.deepEqual([admin.status, admin.applicable], ["not-dept", false]);
   const down = planRow({ ...input, role: "dept_user", teamId: QI.id }, ctx("admin", { "hong@kca.kr": snap({ role: "pmo" }) }));
   assert.deepEqual([down.status, down.applicable], ["not-dept", false]);
+});
+
+test("deptTeamMissing: 부서 담당자는 팀 필수 — 관리자만 팀 없이(열람 전용 계정), 성과관리팀·관리자 역할은 팀 없어도 됨", () => {
+  assert.equal(deptTeamMissing("pmo", "dept_user", null), true);
+  assert.equal(deptTeamMissing("admin", "dept_user", null), false);
+  assert.equal(deptTeamMissing("pmo", "dept_user", 2), false);
+  assert.equal(deptTeamMissing("admin", "pmo", null), false);
 });

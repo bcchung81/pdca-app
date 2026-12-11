@@ -4999,3 +4999,180 @@ test("첨부 그림 판독 확인(material_image_check — 20261207120000): 그 
   });
 });
 
+// ── 열람 범위(부서장·기관장 — 20261211120000) ─────────────────────────────
+/** 시험 전용 계정(users 밖)으로 한 번 실행 — 앱 서버 표지를 실음 */
+async function asUid<T>(id: string, fn: () => Promise<T>, mark: string | null = TEST_WRITE_KEY): Promise<T> {
+  await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [id]);
+  await setHeaders(mark === null ? null : { "x-app-write": mark });
+  await db.exec("set role authenticated");
+  try {
+    return await fn();
+  } finally {
+    await db.exec("reset role");
+    await db.query(`select set_config('request.jwt.claim.sub', '', false)`);
+    await setHeaders(null);
+  }
+}
+
+test("열람 범위(view_scopes — 20261211120000): 팀 없는 부서 담당자 권한 계정에 관리자가 팀(또는 전체)을 주면 그 팀 활성 과제의 원장·작성본·이력·과제별 초안·판·목차·보고서·원본 그림만 읽고, 쓰기·AI·전용 자료·추가자료·점검표·코멘트는 그대로 막힘, 지정은 관리자만·대상 조건·권한 변경 기록, 나중에 팀이 생기면 범위가 빠짐", { skip: NO_SEED_CARDS }, async () => {
+  const insp = await teamId("검사기획팀");
+  const lic = await teamId("자격기획팀");
+  const A = (await db.query<{ id: string; uid: string; eval_unit_id: string }>("select id, uid::text, eval_unit_id from public.cards where team_id = $1 and status = 'active' order by id limit 1", [insp])).rows[0];
+  const B = (await db.query<{ id: string; uid: string; eval_unit_id: string }>("select id, uid::text, eval_unit_id from public.cards where team_id = $1 and status = 'active' order by id limit 1", [lic])).rows[0];
+  const inspActive = await count("select 1 from public.cards where team_id = $1 and status = 'active'", [insp]);
+  const v = { team: "00000000-0000-0000-0000-0000000000d1", all: "00000000-0000-0000-0000-0000000000d2", off: "00000000-0000-0000-0000-0000000000d3" };
+  const year = 2043;
+  const ins = "insert into public.view_scopes (user_id, team_id, assigned_by) values ($1, $2, auth.uid())";
+  const reportIds: number[] = [];
+  try {
+    for (const [k, id] of Object.entries(v)) await db.query("insert into auth.users (id, email) values ($1, $2)", [id, `view-${k}@kca.test`]);
+    await db.query("update public.profiles set active = false where id = $1", [v.off]);
+    await db.query("delete from public.access_events");
+
+    // ── 지정: 관리자 + 표지만, 대상은 활성·부서 담당자 권한·팀 없음(서비스 키로도)
+    await rejects(() => as("pmo", () => db.query(ins, [v.team, insp])), /row-level security/);
+    await rejects(() => asUid(v.team, () => db.query(ins, [v.team, insp])), /row-level security/);
+    await rejects(() => as("admin", () => db.query(ins, [v.team, insp]), null), /row-level security/);
+    await rejects(() => as("admin", () => db.query(ins, [users.inspector, insp])), /팀이 지정된/);
+    await rejects(() => as("admin", () => db.query(ins, [users.pmo, null])), /성과관리팀·관리자는/);
+    await rejects(() => as("admin", () => db.query(ins, [v.off, null])), /사용 중지/);
+    await db.exec("set role service_role");
+    try {
+      await rejects(() => db.query(ins, [users.license, null]), /팀이 지정된/);
+    } finally {
+      await db.exec("reset role");
+    }
+    await as("admin", () => db.query(ins, [v.team, insp]));
+    await as("admin", () => db.query(ins, [v.all, null]));
+    await rejects(() => as("admin", () => db.query(ins, [v.all, null])), /duplicate key/);
+    await rejects(() => as("admin", () => db.query("update public.view_scopes set team_id = $2 where user_id = $1", [v.team, lic])), /permission denied/);
+    // 읽기: 성과관리팀·관리자 전부, 본인은 자기 행만
+    assert.equal(await as("pmo", () => count("select 1 from public.view_scopes")), 2);
+    assert.equal(await asUid(v.team, () => count("select 1 from public.view_scopes")), 1);
+    assert.equal(await as("inspector", () => count("select 1 from public.view_scopes")), 0);
+    assert.deepEqual(
+      (await db.query<{ actor_id: string; target_user_id: string; action: string; detail: unknown }>("select actor_id, target_user_id, action, detail from public.access_events where action like 'view_scope_%' order by id")).rows,
+      [
+        { actor_id: users.admin, target_user_id: v.team, action: "view_scope_granted", detail: { team_id: insp } },
+        { actor_id: users.admin, target_user_id: v.all, action: "view_scope_granted", detail: { team_id: null } },
+      ],
+    );
+
+    // ── 재료: 두 팀 카드의 작성본·원장 이력·과제별 초안(+판)·고치기 이력·목차·보고서·원본 그림, 그리고 보이면 안 되는 것
+    for (const c of [A, B]) {
+      await db.query(`insert into public.card_versions (card_id, period, version, status, data) values ($1, '2043-01', 1, 'draft', coalesce(${DRAFT_IDS}, '{}'))`, [c.id]);
+      await db.query("insert into public.card_edits (card_id, edited_by, before, after, summary) values ($1, $2, '{}', '{}', '열람 시험')", [c.id, users.pmo]);
+      await db.query("insert into public.card_report_drafts (card_id, year, spec, model, source_rev) values ($1, $2, '{\"version\":1,\"rows\":[]}'::jsonb, 'm', 1)", [c.id, year]);
+      await db.query("update public.card_report_drafts set spec = '{\"version\":1,\"rows\":[{}]}'::jsonb where card_id = $1 and year = $2", [c.id, year]);
+      await db.query("insert into public.report_draft_edits (card_id, year, block_index, kind, before, after, edited_by) values ($1, $2, 0, 'edit', '{}', '{}', $3)", [c.id, year, users.pmo]);
+      await db.query("insert into public.report_outline (card_id, year, eval_unit_id, section, sort) values ($1, $2, $3, '대상사업', 1)", [c.id, year, c.eval_unit_id]);
+      await db.query("insert into storage.objects (bucket_id, name) values ('card-originals', $1)", [`${c.uid}/view-test.png`]);
+      await db.query("insert into public.card_materials (card_id, storage_path, file_name) values ($1, $2, 'a.pdf')", [c.id, `${c.uid}/view-test.pdf`]);
+      await db.query("insert into public.inspections (card_id, period, status) values ($1, '2043-01', 'sent')", [c.id]);
+    }
+    for (const [c, team] of [[A, insp], [B, lic]] as const) {
+      const id = (await db.query<{ id: number }>("insert into public.reports (eval_unit_id, year, team_id, status) values ($1, $2, $3, 'drafting') returning id", [c.eval_unit_id, year, team])).rows[0].id;
+      reportIds.push(id);
+      await db.query("insert into public.report_materials (report_id, storage_path, file_name) values ($1, $2, 'r.pdf')", [id, `${id}/view-test.pdf`]);
+      await db.query("insert into public.report_comments (report_id, body, author_id) values ($1, '코멘트', $2)", [id, users.pmo]);
+    }
+    const [repA, repB] = reportIds;
+    assert.equal(await count("select 1 from public.card_report_draft_versions where card_id = any($1) and year = $2", [[A.id, B.id], year]), 2, "판 재료");
+    assert.equal(await count("select 1 from public.card_version_edits where card_id = any($1)", [[A.id, B.id]]), 2, "작성본 판 재료");
+
+    const visible = async (who: string, card: { id: string; uid: string }, rep: number) => asUid(who, async () => [
+      await count("select 1 from public.cards where id = $1", [card.id]),
+      await count("select 1 from public.card_versions where card_id = $1 and period = '2043-01'", [card.id]),
+      await count("select 1 from public.card_edits where card_id = $1 and summary = '열람 시험'", [card.id]),
+      await count("select 1 from public.card_version_edits where card_id = $1", [card.id]),
+      await count("select 1 from public.card_report_drafts where card_id = $1 and year = $2", [card.id, year]),
+      await count("select 1 from public.card_report_draft_versions where card_id = $1 and year = $2", [card.id, year]),
+      await count("select 1 from public.report_draft_edits where card_id = $1 and year = $2", [card.id, year]),
+      await count("select 1 from public.report_outline where card_id = $1 and year = $2", [card.id, year]),
+      await count("select 1 from public.reports where id = $1", [rep]),
+      await count("select 1 from storage.objects where bucket_id = 'card-originals' and name = $1", [`${card.uid}/view-test.png`]),
+    ]);
+    const ALL = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+    const NONE = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert.deepEqual(await visible(v.team, A, repA), ALL, "팀 범위 열람자: 지정 팀");
+    assert.deepEqual(await visible(v.team, B, repB), NONE, "팀 범위 열람자: 다른 팀");
+    assert.equal(await asUid(v.team, () => count("select 1 from public.cards")), inspActive, "지정 팀 활성 카드 전부");
+    assert.deepEqual(await visible(v.all, A, repA), ALL, "전체 열람자");
+    assert.deepEqual(await visible(v.all, B, repB), ALL, "전체 열람자");
+    assert.equal(await asUid(v.all, () => count("select 1 from public.cards")), await count("select 1 from public.cards where status = 'active'"));
+    assert.deepEqual(await visible(v.off, A, repA), NONE, "행 없는 팀 없음 계정");
+
+    // ── 안 보임: 카드 전용 자료·점검표·보고서 추가자료·검토 코멘트·공통 지식(is_member — 팀 없음이라 거짓)
+    for (const who of [v.team, v.all]) {
+      assert.deepEqual(await asUid(who, async () => [
+        await count("select 1 from public.card_materials where card_id = $1", [A.id]),
+        await count("select 1 from public.inspections where card_id = $1", [A.id]),
+        await count("select 1 from public.report_materials where report_id = $1", [repA]),
+        await count("select 1 from public.report_comments where report_id = $1", [repA]),
+        await count("select 1 from public.knowledge_chunks"),
+      ]), [0, 0, 0, 0, 0], who);
+    }
+
+    // ── 쓰기 0(표지가 있어도)
+    for (const who of [v.team, v.all]) {
+      assert.equal((await asUid(who, () => db.query("update public.cards set title = title where id = $1", [A.id]))).affectedRows, 0, "원장 고치기");
+      await rejects(() => asUid(who, () => db.query(`insert into public.card_versions (card_id, period, version, status, data) values ($1, '2043-02', 1, 'draft', coalesce(${DRAFT_IDS}, '{}'))`, [A.id])), /row-level security/);
+      assert.equal((await asUid(who, () => db.query("update public.card_versions set note = 'x' where card_id = $1", [A.id]))).affectedRows, 0, "작성본 고치기");
+      await rejects(() => asUid(who, () => db.query("insert into public.card_report_drafts (card_id, year, spec, model) values ($1, 2044, '{}'::jsonb, 'm')", [A.id])), /row-level security/);
+      assert.equal((await asUid(who, () => db.query("update public.card_report_drafts set model = 'x' where card_id = $1 and year = $2", [A.id, year]))).affectedRows, 0, "과제별 초안 고치기");
+      assert.equal((await asUid(who, () => db.query("update public.reports set status = 'submitted' where id = $1", [repA]))).affectedRows, 0, "보고서 고치기");
+      await rejects(() => asUid(who, () => db.query("insert into public.report_draft_edits (card_id, year, block_index, kind, before, after) values ($1, $2, 0, 'edit', '{}', '{}')", [A.id, year])), /row-level security/);
+      await rejects(() => asUid(who, () => db.query("insert into public.report_comments (report_id, body, author_id) values ($1, 'x', auth.uid())", [repA])), /row-level security/);
+      // AI 관문은 그대로(can_read_card) — 보이는 카드라도 「읽을 수 없는 과제」
+      await rejects(() => asUid(who, () => db.query("select public.start_ai_request('card_assist', $1, null, null, $2::text[])", [A.id, [aiKey(`view-${who}`).hash]])), /읽을 수 없는/);
+    }
+    assert.equal(await count("select 1 from public.ai_requests where user_id = any($1)", [Object.values(v)]), 0, "AI 행 없음");
+
+    // ── 읽기 rpc: 확정 조건 재료(그 팀 보고서만, 열람 카드는 mine)·목차 맥락
+    const submit = (who: string, rep: number) => asUid(who, () => db.query<{ card_id: string; mine: boolean }>("select card_id, mine from public.report_submit_cards($1)", [rep]));
+    const teamCards = await count("select 1 from public.cards where team_id = $1 and status = 'active' and eval_unit_id = $2", [insp, A.eval_unit_id]);
+    const s = (await submit(v.team, repA)).rows;
+    assert.equal(s.length, teamCards);
+    assert.ok(s.every((r) => r.mine));
+    assert.equal((await submit(v.team, repB)).rows.length, 0, "다른 팀 보고서");
+    assert.ok((await submit(v.all, repB)).rows.length > 0, "전체 열람자");
+    assert.ok((await asUid(v.team, () => count("select 1 from public.report_outline_context($1, $2)", [A.eval_unit_id, year]))) > 0, "목차 맥락");
+    assert.equal(await asUid(v.off, () => count("select 1 from public.report_outline_context($1, $2)", [A.eval_unit_id, year])), 0);
+
+    // ── 보관 카드는 안 보임
+    await db.query("update public.cards set status = 'retired' where id = $1", [A.id]);
+    assert.deepEqual((await visible(v.team, A, repA)).slice(0, 8), [0, 0, 0, 0, 0, 0, 0, 0], "보관 카드와 그 행");
+    await db.query("update public.cards set status = 'active' where id = $1", [A.id]);
+
+    // ── 나중에 팀이 생기면 열람 범위는 더는 적용되지 않음(행은 남음 — 부서 담당자로서 지정된 과제만)
+    await db.query("update public.profiles set team_id = $1 where id = $2", [lic, v.team]);
+    assert.deepEqual(await visible(v.team, A, repA), NONE, "팀이 생긴 뒤");
+    assert.equal(await count("select 1 from public.view_scopes where user_id = $1", [v.team]), 1);
+    await db.query("update public.profiles set team_id = null where id = $1", [v.team]);
+    // 사용 중지도 같음
+    await db.query("update public.profiles set active = false where id = $1", [v.all]);
+    assert.deepEqual(await visible(v.all, A, repA), NONE, "사용 중지 뒤");
+    await db.query("update public.profiles set active = true where id = $1", [v.all]);
+
+    // ── 해제: 관리자 + 표지만, 기록
+    assert.equal((await as("pmo", () => db.query("delete from public.view_scopes where user_id = $1", [v.team]))).affectedRows, 0);
+    assert.equal((await asUid(v.team, () => db.query("delete from public.view_scopes where user_id = $1", [v.team]))).affectedRows, 0, "본인도 못 지움");
+    assert.equal((await as("admin", () => db.query("delete from public.view_scopes where user_id = $1", [v.team]), null)).affectedRows, 0);
+    assert.equal((await as("admin", () => db.query("delete from public.view_scopes where user_id = $1", [v.team]))).affectedRows, 1);
+    assert.equal(await count("select 1 from public.access_events where action = 'view_scope_revoked' and target_user_id = $1 and actor_id = $2 and detail = $3::jsonb", [v.team, users.admin, JSON.stringify({ team_id: insp })]), 1);
+    assert.deepEqual(await visible(v.team, A, repA), NONE, "해제 뒤");
+  } finally {
+    await db.query("delete from public.card_versions where period = '2043-01'");
+    await db.query("delete from public.card_edits where summary = '열람 시험'");
+    await db.query("delete from public.report_draft_edits where year = $1", [year]);
+    await db.query("delete from public.card_report_drafts where year = $1", [year]);
+    await db.query("delete from public.report_outline where year = $1", [year]);
+    await db.query("delete from public.inspections where period = '2043-01'");
+    await db.query("delete from public.card_materials where storage_path like '%/view-test.pdf'");
+    await db.query("delete from storage.objects where name like '%/view-test.png'");
+    await db.query("delete from public.reports where id = any($1)", [reportIds]);
+    await db.query("update public.cards set status = 'active' where id = $1", [A.id]);
+    await db.query("delete from public.access_events");
+    await db.query("delete from auth.users where id = any($1)", [Object.values(v)]);
+  }
+});

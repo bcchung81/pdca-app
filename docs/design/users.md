@@ -120,3 +120,13 @@ CLAUDE.md를 40KB 이하로 줄이면서 옮긴 날짜별 결정 배경·실측�
 - **[권한 변경은 `access_events`에 남김. `teams.hq`는]** `teams.hq`는 표시·그룹용이라 권한에 안 쓰며, 원본 오기 「방송미디어부」는 `HQ_CORRECTIONS`(seed-rows.ts)·마이그레이션으로 정정(카드 본문·`cards.hq`는 원본 그대로)
 
 - **「첫 로그인 전」 칩(2026-11-09)**: `/users?status=never`는 활성 부서 담당자 중 `lastSignInAt`이 없는 사람. 이 칩에서만 「메일 주소 복사(N명)」 단추(`components/users/copy-emails.tsx`, `; `로 이음, 휴대폰 폭 숨김).
+
+### 열람 전용 계정(부서장·기관장, 2026-12-11)
+
+사용자 결정: 「부서장, 기관장 전부 열람 권한만 / 수정권한 불필요 / 관리자가 지정 / 부서장은 소속팀의 과제원장·경평 초안을 전체 열람」. role enum은 늘리지 않습니다(앱 35파일·DB is_staff 300여 곳이 「dept_user가 아니면 직원」 가정).
+
+- **열람자** = `profiles.role = 'dept_user'` + `team_id is null` + 활성 + `view_scopes` 행(팀 하나씩, `team_id null` = 전체 팀). 표는 identity PK(profiles·teams를 FK+PK로 잇는 조인 표는 PostgREST 묶어 읽기를 모호하게 만듦 — 11-23 장애), 고유 색인 `(user_id, coalesce(team_id, 0))`. 읽기는 성과관리팀·관리자·본인, 넣기·지우기는 관리자 + 앱 서버 표지, 지정 트리거가 대상(활성·dept_user·팀 없음)을 확인, 권한 변경 기록 `view_scope_granted`·`view_scope_revoked`. 팀이 생기거나 사용 중지되면 범위는 판정에서 빠지고 행은 남음.
+- **보이는 것**: 그 팀 **활성** 과제의 cards·card_versions·card_edits·card_version_edits·card_report_drafts·card_report_draft_versions·report_draft_edits·report_outline·원본 그림 버킷(card-originals)과 그 팀 reports 행 — `20261211120000_view_scopes.sql`이 읽기 정책 10개에 `OR … = ANY ((select private.view_card_ids()))`(initplan)를 더함. 읽기 rpc는 `report_submit_cards`·`report_outline_context`·`mg_biz_stale`만 열람자에게 엶.
+- **안 보이는 것**: 카드 전용 자료·보고서 추가자료(원문·서명 주소)·월간 점검표·검토 코멘트·공통 지식·컨설팅 의견·평가구분 지표·지표 단위 부분·`mg_biz_refs`·`mg_biz_ref_texts`. 쓰기 정책·쓰기 rpc·`start_ai_request`(`can_read_card`)는 그대로라 쓰기·AI는 DB에서도 막힘.
+- **화면**: 열람자는 `?team=` 없이도 늘 「부서 화면 보기」(읽기 전용 — `deptScope`가 열람 범위 팀만 부서 고르기 목록에, `previewWriteBlocked`는 Referer와 무관하게 참, `workspaceData`는 preview를 직원 갈래로 봐 작성본을 보임). 메뉴는 「과제원장」(/my)·「경평 초안」(/my/report) 둘, 「N월에 할 일」 띠 없음. 과제별 초안·보고서 화면의 없는 숫자는 다시 세지 않고 저장값(`storedView` — 첨부·공통 지식을 못 읽어 다시 세면 부풂).
+- **지정**: 관리자만 사용자 옆 창의 「열람 범위」(없음·전체·팀 고르기, `setViewScopes` — 바뀐 행만 넣고 뺌, 트리거 문구 그대로). 관리자만 부서 담당자를 팀 없이 만들 수 있고(`deptTeamMissing` — 붙여넣기 등록은 그대로 팀 필수), 열람 범위가 있는 계정에 팀·성과관리팀 권한을 주면 거절(범위를 먼저 지움).

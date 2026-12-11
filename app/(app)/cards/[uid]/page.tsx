@@ -4,6 +4,7 @@ import { editionLabel } from "../../../../components/cards/card-original";
 import { CardWorkspace } from "../../../../components/cards/card-workspace";
 import { requireUser } from "../../../../lib/auth/dal.ts";
 import { deptScope } from "../../../../lib/auth/scope.ts";
+import { myViewScope } from "../../../../lib/auth/view-scope.ts";
 import { workspaceData } from "../../../../lib/cards/versions.ts";
 import { currentPeriod } from "../../../../lib/cards/view.ts";
 import { monthLabel } from "../../../../lib/format.ts";
@@ -34,10 +35,12 @@ export default async function CardPage({ params, searchParams }: PageProps<"/car
   const timer = pageTimer("/cards/[uid]");
   const user = await requireUser(`/cards/${uid}`);
   timer.mark("gate");
-  const dept = user.role === "dept_user";
+  // 열람 전용 계정(부서 담당자 + 팀 없음 + 열람 범위)은 ?team=이 없어도 늘 부서 화면 보기(읽기 전용)
+  const viewer = user.role === "dept_user" ? await myViewScope(user) : null;
+  const dept = user.role === "dept_user" && !viewer;
   // 부서 화면 보기는 ?team=이 있을 때만 판정(그 밖의 성과관리팀·관리자 방문마다 부서 목록을 조회하지 않게)
   const teamParam = one(sp.team);
-  const scope = !dept && teamParam ? await deptScope(user, sp) : null;
+  const scope = !dept && (teamParam || viewer) ? await deptScope(user, sp) : null;
   // ?team=이 있으면 팀을 못 찾아도(잘못된 id·트랙을 바꿔 그 트랙에 과제가 없는 팀) 읽기 전용 — 원장 편집이 열리지 않게(저장은 Referer로 어차피 거절됨)
   const preview = Boolean(scope);
   const previewTeam = scope?.team ?? null;

@@ -38,9 +38,10 @@ export default async function MyTasksPage({ searchParams }: PageProps<"/my">) {
   const user = await requireUser("/my");
   if (!(await getCardTrack())) return <CardTrackOnly title="내 과제" />;
   timer.mark("gate");
-  const staff = user.role !== "dept_user";
   const sp = await searchParams;
   const scope = await deptScope(user, sp);
+  // 부서 화면 보기(읽기 전용): 성과관리팀·관리자, 또는 열람 전용 계정(lib/auth/view-scope.ts — 늘 읽기 전용)
+  const staff = scope.preview;
   const track = await getTrack();
   const UNITS = boardUnits(track);
   const period = currentPeriod();
@@ -69,7 +70,8 @@ export default async function MyTasksPage({ searchParams }: PageProps<"/my">) {
   const closeHref = boardHref(view, undefined, base);
 
   // 띠는 부서 담당자(팀·과제 있음)와 부서를 고른 부서 화면 보기에만 — 「전체 부서」 보기에서는 숨김. 셈은 lib/cards/my-todo.ts
-  const band = team && submitCards && rows.length ? myTodo({ period, track, rows, versions, inspections: received, drafts: [...submitCards.values()].flat() }) : null;
+  // 열람 전용 계정은 점검 결과를 보지 않으므로 띠도 없음
+  const band = !(staff && user.role === "dept_user") && team && submitCards && rows.length ? myTodo({ period, track, rows, versions, inspections: received, drafts: [...submitCards.values()].flat() }) : null;
   const deptHref = (path: string, extra: Record<string, string> = {}) => {
     const p = new URLSearchParams(base.keep);
     for (const [k, v] of Object.entries(extra)) p.set(k, v);

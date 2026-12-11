@@ -4,12 +4,13 @@ import { revalidatePath } from "next/cache";
 import { type AppRole, type CurrentUser, requireAtLeast } from "../../../lib/auth/dal.ts";
 import { PREVIEW_WRITE_MSG, previewWriteBlocked } from "../../../lib/auth/preview.ts";
 import { isEvalKind } from "../../../lib/evals/kinds.ts";
+import { parseViewScopeInput } from "../../../lib/auth/view-scope.ts";
 import { allowedEmailDomains } from "../../../lib/auth/redirect.ts";
 import { createAdminClient } from "../../../lib/supabase/admin.ts";
 import { logAccess } from "../../../lib/ops/access-log.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import { checkDisplayName } from "../../../lib/users/name.ts";
-import { type PlanContext, extractEmail, planRows } from "../../../lib/users/plan.ts";
+import { type PlanContext, deptTeamMissing, extractEmail, planRows } from "../../../lib/users/plan.ts";
 import { type Db, type ExistingProfile, assignTeamCards, loadMatchTeams, loadProfilesByEmail, logBanFailed, logUserAdded } from "../../../lib/users/service.ts";
 import { type ApplyResult, type ApplyRowInput, type ApplyRowResult, type ExistingLookup, type LookupResponse, PASTE_MAX_ROWS, type TeamOption } from "../../../lib/users/types.ts";
 
@@ -26,6 +27,15 @@ function parseTeam(v: FormDataEntryValue | null): number | null | "invalid" {
   const s = String(v ?? "");
   if (!s) return null;
   return /^\d+$/.test(s) ? Number(s) : "invalid";
+}
+
+const SCOPE_FIRST = "열람 범위가 지정된 계정입니다. 열람 범위를 먼저 지우세요.";
+
+/** 열람 범위(view_scopes)가 있는 계정인가 — 팀·역할을 주기 전에 봄(열람 전용 계정은 팀 없는 부서 담당자). 표가 없거나 오류면 거짓 */
+async function hasViewScope(db: Db, userId: string): Promise<boolean> {
+  const { count, error: e } = await db.from("view_scopes").select("id", { count: "exact", head: true }).eq("user_id", userId);
+  if (e) console.error("hasViewScope", e.code ?? "", e.message);
+  return (count ?? 0) > 0;
 }
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
@@ -83,7 +93,8 @@ export async function updateUser(_prev: UserFormState, formData: FormData): Prom
   if (!isAdmin && target.role !== "dept_user") return error("성과관리팀·관리자 계정은 관리자만 바꿀 수 있습니다.");
   const role = isAdmin ? parseRole(formData.get("role")) : "dept_user";
   if (!role) return error("입력값을 확인해 주세요.");
-  if (role === "dept_user" && team === null) return error("부서 담당자는 팀을 골라야 합니다.");
+  if (deptTeamMissing(me.role, role, team)) return error("부서 담당자는 팀을 골라야 합니다.");
+  if (target.role === "dept_user" && target.team_id === null && (team !== null || role !== "dept_user") && (await hasViewScope(supabase, id))) return error(SCOPE_FIRST);
 
   if (id === me.id && role !== "admin") {
     const { count } = await supabase.from("profiles").select("id", { count: "exact", head: true }).eq("role", "admin").eq("active", true);
@@ -124,7 +135,8 @@ export async function inviteUser(_prev: UserFormState, formData: FormData): Prom
   if (!email || !role || team === "invalid") return error("메일·역할·부서를 확인해 주세요.");
   if (!name.ok) return error(`${name.message}.`);
   const displayName = name.name;
-  if (role === "dept_user" && team === null) return error("부서 담당자는 팀을 골라야 합니다.");
+  // 관리자는 부서 담당자를 팀 없이 만들 수 있음(열람 전용 계정 — 열람 범위는 옆 창에서 지정)
+  if (deptTeamMissing(me.role, role, team)) return error("부서 담당자는 팀을 골라야 합니다.");
   if (!isAdmin && !allowedEmailDomains().includes(email.slice(email.lastIndexOf("@") + 1))) {
     return error(`기관 메일(@${allowedEmailDomains().join(", @")})만 등록할 수 있습니다. 외부 주소는 관리자에게 요청해 주세요.`);
   }
@@ -260,6 +272,55 @@ export async function setEvalManager(userId: string, kind: string, on: boolean):
   return { ok: true, message: on ? `${kind} 평가담당으로 지정했습니다.` : `${kind} 평가담당을 해제했습니다.` };
 }
 
+// ── 열람 범위 지정(관리자만) ────────────────────────────────────────────────────────────────
+
+/**
+ * 열람 전용 계정(부서장·기관장)의 열람 범위를 주어진 값으로 맞춤: 전체(all) 또는 팀 여러 개, 둘 다 비우면 해제. 관리자만.
+ * 지정은 활성·부서 담당자·팀 없는 계정만(DB 트리거가 최종 판정 — 그 예외 문구를 그대로 보여 줌), 해제는 언제나. 기록은 DB 트리거가 남김
+ */
+export async function setViewScopes(userId: string, scope: { all: boolean; teamIds: number[] }): Promise<{ ok: boolean; message: string }> {
+  if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
+  const me = await requireAtLeast("admin", "/users");
+  if (!me) return { ok: false, message: "열람 범위는 관리자만 지정할 수 있습니다." };
+  const want = parseViewScopeInput(scope);
+  if (typeof userId !== "string" || !userId || !want) return { ok: false, message: "입력값을 확인해 주세요." };
+  const supabase = await createClient();
+  const wantTeams: Array<number | null> = want.all ? [null] : want.teamIds;
+  if (wantTeams.length) {
+    const { data: target } = await supabase.from("profiles").select("id, role, active, team_id").eq("id", userId).maybeSingle();
+    if (!target) return { ok: false, message: "계정을 찾을 수 없습니다." };
+    if (!target.active) return { ok: false, message: "사용 중지된 계정에는 열람 범위를 지정할 수 없습니다." };
+    if (target.role !== "dept_user" || target.team_id !== null) return { ok: false, message: "팀이 없는 부서 담당자 계정만 열람 전용으로 지정할 수 있습니다." };
+  }
+  const { data: current, error: readErr } = await supabase.from("view_scopes").select("id, team_id").eq("user_id", userId);
+  if (readErr) {
+    console.error("setViewScopes read", readErr.code ?? "", readErr.message);
+    return { ok: false, message: "열람 범위를 읽지 못했습니다." };
+  }
+  // 바뀐 행만 넣고 뺌(지우고 다시 넣다가 넣기가 실패해 범위가 사라지지 않게)
+  const have = current ?? [];
+  const add = wantTeams.filter((t) => !have.some((r) => r.team_id === t));
+  const drop = have.filter((r) => !wantTeams.includes(r.team_id)).map((r) => r.id);
+  if (add.length) {
+    const { error: insErr } = await supabase.from("view_scopes").insert(add.map((team_id) => ({ user_id: userId, team_id, assigned_by: me.id })));
+    if (insErr) {
+      console.error("setViewScopes add", insErr.code ?? "", insErr.message);
+      // DB 트리거의 거절(raise exception — P0001)은 그 문구를 그대로
+      return { ok: false, message: insErr.code === "P0001" ? insErr.message : "열람 범위를 지정하지 못했습니다." };
+    }
+  }
+  if (drop.length) {
+    const { error: delErr } = await supabase.from("view_scopes").delete().in("id", drop);
+    if (delErr) {
+      console.error("setViewScopes drop", delErr.code ?? "", delErr.message);
+      return { ok: false, message: "열람 범위를 빼지 못했습니다." };
+    }
+  }
+  revalidatePath("/users");
+  if (!add.length && !drop.length) return { ok: true, message: "바뀐 것이 없습니다." };
+  return { ok: true, message: !wantTeams.length ? "열람 범위를 지웠습니다." : want.all ? "전체 팀 열람으로 지정했습니다." : `팀 ${want.teamIds.length}개 열람으로 지정했습니다.` };
+}
+
 // ── 엑셀 붙여넣기 등록 ─────────────────────────────────────────────────────────────────────────
 
 /**
@@ -348,6 +409,8 @@ async function applyPlanned(
     return { line, email: plan.email, status: "created", message: assigned ? `계정을 만들고 팀 과제 ${assigned}장을 담당으로 지정했습니다` : what, assigned };
   }
 
+  // 열람 전용 계정(팀 없는 부서 담당자 + 열람 범위)에 팀·성과관리팀 권한을 주지 않음
+  if (existing.role === "dept_user" && existing.teamId === null && (plan.teamId !== null || pmo) && (await hasViewScope(db, existing.id))) return fail("열람 범위가 지정된 계정입니다 — 열람 범위를 먼저 지우세요");
   if (plan.status === "update") {
     // 성과관리팀 줄에서 팀을 비웠으면 기존 팀은 건드리지 않음. 권한이 바뀌면 그때만 role을 보냄(가드: 관리자만)
     const patch: { display_name: string; team_id?: number | null; role?: "pmo" } = { display_name: plan.name };

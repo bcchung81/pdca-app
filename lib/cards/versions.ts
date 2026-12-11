@@ -142,7 +142,8 @@ export async function workspaceData(user: CurrentUser, uid: string, opts: { prev
   opts.timer?.mark("card"); // 카드 읽기 + 그림 서명 주소(getCardForEdit)
   const supabase = await createClient();
   const period = currentPeriod();
-  const staff = user.role !== "dept_user";
+  // 열람 전용 계정(부서 담당자 권한, 팀 없음)은 늘 preview로 옴 — 성과관리팀 부서 화면 보기와 같은 갈래(작성본 보기·읽기 전용)
+  const staff = user.role !== "dept_user" || Boolean(opts.preview);
   const otherTeam = !staff && (user.team?.id ?? -1) !== card.teamId;
   let initial = card.data;
   let draft: DraftProps | undefined;
