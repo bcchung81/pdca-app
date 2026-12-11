@@ -515,7 +515,13 @@ export function DraftCompose(props: {
                 {props.canWrite && " 아래 칸에 바라는 점을 적고(선택) 보내세요."}
               </p>
               {thread.todo.groups.length > 0 && <TodoList todo={thread.todo} cardHref={props.cardHref} open={todoOpen} onToggle={setTodoOpen} unit={isUnit} />}
-              {props.canWrite && !props.mg && <div className="flex">{btn("draft", "구성안 없이 바로 만들기", () => send("draft"), "quiet", hint("draft"))}</div>}
+              {/* 빈 대화의 글자 단추(요청 칸 보내기 단추는 아이콘뿐이라 — 2026-12-11) */}
+              {props.canWrite && (
+                <div className="flex flex-wrap gap-2">
+                  {btn("outline", "구성안 만들기", () => send("outline"), "primary", hint("outline"))}
+                  {!props.mg && btn("draft", "구성안 없이 바로 만들기", () => send("draft"), "quiet", hint("draft"))}
+                </div>
+              )}
             </div>
           )}
           {thread.turns.length > 0 && (
