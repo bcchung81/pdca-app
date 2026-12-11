@@ -20,6 +20,7 @@ import type { MgOutlineMeta } from "./mg-types.ts";
 import type { OutlineFrame } from "./framework-pick.ts";
 import type { PlanRevise } from "./draft-sources.ts";
 import { type SplitSibling, cleanSplit, matchAxis } from "./split-axes.ts";
+import { tableClaims, tableMisreads, tableRows } from "./table-claims.ts";
 import type { LooseJson } from "../loose-json.ts";
 
 type Json = LooseJson;
@@ -426,9 +427,13 @@ export function cleanMaterials(raw: CompositionOutput["materials"] | undefined, 
     if (kept.length >= max) break;
   }
   const unlinked = unlinkedToNeed(kept, sources, files);
-  const materials = unlinked.materials;
   if (unlinked.warning) warnings.push(unlinked.warning);
-  const unfound = materials.filter((m) => m.kind !== "need" && !m.found);
+  // 표 행 수치의 열 대조(table-claims.ts — 같은 행 그 시점·구분 칸 값이 다르면 「원문 확인」을 주지 않고 따로 경고, EB#1)
+  const rows = unlinked.materials.some((m) => m.kind !== "need" && tableClaims(m.text).length) ? files.flatMap((f) => tableRows(f.text)) : [];
+  const misread = new Map(unlinked.materials.map((m) => [m.id, m.kind === "need" ? [] : tableMisreads(m.text, rows)] as const).filter(([, w]) => w.length));
+  const materials = unlinked.materials.map((m) => (misread.has(m.id) ? { ...m, found: false } : m));
+  if (misread.size) warnings.push(`재료: 표 칸이 다름 — ${[...misread].map(([id, w]) => `${id} ${w.join("·")}`).join(" / ")} — 원문 표의 그 칸 값으로 고치거나 이 재료를 쓰지 않습니다.`);
+  const unfound = materials.filter((m) => m.kind !== "need" && !m.found && !misread.has(m.id));
   if (unfound.length) warnings.push(`재료: 근거 원문에서 구절을 찾지 못한 재료 ${unfound.length}개(${unfound.map((m) => m.id).join("·")}) — 집필 때 쓰지 않거나 원자료로 확인합니다.`);
   const strange = materials.filter((m) => m.kind === "figure" && numberTokens(m.text).some((t) => !known.has(num(t)) && !known.has(num(t).replace(/(%|배)$/, ""))));
   if (strange.length) warnings.push(`재료: 근거에 없는 숫자가 든 수치 재료 ${strange.length}개(${strange.map((m) => m.id).join("·")}).`);

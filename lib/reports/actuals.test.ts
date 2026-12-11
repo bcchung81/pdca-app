@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { type KpiActual, NEED_RE, NEEDS_MAX, TIMING_LABEL, dedupeNeedYear, hasFigure, kpiGaps, ledgerFigure, needsIn, outcomeActualItems, outcomeActuals, periodLabel, periodOf, planOnly, stripNeeds, timingOf, UNDATED_NOTE, undatedOutcomeLines, yearActuals, yearIssues } from "./actuals.ts";
+import { type KpiActual, NEED_RE, NEEDS_MAX, TIMING_LABEL, dedupeNeedYear, hasFigure, kpiGaps, ledgerFigure, needsIn, outcomeActualItems, outcomeActuals, pastTitleIssues, periodLabel, periodOf, planOnly, stripNeeds, timingOf, UNDATED_NOTE, undatedOutcomeLines, yearActuals, yearIssues } from "./actuals.ts";
+import { reportBlockPromptsEv, reportDraftPromptsEv } from "../prompts/sets.ts";
+import { warningLevel } from "./warning-levels.ts";
 import { reportDraftPrompts, reportDraftPromptsMg } from "../prompts/sets.ts";
 import { cleanLine, sectionContext, sectionPrompt } from "./section.ts";
 import { mgMaterialsPrompt } from "./mg-draft.ts";
@@ -340,4 +342,55 @@ test("periodLabel: 시점이 없으면 대괄호·백틱만 걷은 머리 글 �
 test("yearActuals(wide): 칸 글 끝에 괄호 시점이 있으면 머리 시점을 겹쳐 붙이지 않음", () => {
   const card = tableCard([[th("’26.8월")], [td("가짜 처리 30건(’26.8 기준)")]]);
   assert.deepEqual(yearActuals(card, "", { wide: true }).monthly.map((m) => m.line), ["가짜 문자열 120건 처리", "가짜 처리 30건(’26.8 기준)"]);
+});
+
+// ---------------------------------------------------------------------------
+// 평가구분 올해 실적 규칙 하나로(2026-12-11 — .team/ev11 EA#1·#3②, EB#2)
+
+test("yearIssues(unit): 성과 대주제 절(outcomeAt)의 수치 띠가 전년 이전 칸 과반(’25 값 3칸 + 【확인】 1칸)이면 참고 경고 — 일반 절 띠(CE-1 모양)·outcomeAt 없음·경영관리·주요사업은 그대로", () => {
+  const cells = [statsCell("421건 → 552건", "’24→’25년"), statsCell("72건", "’25년"), statsCell("7개소", "’25년"), statsCell("【확인: ’26년 발굴 건수】")];
+  const blocks = [{ kind: "bullets", cells: [] }, statsBlock(cells), statsBlock(cells)];
+  const unit = yearIssues(blocks, [], "", 2026, NEEDS_MAX, { unit: true, outcomeAt: (i) => i === 2 });
+  assert.equal(unit.length, 1, "블록 순번(i)은 blocks 전체 기준 — 성과 절의 2번만");
+  assert.match(unit[0], /^성과 수치 띠 칸 중 3개가 전년 이전 값입니다\(칸 4개 중 — 421건 → 552건·72건·7개소\)/);
+  assert.deepEqual(yearIssues(blocks, [], "", 2026, NEEDS_MAX, { unit: true, outcomeAt: () => false }), [], "일반 절 띠는 지침 §6이 허용(CE-1)");
+  assert.deepEqual(yearIssues(blocks, [], "", 2026, NEEDS_MAX, { unit: true }), [], "outcomeAt이 없으면 보지 않음");
+  assert.deepEqual(yearIssues(blocks, [], "", 2026, NEEDS_MAX, { outcomeAt: () => true }), [], "경영관리(unit 아님)는 그대로");
+  assert.deepEqual(yearIssues(blocks, [], "", 2026, NEEDS_MAX, { biz: true, outcomeAt: () => true }).filter((w) => w.includes("전년 이전 값입니다")), [], "주요사업 가지는 그대로");
+  const half = [statsBlock([statsCell("72건", "’25년"), statsCell("90건", "’26.8 기준")])];
+  assert.deepEqual(yearIssues(half, [], "", 2026, NEEDS_MAX, { unit: true, outcomeAt: () => true }), [], "전년 칸이 절반이면 과반 아님");
+});
+
+test("yearIssues: 올해 칸이 없는 띠의 교정 문구 — 평가구분은 「그 띠의 한 칸만」, 경영관리는 예전 글 그대로", () => {
+  const bare = [statsBlock([statsCell("72건", "’25년"), statsCell("7개소", "’25년")])];
+  assert.ok(yearIssues(bare, [], "", 2026, NEEDS_MAX, { unit: true })[0].endsWith("지표 파일(수치를 근거로 쓰는 것)의 올해 값으로, 둘 다 없으면 그 띠의 한 칸만 【확인: …】 자리표시로 바꿉니다."));
+  assert.ok(yearIssues(bare, [], "", 2026)[0].endsWith("연결 확정한 보고서 추가자료)의 올해 값으로, 둘 다 없으면 【확인: …】 자리표시로 바꿉니다."));
+});
+
+test("pastTitleIssues: 절 제목이 전년 이전 수치·시점으로 끝나면 참고 경고 한 줄(실행 기록 CE-5 제목), 올해 시점·목표·앞머리 시점은 뺌", () => {
+  const titles = [
+    "검사 방식 전환과 위험성평가로 위험요인 발굴 421건→552건(’24→’25년)",
+    "안전관리실 격상과 Control Tower로 도･수급 안전관리 일원화(’25.11)",
+    "유형별 실전훈련 확대로 수혜 3,600만명(2025년)",
+    "’25년 대비 ’26년 위험요인 발굴 20% 확대",
+    "현장 위험요인 발굴 600건 목표(’25 대비)",
+    "’25 지적을 반영한 위험성평가 3단계 고도화와 현장 확산",
+    "재난 대응 훈련 체계 고도화",
+  ];
+  const out = pastTitleIssues(titles, 2026);
+  assert.equal(out.length, 1);
+  assert.match(out[0], /^제목 수치 시점: 절 제목 3개가 전년 이전 수치·시점으로 끝납니다/);
+  assert.equal(warningLevel(out[0]), "info", "기존 앞머리 「제목 수치 시점」 — 참고");
+  assert.deepEqual(pastTitleIssues(titles.slice(3), 2026), []);
+});
+
+test("평가구분 프롬프트: 【확인】 자리 규칙이 하나 — 표 칸·수치 띠 칸(띠는 한 칸만), 문장 줄에는 안 씀(경영관리 재료표 머리 「본문 추진성과·결과 줄에 쓰지 않고 표 칸 일부의 빈 값에만」은 평가구분 요청에 안 나감)", () => {
+  const draft = reportDraftPromptsEv().prompts;
+  const head = draft.request["plan.materialsHead"];
+  assert.ok(head.includes("표 칸·수치 띠 칸의 빈 값에만") && head.includes("그 띠의 한 칸만"), head);
+  assert.ok(!head.includes("표 칸 일부의 빈 값에만"));
+  const sys = Object.values(draft.system).join("\n");
+  assert.ok(sys.includes("【확인: ’26년 ○○ 실적】처럼 채울 자료(지표·단위·기간)를 적은 자리표시는 표 칸과 수치 띠 칸에만 둡니다"));
+  assert.ok(!/표 칸 일부만 【확인: …】/.test(sys), "옛 「표 칸 일부만」(띠를 빠뜨린 글)이 남지 않음");
+  assert.ok(Object.values(reportBlockPromptsEv().prompts.system).join("\n").includes("표 칸·수치 띠 칸에만 【확인: …】"));
 });

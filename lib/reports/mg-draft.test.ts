@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reportDraftPromptsMg, reportOutlinePromptsMg } from "../prompts/sets.ts";
+import { reportDraftPromptsEv, reportDraftPromptsMg, reportOutlinePromptsEv, reportOutlinePromptsMg } from "../prompts/sets.ts";
 import { fillFrom } from "../prompts/template.ts";
 import type { BlockOutput } from "./blocks.ts";
 import { type Composition, limitText } from "./composition.ts";
@@ -524,4 +524,92 @@ test("요청 글 첨부(2026-11-26): HTML 표는 편 글(「칸 | 칸」)로 넣
   assert.ok(numberFinder(raw)("1,240"), "숫자 대조는 원문 그대로");
   assert.deepEqual([...knownNumbers(card, raw)].sort(), [...knownNumbers(card, flattenHtmlTables(raw))].sort(), "원문과 편 글의 아는 숫자가 같음");
   assert.equal(mgMaterialsPrompt(p, card, ctx, 2026, [3], [{ name: "a.hwp", text: "표 없는 글", relation: "card" }]).includes("표 없는 글"), true, "표가 없으면 글 그대로");
+});
+
+test("평가구분 구성안 분량 안내(2026-12-11 EA#2·EC#8): 평가내용 줄에 블록 수 감(블록 수 감 × 쪽 비율)·절 수 하한 ≥ 설정 대주제 수 합·쪽 근거가 규정일 때만 「넘기지 않음」", () => {
+  const op = reportOutlinePromptsEv().prompts;
+  const dp = reportDraftPromptsEv().prompts;
+  const limits = { parts: 12, blocks: 36 };
+  // 표본 CE-5 모양: 5쪽(판면 그대로) = 평가내용 1쪽·2쪽·2쪽, 대주제 2·3·3
+  const items = [
+    { no: 1, title: "더미 1", pages: 1, themes: 2 },
+    { no: 2, title: "더미 2", pages: 2, themes: 3 },
+    { no: 3, title: "더미 3", pages: 2, themes: 3 },
+  ];
+  const v = mgVolumePrompt(op, 5, { pageMm: PAGE_MM.height, limits, items, extra: dp });
+  assert.doesNotMatch(v, /\{\{\w+\}\}/);
+  assert.match(v, /블록은 모두 30개 안팎/);
+  assert.deepEqual([...v.matchAll(/평가내용 (\d)\. 더미 \d: \d쪽\(약 \d+mm\) · 블록 약 (\d+)개/g)].map((m) => [Number(m[1]), Number(m[2])]), [[1, 6], [2, 12], [3, 12]], "30개 × 쪽 비율 — 평가내용 3이 6개로 짜이던 표본");
+  assert.match(v, /위 블록 30개를 평가내용 쪽 비율로 나눈 값/);
+  // 쪽 근거: 없거나 「규정」이면 넘기지 않음, 「전년 기준」이면 ±25%
+  assert.match(v, /쪽 근거: 5쪽은 평가구분 작성 기준의 규정 쪽수라 넘기지 않습니다/);
+  assert.equal(mgVolumePrompt(op, 5, { pageMm: PAGE_MM.height, limits, items, extra: dp, basis: "규정" }), v);
+  const loose = mgVolumePrompt(op, 5, { pageMm: PAGE_MM.height, limits, items, extra: dp, basis: "전년 기준" });
+  assert.doesNotMatch(loose, /\{\{\w+\}\}/);
+  assert.match(loose, /규정이 아닌 전년 기준 쪽수\(어림 목표\)라 넘기지 않는 것보다 목표의 ±25% 안/);
+  assert.match(loose, /쪽은 전년 기준 — 어림 목표/);
+  assert.doesNotMatch(loose, /규정 쪽수라 넘기지 않습니다|쪽은 규정 —|규정 분량 초과/);
+  // 절 수 하한: 2쪽(쪽당 2~3절 → 4~6)인데 재료 있는 평가내용의 설정 대주제가 8개면 8부터
+  const parts = (s: string) => [...s.matchAll(/절 (\d+)개 → /g)].map((m) => Number(m[1]));
+  const two = items.map((x) => ({ ...x, pages: x.pages * 0.4 }));
+  assert.deepEqual(parts(mgVolumePrompt(op, 2, { limits, items: two.map((x) => ({ no: x.no, title: x.title, pages: x.pages })), extra: dp })), [4, 5, 6], "대주제 수를 모르면 지금 셈");
+  assert.deepEqual(parts(mgVolumePrompt(op, 2, { limits, items: two, extra: dp })), [8]);
+  assert.deepEqual(parts(mgVolumePrompt(op, 2, { limits: { parts: 7, blocks: 21 }, items: two, extra: dp })), [7], "절 상한에서 자름");
+  // 재료 없는 평가내용(need)의 대주제는 하한에 안 셈
+  assert.deepEqual(parts(mgVolumePrompt(op, 2, { limits, items: two.map((x) => (x.no === 1 ? x : { ...x, need: true })), extra: dp }))[0], 2, "남는 0.4쪽 → 하한 max(1, 0, 대주제 2)");
+});
+
+test("경영관리 구성안 분량 글은 평가구분 값(basis·themes)을 줘도 그대로 — 쪽 근거·블록 수 감 줄 없음", () => {
+  const op = reportOutlinePromptsMg().prompts;
+  for (const pages of [0.5, 1, 1.5, 3, 8]) {
+    const v = mgVolumePrompt(op, pages);
+    assert.equal(mgVolumePrompt(op, pages, { basis: "전년 기준" }), v);
+    assert.doesNotMatch(v, /쪽 근거|블록 약 \d+개/);
+  }
+});
+
+test("평가구분 집필 분량 글(2026-12-11 EC#8): 쪽 근거가 규정이거나 없으면 「넘기지 않음」, 그 밖은 ±25% — 경영관리 집필 글은 basis를 줘도 그대로", () => {
+  const dp = reportDraftPromptsEv().prompts;
+  const items = [{ no: 3, title: "더미 3", pages: 1 }, { no: 4, title: "더미 4", pages: 0.5 }];
+  const at = { ...strictCtx, pages: 1.5 };
+  const ruled = mgPlanPrompt(dp, plan, at, null, items);
+  assert.doesNotMatch(ruled, /\{\{\w+\}\}/);
+  assert.match(ruled, /쪽 근거: 1\.5쪽은 평가구분 작성 기준의 규정 쪽수라 평가내용별 쪽 목표를 넘기지 않습니다/);
+  assert.match(ruled, /평가내용별 쪽 목표\(규정 —/);
+  assert.match(ruled, /평가내용 3\. 더미 3: 1쪽/);
+  assert.equal(mgPlanPrompt(dp, plan, { ...at, basis: "규정" }, null, items), ruled);
+  const loose = mgPlanPrompt(dp, plan, { ...at, basis: "전년 기준" }, null, items);
+  assert.doesNotMatch(loose, /\{\{\w+\}\}/);
+  assert.match(loose, /쪽 근거: 1\.5쪽은 규정이 아닌 전년 기준 쪽수\(어림 목표\)라 .*±25% 안/);
+  assert.match(loose, /평가내용별 쪽 목표\(전년 기준 — 규정이 아닌 어림 목표/);
+  assert.doesNotMatch(loose, /규정 쪽수라|쪽 목표\(규정 —|쪽 수가 규정이므로/);
+  const p = reportDraftPromptsMg().prompts;
+  const mg = mgPlanPrompt(p, plan, at);
+  assert.equal(mgPlanPrompt(p, plan, { ...at, basis: "전년 기준" }), mg);
+  assert.doesNotMatch(mg, /쪽 근거/);
+});
+
+test("평가구분 집필 점검 연결(FX R3② — EA#3②): 절 제목이 「…(’24→’25년)」로 끝나면 「제목 수치 시점」 참고 경고 — 집필 점검·다시 점검 같음, 경영관리는 없음", () => {
+  const out = { caption: "", parts: [{ key: "3.1.가", title: "위험성평가로 위험요인 발굴 421건→552건(’24→’25년)", blocks: [blk({ label: "추진배경", items: ["직무교육 체계 개편"] })] }] };
+  const heads = (w: string[]) => w.filter((x) => x.startsWith("제목 수치 시점:"));
+  const u = verifyMgDraft(out, card, plan, { ...ctx, subject: "unit" }, "", "", 2026);
+  assert.equal(heads(u.warnings).length, 1, u.warnings.join("\n"));
+  assert.equal(heads(recheckMgSection(u.spec, card, "", 2026, undefined, { subject: "unit" }).warnings).length, 1, "다시 점검도");
+  assert.deepEqual(heads(verifyMgDraft(out, card, plan, ctx, "", "", 2026).warnings), [], "경영관리");
+});
+
+test("평가구분 집필 점검(2026-12-11 EB#2): 성과 대주제 절의 수치 띠만 전년 칸 과반 참고 경고(yearIssues outcomeAt — 설정 성과 대주제·성과 대주제 이름), 일반 절·경영관리는 없음", () => {
+  const cell = (head: string, note: string) => ({ head, tag: "", bullets: ["설명"], note });
+  const band = blk({ kind: "stats", label: "추진성과", cells: [cell("72건", "’25년"), cell("7개소", "’25년"), cell("【확인: ’26년 건수】", "")] });
+  const out = { caption: "", parts: [{ key: "3.1.가", title: "t", blocks: [blk({ label: "추진배경", items: ["직무교육 체계 개편"] }), band] }] };
+  const uctx: MgDraftContext = { ...ctx, subject: "unit" };
+  const past = (w: string[]) => w.filter((x) => x.startsWith("올해 실적: 성과 수치 띠"));
+  const themed = verifyMgDraft(out, card, plan, { ...uctx, closeThemes: [{ evalNo: 3, title: "대주제 1" }] }, "", "", 2026);
+  assert.equal(past(themed.warnings).length, 1, "설정 성과 대주제의 절");
+  assert.equal(past(recheckMgSection(themed.spec, card, "", 2026, undefined, { subject: "unit" }).warnings).length, 1, "다시 점검도 같은 판정");
+  const named = { ...plan, mg: { ...plan.mg!, parts: plan.mg!.parts.map((p) => (p.key === "3.1.가" ? { ...p, themeTitle: "주요 추진성과" } : p)) } };
+  assert.equal(past(verifyMgDraft(out, card, named, uctx, "", "", 2026).warnings).length, 1, "대주제 이름이 성과 대주제");
+  assert.deepEqual(past(verifyMgDraft(out, card, plan, uctx, "", "", 2026).warnings), [], "성과 대주제가 아닌 절(CE-1 모양)");
+  assert.deepEqual(past(verifyMgDraft(out, card, plan, { ...uctx, closeThemes: [{ evalNo: 4, title: "대주제 1" }] }, "", "", 2026).warnings), [], "다른 평가내용에만 성과 대주제");
+  assert.deepEqual(past(verifyMgDraft(out, card, plan, { ...ctx, closeThemes: [{ evalNo: 3, title: "대주제 1" }] }, "", "", 2026).warnings), [], "경영관리");
 });

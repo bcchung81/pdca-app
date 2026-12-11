@@ -96,6 +96,10 @@ export const WARNING_HEADS: Readonly<Record<string, WarningLevel>> = {
 /** 앞머리로 못 가리는 글·앞머리 예외(위에서부터 먼저 맞는 것). 글은 바꾸지 않고 등급만 정함 */
 export const WARNING_RULES: ReadonlyArray<{ test: RegExp; level: WarningLevel }> = [
   { test: /^올해 실적: 자리표시가 \d+개/, level: "info" },
+  // 평가구분 성과 대주제 절 수치 띠의 전년 칸 과반(actuals.ts yearIssues unit·outcomeAt, 2026-12-11 EB#2) — 할 일은 같은 「올해 실적」이라 참고
+  { test: /^올해 실적: 성과 수치 띠 칸 중 \d+개가 전년 이전 값/, level: "info" },
+  // 평가구분 구성안 모자람(evPlanVolumeWarnings 「…의 NN%입니다」, 2026-12-11 FX R1 — 지표 작성 지침이 블록 수를 정하면 모자랄 수 있어 참고). 넘침은 막힘 그대로
+  { test: /^구성안 분량: .*의 \d+%입니다/, level: "info" },
   { test: /^판면: .*빕니다/, level: "info" },
   { test: /^판면: .*넘칩니다/, level: "block" },
   { test: /^분량: .*대비 \+\d+%/, level: "block" },

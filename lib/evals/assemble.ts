@@ -96,7 +96,7 @@ export function evAssemble(input: EvAssembleInput): EvAssembled {
   const made = evBuild({ unit: view, files, ledgers });
   const card = made.card;
   // 추진성과 원장 보강은 그 평가내용 줄만·표지 걷기(readLedgerTag), 전체 분량 경고는 보강 목표와 같은 셈(evFillVolume — 절이 선 평가내용만)
-  const mg: MgDraftContext = { ...evContext({ unit: view, ledgers, format }), ledgerTag: readLedgerTag, volume: evFillVolume(evItemPages(view), view.pagesBasis), subject: "unit" };
+  const mg: MgDraftContext = { ...evContext({ unit: view, ledgers, format }), ledgerTag: readLedgerTag, volume: evFillVolume(evItemPages(view), view.pagesBasis), subject: "unit", ...(view.pagesBasis ? { basis: view.pagesBasis } : {}) };
   const actuals = evActuals(ledgers, today, view.itemMode);
   const lens = evalLens({ ...view, findings: input.findings.unit }, { findings: input.findings.kind });
   const k = evKnown({ files, ledgers, lens, planSubject: view.planSubject });

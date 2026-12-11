@@ -682,7 +682,7 @@ function unitPartMerge(p: UnitPrepared, o: UnitOutline, out: MgOutlineOutput, ke
   const { hayKey, known } = evidenceOf(p.card.data, p.known, p.quoteOnly);
   const cleaned = cleanMgComposition(out, hayKey, known, { indicator: p.mg.indicator, prior: p.mg.prior, axis: o.outline.mg?.axis ?? "", files: p.files, ...(p.mg.pageMm ? { pageMm: p.mg.pageMm } : {}), ...(p.mg.closeThemes ? { closeThemes: p.mg.closeThemes } : {}) }, limits);
   const merged = replaceMgPart(o.outline, cleaned.composition, key, { story, frame }, limits);
-  const data = merged.changed ? addMgDataBlocks(merged.composition, p.mg.pages, key, p.mg.pageMm ?? undefined, limits) : { composition: merged.composition, notes: [] };
+  const data = merged.changed ? addMgDataBlocks(merged.composition, p.mg.pages, key, p.mg.pageMm ?? undefined, limits, p.year) : { composition: merged.composition, notes: [] };
   // 평가내용별 분량 묶음은 다시 짠 절의 평가내용을 재고 그 절 블록만 덞(다른 절은 그대로 — evPlanTrim only)
   const items = evItemPages(p.unit.view);
   const trim = merged.changed ? evPlanTrim(data.composition, items, { pageMm: p.mg.pageMm ?? undefined, only: key, prev: o.outline }) : { composition: data.composition, notes: [] };
@@ -710,7 +710,7 @@ async function runUnitReportOutline(unitId: string, sources: DraftSources | unde
       const { hayKey, known: numbers } = evidenceOf(jp.card.data, jp.known, jp.quoteOnly);
       // 평가 항목(평가내용·착안사항 — 지표 설정), 절 성과 재료(확정 매칭 원장의 성과 줄)
       const cleaned = cleanMgComposition(oc.output, hayKey, numbers, { indicator: jp.mg.indicator, prior: jp.mg.prior, outcomes: ledgerOutcomeItems(jp.card.data, cleanLine, Infinity), files: jp.files, items: jp.mg.items, ...(jp.mg.pageMm ? { pageMm: jp.mg.pageMm } : {}), ...(jp.mg.closeThemes ? { closeThemes: jp.mg.closeThemes } : {}), renumberMarks: true }, limits);
-      const data = addMgDataBlocks(cleaned.composition, jp.mg.pages, undefined, jp.mg.pageMm ?? undefined, limits);
+      const data = addMgDataBlocks(cleaned.composition, jp.mg.pages, undefined, jp.mg.pageMm ?? undefined, limits, jp.year);
       // 평가내용별 분량 묶음(배정 쪽에 비례한 블록·어림 예산 — 넘치면 덜 수 있는 블록부터 덜고, 남은 넘침은 막힘 경고)
       const items = evItemPages(jp.unit.view);
       const trim = evPlanTrim(data.composition, items, { pageMm: jp.mg.pageMm ?? undefined });

@@ -12,7 +12,7 @@ import { inspectionCardText } from "../ai/inspect.ts";
 import { KB_MG_SECTIONS, KB_SECTIONS } from "../knowledge/kb-sections.ts";
 import { flattenHtmlTables } from "../knowledge/rich-text.ts";
 import { type Descriptions, type PromptSet, type PromptSpec, described, fillFrom } from "../prompts/template.ts";
-import { NEEDS_MAX, type YearActuals, stripNeeds, yearIssues } from "./actuals.ts";
+import { NEEDS_MAX, type YearActuals, pastTitleIssues, stripNeeds, yearIssues } from "./actuals.ts";
 import { BLOCK_OUT_FIELDS, type Block, FIGURE_LABEL, blockOutSchema, blockTexts, cleanBlocks, isGridTable } from "./blocks.ts";
 import { type LedgerTagReader, fillClosingOutcome } from "./mg-close.ts";
 import type { FillVolume } from "./mg-fill.ts";
@@ -26,7 +26,8 @@ import { MG_FRAMEWORKS } from "./frameworks-mg.ts";
 import { storyLabel } from "./frameworks.ts";
 import { GROUND_WEAK, bigramSet, groundScores } from "./ground.ts";
 import { LENS_GROUPS, type LensRef } from "./lens.ts";
-import { MG_LIMITS, type MgLimits, type MgPriorSection, mgCloseRule, mgClosePrompt, mgPartLabel, partOrder, skeletonLines, unclosedPartKeys } from "./mg-outline.ts";
+import { MG_LIMITS, type MgLimits, type MgPriorSection, isCloseTarget, mgCloseRule, mgClosePrompt, mgPartLabel, partOrder, skeletonLines, unclosedPartKeys } from "./mg-outline.ts";
+import { isOutcomeTheme } from "./mg-outcomes.ts";
 import type { MgCloseTheme, MgDraftMeta, MgPart } from "./mg-types.ts";
 import type { MgItem } from "./mg-items.ts";
 import { PDCA_REQUEST_SECTIONS, mgPdcaPrompt, mgPdcaSkeleton } from "./mg-pdca.ts";
@@ -61,6 +62,8 @@ export interface MgDraftContext {
   cardAsOf?: string;
   /** 한 쪽 높이(mm — 평가구분 지표의 판형 환산, MgDraftMeta.pageMm). 분량 mm 예산에만 씀. 없으면 판면 높이(PAGE_MM.height) — 경영관리는 늘 없음 */
   pageMm?: number | null;
+  /** 평가구분 지표: 쪽 근거(지표 설정 pagesBasis — 규정·내부 배정·전년 기준, 2026-12-11 EC#8). 「규정」이 아니면 구성안·집필 분량 글이 「넘기지 않음」 대신 「±25% 안」. 없으면(경영관리) 지금 글 */
+  basis?: string;
   /** 평가구분 지표: 원장 줄 출처 표지 읽기(lib/evals/unit-card.ts readLedgerTag) — 추진성과 원장 보강이 그 평가내용 줄만 고르고 표지를 걷음(fillClosingOutcome tagOf). 없으면(경영관리) 지금 고르기 */
   ledgerTag?: LedgerTagReader;
   /**
@@ -314,6 +317,8 @@ export interface MgItemPages {
    * 쪽·높이·블록 수·절 수에서 이 쪽을 빼고 평가내용별 줄도 안 냄. 집필(mgPlanPrompt)은 이 표지 대신 승인된 구성안의 절로 가름. 없으면 지금 셈
    */
   need?: boolean;
+  /** 이 평가내용의 설정 대주제 수(평가구분 지표 — 구성안 분량 안내의 절 수 하한에 재료 있는 평가내용 것만 더함, 2026-12-11 EA#2). 없으면 0 */
+  themes?: number;
 }
 
 /** 구성안 분량 글 선택값(평가구분 지표). 하나도 주지 않으면 지금 글 그대로 */
@@ -326,16 +331,29 @@ export interface MgVolumeOpts {
   items?: MgItemPages[];
   /** 최소 짜임(할당 1쪽 이하 — lib/evals/engine.ts evMinShape): 절 수 = 대주제 수(대주제 본문만 — 절 표지 없음), 블록 수 감 = blocks, volume.min 줄. 없으면 쪽당 2~3절 */
   min?: { themes: number; blocks: number };
-  /** items·min 줄(volume.items·volume.item·volume.min)을 채울 묶음 — 평가구분 절은 집필 묶음(report-draft-ev)에 있음. 없으면 p */
+  /** min 줄(volume.min)과 p가 평가구분 구성안 묶음이 아닐 때의 items 줄(volume.items·volume.item)을 채울 묶음 — 평가구분 절은 집필 묶음(report-draft-ev)에 있음. 없으면 p */
   extra?: PromptSet;
+  /** 쪽 근거(지표 설정 pagesBasis — 규정·내부 배정·전년 기준). 「규정」이 아니면 평가구분 구성안 글이 「넘기지 않음」 대신 「±25% 안」(2026-12-11 EC#8). 없으면 규정 */
+  basis?: string;
 }
 
 /** 평가내용별 쪽 목표 줄(volume.items·volume.item — 구성안·집필 분량 글 공용). 쪽이 0보다 큰 평가내용이 없으면 빈 목록 */
-function itemPageLines(p: PromptSet, items: readonly MgItemPages[] | undefined, pageMm: number): string[] {
+function itemPageLines(p: PromptSet, items: readonly MgItemPages[] | undefined, pageMm: number, basis?: string): string[] {
   const list = (items ?? []).filter((x) => x.pages > 0);
   if (!list.length) return [];
-  return [fillFrom(p, "request", "volume.items"), ...list.map((x) => fillFrom(p, "request", "volume.item", { no: x.no, title: x.title, pages: x.pages, height: Math.round(x.pages * pageMm) }))];
+  // 평가구분 집필 묶음(report-draft-ev)은 쪽 근거가 「규정」이 아닐 때 volume.items.loose(2026-12-11 EC#8)
+  const head = basisRule(basis) === "loose" && "volume.items.loose" in p.request ? fillFrom(p, "request", "volume.items.loose", { basis: basis ?? "" }) : fillFrom(p, "request", "volume.items");
+  return [head, ...list.map((x) => fillFrom(p, "request", "volume.item", { no: x.no, title: x.title, pages: x.pages, height: Math.round(x.pages * pageMm) }))];
 }
+
+/**
+ * 성과 대주제 절인가(평가구분 수치 띠 전년 칸 과반 검사 yearIssues outcomeAt — mg-data-blocks.ts outcomePart와 같은 판정, 그 모듈이 이 모듈을 import해 따로 둠):
+ * 대주제 이름이 성과 대주제이거나, 그 평가내용에 설정 성과 대주제가 있고 그 대주제 절. 성과 대주제가 없는 평가내용은 isCloseTarget이 늘 참이라 some(evalNo)로 막음
+ */
+const outcomePart = (p: MgPart | undefined, themes?: readonly MgCloseTheme[]) => Boolean(p && (isOutcomeTheme(p.themeTitle) || ((themes ?? []).some((t) => t.evalNo === p.evalNo) && isCloseTarget(p, themes))));
+
+/** 쪽 근거 → 분량 글 갈래: 없거나 「규정」이면 rule(넘기지 않음), 그 밖은 loose(±25% 안) */
+const basisRule = (basis: string | undefined) => (!basis || basis === "규정" ? "rule" : "loose");
 
 /**
  * 분량 안내에 쓸 쪽(평가구분 지표 — 2026-11-24 표본 SG-3: 8쪽 중 재료 있는 평가내용 4쪽인데 8쪽 기준 블록 21개를 안내해 평가내용마다 약 3쪽이 됨):
@@ -353,6 +371,8 @@ function shareOf(pages: number | null | undefined, drop: readonly MgItemPages[])
  * limits = 절 상한, items = 평가내용별 쪽 목표 줄, min = 최소 짜임(절 수·블록 수 감을 그 값으로 + volume.min 줄).
  * 블록 수 감·절 수는 판면 기준 환산 쪽(배정 쪽 × pageMm ÷ 판면 높이)으로 셈(2026-11-24 표본 — 배정 6쪽 × 112mm를 6쪽으로 세어 블록 36개를 안내했음, 환산 약 2.6쪽이면 16개)
  * items에 재료 없는 평가내용(need)이 있으면 쪽·높이·블록 수·절 수는 그 쪽을 뺀 몫(shareOf)으로 세고 그 평가내용 줄은 안 냄
+ * 평가구분 구성안 묶음(report-outline-ev, 2026-12-11 EA#2·EC#8): 쪽 근거(basis)가 「규정」일 때만 「넘기지 않음」(아니면 「±25% 안」), 평가내용 줄은 그 묶음의 volume.item(블록 수 감 = 블록 수 감 × 쪽 비율),
+ * 절 수 하한 ≥ 재료 있는 평가내용의 설정 대주제 수 합(items[].themes). 경영관리 묶음은 지금 글 그대로
  */
 export function mgVolumePrompt(p: PromptSet, pages: number | null | undefined, opts: MgVolumeOpts = {}): string {
   const n = targetPages(shareOf(pages, (opts.items ?? []).filter((x) => x.need)));
@@ -362,9 +382,15 @@ export function mgVolumePrompt(p: PromptSet, pages: number | null | undefined, o
   const height = Math.round(n * pageMm);
   const eq = opts.pageMm && opts.pageMm !== PAGE_MM.height ? (n * opts.pageMm) / PAGE_MM.height : n;
   const cap = opts.min ? opts.min.blocks : planBlockCap(eq);
-  const lo = opts.min ? opts.min.themes : Math.min(limits.parts, Math.max(1, Math.floor(eq * 2)));
+  const kept = opts.items?.filter((x) => !x.need);
+  // 평가구분: 절 수 하한 ≥ 재료 있는 평가내용의 설정 대주제 수 합(2026-12-11 EA#2 — 대주제마다 절이나 본문 하나)
+  const themes = (kept ?? []).reduce((s, x) => s + (x.themes ?? 0), 0);
+  const lo = opts.min ? opts.min.themes : Math.min(limits.parts, Math.max(1, Math.floor(eq * 2), themes));
   const hi = opts.min ? opts.min.themes : Math.min(limits.parts, Math.max(lo, Math.ceil(eq * 3)));
   const marks = "가나다라마바사아";
+  // 평가구분 구성안 묶음(report-outline-ev — 쪽 근거 절이 있음): 쪽 근거 글·평가내용별 블록 수 감. 경영관리 묶음은 지금 글 그대로
+  const ev = "volume.limit.rule" in p.request;
+  const rule = basisRule(opts.basis);
   const lines = [fillFrom(p, "request", "volume.head", { pages: n, pageMm: PAGE_MM.height, height, blocks: cap, evalMm: HEAD_PART_MM.biz, themeMm: HEAD_PART_MM.task, titleMm: titleMm("", []).toFixed(1), costs: costLines() })];
   for (let k = lo; k <= hi; k++) {
     // 최소 짜임은 대주제 본문 k개(절 표지 없음 — 대주제 띠만), 아니면 한 대주제의 절 k개
@@ -373,7 +399,13 @@ export function mgVolumePrompt(p: PromptSet, pages: number | null | undefined, o
     lines.push(fillFrom(p, "request", "volume.part", { parts: k, area, perPart: Math.round(area / k), perBlocks: Math.max(1, Math.round(cap / k)) }));
   }
   const ex = opts.extra ?? p;
-  lines.push(...itemPageLines(ex, opts.items?.filter((x) => !x.need), pageMm));
+  if (ev) lines.push(fillFrom(p, "request", `volume.limit.${rule}`, { pages: n, basis: opts.basis ?? "" }));
+  const listed = (kept ?? []).filter((x) => x.pages > 0);
+  if (ev && listed.length) {
+    // 평가내용별 블록 수 감 = 지표 블록 수 감 × 그 평가내용 쪽 비율(2026-12-11 EA#2 — CE-5 평가내용 3이 배정의 48%인 블록 6개)
+    lines.push(fillFrom(p, "request", `volume.items.${rule}`, { basis: opts.basis ?? "", blocks: cap }));
+    lines.push(...listed.map((x) => fillFrom(p, "request", "volume.item", { no: x.no, title: x.title, pages: x.pages, height: Math.round(x.pages * pageMm), blocks: Math.max(1, Math.round((cap * x.pages) / n)) })));
+  } else lines.push(...itemPageLines(ex, kept, pageMm));
   if (opts.min) lines.push(fillFrom(ex, "request", "volume.min", { pages: n, themes: opts.min.themes }));
   lines.push(fillFrom(p, "request", "volume.tail"));
   return lines.join("\n");
@@ -403,7 +435,7 @@ function mgLimitText(b: Composition["blocks"][number]): string {
  * 평가구분 지표: 한 쪽 높이는 ctx.pageMm → 구성안 mg.pageMm → 판면 높이 순(mm 예산만), items(평가내용별 쪽 목표)를 주면 분량 줄 뒤에 volume.items·volume.item 줄(집필 묶음 report-draft-ev). 없으면 지금 글.
  * items를 주면 구성안에 절이 없는 평가내용(「자료 필요」)의 쪽은 분량 글의 쪽·높이·블록 영역에서 빼고 그 줄도 안 냄(shareOf — 구성안 mgVolumePrompt·보강 목표 evFillVolume과 같은 뜻)
  */
-export function mgPlanPrompt(p: PromptSet, c: Composition, ctx: Pick<MgDraftContext, "indicator" | "prior" | "pages" | "pageMm" | "closeThemes">, revise?: PlanRevise | null, items?: readonly MgItemPages[]): string {
+export function mgPlanPrompt(p: PromptSet, c: Composition, ctx: Pick<MgDraftContext, "indicator" | "prior" | "pages" | "pageMm" | "closeThemes" | "basis">, revise?: PlanRevise | null, items?: readonly MgItemPages[]): string {
   const r = (key: RequestKey, vars: Record<string, string | number> = {}) => fillFrom(p, "request", key, vars);
   const lines = [r("plan.head", { message: c.message || "—", points: c.points.join(" · ") || "—" })];
   const conflicts = c.mg?.conflicts ?? [];
@@ -420,7 +452,9 @@ export function mgPlanPrompt(p: PromptSet, c: Composition, ctx: Pick<MgDraftCont
     const head = mgSpecHeight(headOnly(parts));
     const area = Math.max(0, Math.round(height - head));
     lines.push(r("volume.plan", { pages, parts: parts.length, blocks: c.blocks.length, height, headMm: Math.round(head), area, perPart: Math.round(area / parts.length), perBlock: c.blocks.length ? Math.round(area / c.blocks.length) : area, costs: costLines() }));
-    lines.push(...itemPageLines(p, items?.filter((x) => planned.has(x.no)), pageMm));
+    // 평가구분 집필 묶음(report-draft-ev — 쪽 근거 절이 있음): 쪽 근거 줄(2026-12-11 EC#8). 경영관리 묶음은 지금 글 그대로
+    if ("volume.limit.rule" in p.request) lines.push(fillFrom(p, "request", `volume.limit.${basisRule(ctx.basis)}`, { pages, basis: ctx.basis ?? "" }));
+    lines.push(...itemPageLines(p, items?.filter((x) => planned.has(x.no)), pageMm, ctx.basis));
   }
   let n = 0;
   for (const part of parts) {
@@ -655,7 +689,8 @@ export function verifyMgDraft(out: MgDraftOutput, card: Json, plan: Composition,
   if (open.length) warnings.push(closeWarning(open, strict));
   // 블록 제목 화살표·표기 없는 상자(참고 — 두 트랙 공용, lib/reports/title-checks.ts, 2026-10-28)
   warnings.push(...guardFigures(blocks, at), ...dropped, ...closed.warnings, ...mgShapeWarnings(spec, ctx.volume, unit), ...styleWarnings(spec), ...arrowTitleWarnings(blocks), ...bareBoxWarnings(blocks), ...textShapeWarnings(blocks));
-  if (year) warnings.push(...yearIssues(blocks, [], text, year, needsCap(used.length), unit ? { unit } : {}).map((x) => `올해 실적: ${x}`));
+  if (year) warnings.push(...yearIssues(blocks, [], text, year, needsCap(used.length), unit ? { unit, outcomeAt: (i) => outcomePart(used.find((p) => p.key === at[i]), closeThemes) } : {}).map((x) => `올해 실적: ${x}`));
+  if (year && unit) warnings.push(...pastTitleIssues(used.map((p) => p.title), year));
   const where = unit ? "근거 자료" : extraText.trim() ? "카드·근거 자료" : "카드";
   if (unknownNumbers.length) warnings.push(`${where}에 없는 숫자 ${unknownNumbers.length}개 — 원자료로 확인하거나 지워 주세요: ${unknownNumbers.slice(0, 8).join(", ")}`);
   if (imagePending.length) warnings.push(imagePendingWarning(imagePending));
@@ -695,7 +730,8 @@ export function recheckMgSection(spec: ReportSectionSpec, card: Json, extraText 
   const open = next.mg ? unclosedParts(next.mg.parts, next.blocks ?? [], next.mg.at, strict, next.mg.closeThemes) : [];
   if (open.length) warnings.push(closeWarning(open, strict));
   warnings.push(...mgShapeWarnings(next, opts.volume, unit), ...styleWarnings(next), ...arrowTitleWarnings(next.blocks ?? []), ...bareBoxWarnings(next.blocks ?? []), ...textShapeWarnings(next.blocks ?? []));
-  if (year) warnings.push(...yearIssues(next.blocks ?? [], [], text, year, needsCap(next.mg?.parts.length ?? 1), unit ? { unit } : {}).map((x) => `올해 실적: ${x}`));
+  if (year) warnings.push(...yearIssues(next.blocks ?? [], [], text, year, needsCap(next.mg?.parts.length ?? 1), unit ? { unit, outcomeAt: (i) => outcomePart(next.mg?.parts.find((p) => p.key === next.mg?.at[i]), next.mg?.closeThemes) } : {}).map((x) => `올해 실적: ${x}`));
+  if (year && unit) warnings.push(...pastTitleIssues((next.mg?.parts ?? []).map((p) => p.title), year));
   const where = unit ? "근거 자료" : extraText.trim() ? "카드·근거 자료" : "카드";
   if (unknownNumbers.length) warnings.push(`${where}에 없는 숫자 ${unknownNumbers.length}개 — 원자료로 확인하거나 지워 주세요: ${unknownNumbers.slice(0, 8).join(", ")}`);
   if (imagePending.length) warnings.push(imagePendingWarning(imagePending));

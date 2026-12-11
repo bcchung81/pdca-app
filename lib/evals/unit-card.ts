@@ -371,7 +371,7 @@ export function evPrior(unit: Pick<EvUnit, "id" | "evals">): MgPriorSection[] {
 
 /** 평가내용별 쪽 목표(엔진 engine.volume.items — 쪽이 0보다 큰 평가내용만, 제목은 evItems와 같음) */
 export function evItemPages(unit: EvUnit): MgItemPages[] {
-  return unit.evals.filter((e) => typeof e.pages === "number" && e.pages > 0).map((e) => ({ no: e.no, title: itemTitle(unit, e), pages: e.pages as number }));
+  return unit.evals.filter((e) => typeof e.pages === "number" && e.pages > 0).map((e) => ({ no: e.no, title: itemTitle(unit, e), pages: e.pages as number, themes: e.themes.filter((t) => t.trim()).length }));
 }
 
 /**

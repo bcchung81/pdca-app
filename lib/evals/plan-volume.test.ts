@@ -115,3 +115,21 @@ test("평가내용별 분량 묶음: 예산 안·쪽 없는 평가내용·only(�
   // 판형 환산 쪽(pageMm 112 — 동반성장 판형): 같은 구성안도 예산이 작아짐
   assert.ok(evPlanVolumeWarnings(ce2(), items, 112).length >= 1);
 });
+
+
+test("구성안 모자람(2026-12-11 EC#7 — CE-5 구성안 배정의 39%·74%·48%): 구성안 어림 × 집필 늘어남이 배정의 75% 미만인 평가내용마다 「구성안 분량」 한 줄(참고 — 지침이 블록 수를 정할 수 있음, FX R1), 75% 이상이면 없음", () => {
+  mid = 0;
+  const p = [part(1, 1, "가"), part(2, 1, "가")];
+  const c = comp(p, [pb(p[0].key, "bullets", "", "배경", 3), pb(p[1].key, "bullets", "", "배경", 3)]);
+  const m1 = itemOf(c, 1).mm;
+  const m2 = itemOf(c, 2).mm;
+  const page = PAGE_MM.height;
+  // 평가내용 1: 구성안 × 1.2가 배정의 약 47%, 2: 약 89%
+  const it: EvItemBudget[] = [{ no: 1, title: "가", pages: (m1 / 0.39) / page }, { no: 2, title: "나", pages: (m2 / 0.74) / page }];
+  const w = evPlanVolumeWarnings(c, it);
+  assert.equal(w.length, 1, w.join("\n"));
+  assert.match(w[0], new RegExp(`^구성안 분량: 평가내용 1\\(가\\) 구성안 어림 \\d+mm\\(블록 1개\\)는 집필 늘어남\\(×${EV_PLAN_GROWTH}\\)을 셈해도 배정 [\\d.]+쪽\\(약 \\d+mm\\)의 47%입니다 — .*평가내용 1에 근거 있는 블록을 더해 주세요\\.$`));
+  assert.equal(warningLevel(w[0]), "info", "모자람은 참고 — 넘침만 막힘");
+  // 75% 이상이면 없음
+  assert.deepEqual(evPlanVolumeWarnings(c, [{ no: 1, title: "가", pages: (m1 * EV_PLAN_GROWTH) / 0.76 / page }]), []);
+});

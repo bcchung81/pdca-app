@@ -633,7 +633,7 @@ export interface MgReportInput {
 /** 구성안 분량 글 선택값(평가구분 지표만 — 경영관리는 빈 객체라 지금 글) */
 function volumeOpts(input: MgReportInput, draft: PromptSet): MgVolumeOpts {
   const e = input.engine;
-  return { ...(input.ctx.pageMm ? { pageMm: input.ctx.pageMm } : {}), ...(e?.limits ? { limits: e.limits } : {}), ...(e?.volume ? { ...e.volume, extra: draft } : {}) };
+  return { ...(input.ctx.pageMm ? { pageMm: input.ctx.pageMm } : {}), ...(input.ctx.basis ? { basis: input.ctx.basis } : {}), ...(e?.limits ? { limits: e.limits } : {}), ...(e?.volume ? { ...e.volume, extra: draft } : {}) };
 }
 
 /** 도식 후보 절(mgDiagramPrompt) — 후보 이유에는 카드·첨부 글 조각이 들어 봉투 이름 태그만 무력화(dataText, 2026-11-17) */

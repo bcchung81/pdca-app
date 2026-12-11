@@ -117,7 +117,8 @@ test("-ev 묶음 분량 글: 구성안은 평가내용별 쪽 줄·넓힌 절 �
   const ctx: MgDraftContext = { unit: "SG-9", indicator: "더미 지표", taskNo: "", markers: [], prior: [], evals: [1, 2], pages: 4, pageMm: 117 };
   const text = mgPlanPrompt(dp, plan, ctx, null, items.slice(0, 2));
   assert.doesNotMatch(text, /\{\{\w+\}\}/);
-  assert.match(text, /이 지표에 배정된 4쪽\(규정 — 앱이 화면 양식 높이로 환산한 약 468mm\)/);
+  assert.match(text, /이 지표에 배정된 4쪽\(앱이 화면 양식 높이로 환산한 약 468mm — 쪽 근거는 아래 줄\)/);
+  assert.match(text, /쪽 근거: 4쪽은 평가구분 작성 기준의 규정 쪽수라/);
   assert.match(text, /평가내용 2\. 더미 사업 2: 2쪽\(약 234mm\)/);
   assert.doesNotMatch(mgPlanPrompt(dp, plan, ctx), /평가내용별 쪽 목표\(규정/, "목록을 안 주면 평가내용별 줄 없음");
 });
@@ -202,8 +203,9 @@ test("보강 평가내용별 부족(evFillVolume lack — 2026-11-25 CE-5 a8): �
   // 절 하나인 평가내용 2가 모자라면 그 절 하나에 전부
   assert.deepEqual(evFillVolume(items(0.95, 2), "내부 배정")(s0)!.lack, { "2.1.0": Math.round(mm2) });
   // 열쇠 없음: −25% 안 · 규정 근거 · 쪽 없음 · 쪽 있는 평가내용이 하나(절이 선 것이 하나인 것도) · 배정을 채움(hold)
-  assert.ok(!("lack" in evFillVolume(items(1 / 0.76, 0.9), "전년 기준")(s0)!), "−24%");
-  assert.ok(!("lack" in evFillVolume(under, "규정")(s0)!), "규정은 넘는 것만 봄(evItemVolumeWarnings와 같음)");
+  assert.ok(!("lack" in evFillVolume(items(1 / 0.91, 0.9), "전년 기준")(s0)!), "−9%(배정 × MG_FILL.low 0.9 이상)");
+  const ruled = Math.round(((mm1 / 0.71) * 0.95 - mm1) / 2);
+  assert.deepEqual(evFillVolume(under, "규정")(s0)!.lack, { "1.1.0": ruled, "1.2.0": ruled }, "규정도 모자람을 봄(2026-12-11 EC#2) — 몫은 배정의 95%까지(FX P1)");
   assert.ok(!("lack" in evFillVolume([{ ...under[0], pages: null }, under[1]], "전년 기준")(s0)!), "모자란 평가내용에 쪽이 없음");
   assert.ok(!("lack" in evFillVolume([under[0]], "전년 기준")(s0)!), "쪽 있는 평가내용이 하나 — 전체 판정과 같은 셈");
   assert.ok(!("lack" in evFillVolume([under[0], { no: 3, title: "절 없음", pages: 3 }], "전년 기준")(s0)!), "절이 선 평가내용이 하나 — 절 없는 3도 열쇠에 없음");
@@ -292,7 +294,7 @@ test("집필 분량 글(SG-3 같은 결함): 구성안에 절이 없는 평가�
   const ctx: MgDraftContext = { unit: "SG-3", indicator: "더미 지표", taskNo: "", markers: [], prior: [], evals: [1, 2, 3, 4], pages: 8, pageMm: 112 };
   const text = mgPlanPrompt(dp, plan, ctx, null, items);
   assert.equal(text, mgPlanPrompt(dp, plan, { ...ctx, pages: 4 }, null, items.slice(0, 2)));
-  assert.match(text, /이 지표에 배정된 4쪽\(규정 — 앱이 화면 양식 높이로 환산한 약 448mm\)/);
+  assert.match(text, /이 지표에 배정된 4쪽\(앱이 화면 양식 높이로 환산한 약 448mm — 쪽 근거는 아래 줄\)/);
   assert.doesNotMatch(text, /평가내용 3\. 더미 사업 3/);
   assert.match(mgPlanPrompt(dp, plan, ctx), /이 지표에 배정된 8쪽/, "목록을 안 주면(경영관리 카드) 배정 쪽 그대로");
 });
@@ -375,4 +377,59 @@ test("제목 수치 시점(2026-11-24 기관장평가 표본 CE-2): 전년 자�
   assert.deepEqual(evTitleTimingWarnings(titled("더미 대주제", "더미 5.3억원 흑자"), evYearSources({ files: [file(1, "더미 5.3억원")], ledgers: [] }), {}), []);
   // 【확인】 자리표시 속 숫자는 안 봄
   assert.deepEqual(evTitleTimingWarnings(titled("더미 대주제", "더미 흑자 【확인: 5.3억원】"), src, {}), []);
+});
+
+
+test("보강 평가내용별 몫(2026-12-11 EC#2 — SG-3 규정 평가내용 1 −16%의 모자람이 평가내용 3 블록으로 가 3이 규정 +10%): 모자람은 배정 × 0.9 미만부터(규정 포함) · 규정 상한은 100% · 전체 몫은 그 평가내용 남은 몫(itemRoom) 안에서만", () => {
+  const s0 = draft();
+  const page = PAGE_MM.height;
+  const mm1 = mgSpecHeight(only(s0, 1));
+  const mm2 = mgSpecHeight(only(s0, 2));
+  const items = [{ no: 1, title: "가", pages: mm1 / 0.84 / page }, { no: 2, title: "나", pages: mm2 / 0.98 / page }];
+  const v = evFillVolume(items, "규정")(s0)!;
+  assert.deepEqual(Object.keys(v.lack ?? {}), ["1.1.0", "1.2.0"], "규정이어도 −16%면 모자람");
+  // 규정 몫은 배정의 95%까지(상한 100%에 딱 맞추면 조금만 넘겨도 거절 — FX P1), 규정이 아니면 배정까지
+  assert.equal(v.lack!["1.1.0"], Math.round((items[0].pages * page * 0.95 - mm1) / 2));
+  assert.equal(evFillVolume(items, "전년 기준")(s0)!.lack!["1.1.0"], Math.round((items[0].pages * page - mm1) / 2));
+  assert.ok(!("over" in v));
+  const room1 = Math.round(mm1 / 0.84 - mm1);
+  const room2 = Math.round(mm2 / 0.98 - mm2);
+  assert.deepEqual(v.itemRoom, { "1.1.0": room1, "1.2.0": room1, "2.1.0": room2 }, "평가내용마다 남은 몫(절 열쇠마다 같은 값)");
+  // 규정 상한 100%: 평가내용 2가 배정의 105%면 over(전년 기준은 125%까지 아님)
+  const o = [items[0], { ...items[1], pages: mm2 / 1.05 / page }];
+  assert.deepEqual(evFillVolume(o, "규정")(s0)!.over, ["2.1.0"]);
+  assert.ok(!("over" in evFillVolume(o, "전년 기준")(s0)!));
+  assert.ok(!("itemRoom" in evFillVolume([items[0], { ...items[1], pages: mm2 / page }], "규정")(s0)!.lack!), "모자람 표와 남은 몫 표는 따로");
+  // 고르기: 줄 수 가장 적은 평가내용 2 블록(1줄)이 예전처럼 전체 남은 분량(평가내용 1의 모자람 포함)을 받지 않고 제 남은 몫까지만, 평가내용 1의 모자람은 1 블록에
+  const card = { outcome: { quantitative: [], qualitative: [] }, do: { lines: [], monthly: [] }, kpi: { rows: [] } };
+  const r = mgFillReasons(s0, card, undefined, [], evFillVolume(items, "규정"));
+  assert.deepEqual(r.itemRoom, v.itemRoom);
+  const ts = pickFillTargets(s0, r, [], { over: true });
+  const sum = (no: number) => ts.filter((t) => s0.mg!.at[t.index].startsWith(`${no}.`)).reduce((n, t) => n + (t.share ?? 0), 0);
+  assert.ok(room2 < 30 && sum(2) === 0, `남은 몫 ${room2}mm(shareMin 미만)인 평가내용 2는 부르지 않음 — ${JSON.stringify(ts.map((t) => [t.index, t.share]))}`);
+  assert.ok(sum(1) > 0 && sum(1) <= room1 * 2);
+  // 받기: 규정 평가내용 2를 배정 넘게 늘린 판은 안 받음
+  const grow: BlockOutput = { ...s0.blocks![2], items: [...s0.blocks![2].items, ...Array.from({ length: 6 }, (_, i) => `보탠 줄 ${i + 1} — 지역 거점별 설명회로 참여 문턱을 낮추고 후속 상담을 이어감`)], evidence: "", figures: [] } as BlockOutput;
+  const input: MgFillInput = { card, known: "", quoteOnly: "", year: 2026, today: "2026-12-11", volume: evFillVolume(items, "규정") };
+  assert.deepEqual(acceptFill(s0, 2, grow, input, () => true, r.target), { ok: false, reason: "평가내용 분량이 상한(배정의 125%, 규정이면 100%)을 넘음" });
+  // 분량 함수가 없으면(경영관리) itemRoom 열쇠 없음
+  assert.ok(!("itemRoom" in mgFillReasons(s0, card)));
+});
+
+test("보강 몫 shareMin 거름(FX P4): 전체 남은 몫(rest)이 한 평가내용의 남은 몫보다 커도 남은 몫이 shareMin 미만인 평가내용 블록은 부르지 않음", () => {
+  const tagged = (n: number, tag: string): Block => ({ ...bullets(n), items: bullets(n).items.map((x) => tag + x) });
+  const parts = [part(1, 1), part(2, 1), part(2, 2), part(3, 1)];
+  const s0: ReportSectionSpec = { ...headOnly(parts), blocks: [tagged(8, "가"), tagged(30, "나"), tagged(30, "다"), tagged(1, "라")], mg: { indicator: "더미 지표", parts, at: parts.map((p) => p.key) } };
+  const page = PAGE_MM.height;
+  const mm = [1, 2, 3].map((no) => mgSpecHeight(only(s0, no)));
+  // 평가내용 1은 모자람(50%), 2는 배정 언저리지만 남은 몫 ≥ shareMin(91%·두 절), 3은 남은 몫 몇 mm(95%)
+  const items = [{ no: 1, title: "가", pages: mm[0] / 0.5 / page }, { no: 2, title: "나", pages: mm[1] / 0.91 / page }, { no: 3, title: "다", pages: mm[2] / 0.95 / page }];
+  const card = { outcome: { quantitative: [], qualitative: [] }, do: { lines: [], monthly: [] }, kpi: { rows: [] } };
+  const r = mgFillReasons(s0, card, undefined, [], evFillVolume(items, "전년 기준"));
+  const room3 = r.itemRoom!["3.1.0"];
+  assert.ok(room3 > 0 && room3 < 30, `평가내용 3 남은 몫 ${room3}mm`);
+  const ts = pickFillTargets(s0, r, [], { over: true });
+  const share = (i: number) => ts.filter((t) => t.index === i).reduce((n, t) => n + (t.share ?? 0), 0);
+  assert.equal(share(3), 0, JSON.stringify(ts.map((t) => [t.index, t.why, t.share])));
+  assert.ok(share(1) + share(2) >= 30, "평가내용 2는 받음");
 });

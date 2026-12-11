@@ -719,3 +719,17 @@ CLAUDE.md에서 옮긴 상세(2026-09-28). 원문을 그대로 옮겼습니다(�
 | `lib/ai/job-run.test.ts` `withPrep` | 준비 ms는 작업 첫 행에만, 오류 끝맺음에도 |
 | `lib/reports/unit-parts-ai-env.test.ts` | 운영(VERCEL)에서 R5 「AI로 문장 채우기」를 AI 호출 전에 거절, 화면은 서버 판정(`aiEnabled`)으로 단추를 숨김(정적 대조) |
 | `lib/evals/plan-callsites.test.ts` | 지표 구성안 호출부: `evAssemble` 블록 상한 ≥ 환산 쪽 `planBlockCap` · 절 다시 짜기가 `evPlanTrim`에 `prev`를 넘김 · 저장된 근거로 부르는 `prepareUnitDraft` 곳마다 「근거 삭제」 문구로 바꿔 알림 |
+
+## 평가구분 재생성 분석 후속(2026-12-11, `.team/fx11/`)이 더한 시험
+
+| 시험 | 막는 회귀 |
+|---|---|
+| `lib/reports/mg-fill.test.ts` 「첫 블록 어림(EC#1)」·「되풀이 금지 목록(EC#3)」 | 집필 458초여도 운영 기한 안에서 보강을 부름(예전 0건) · 바로 반복이 될 수치가 20개에서 잘림 · 「새 반복」 거절 까닭이 다음 라운드 요청에 안 들어감 |
+| `lib/evals/engine.test.ts` 「보강 평가내용별 몫(EC#2)」 | 규정 평가내용 모자람이 lack이 안 됨 · 전체 몫이 다른 평가내용으로 감 · 규정 상한 100% · 30mm 미만 평가내용 호출 · 경영관리 무관 |
+| `lib/evals/plan-volume.test.ts` 「구성안 모자람(EC#7)」 | 구성안이 배정보다 크게 모자란 평가내용(× 1.2 &lt; 75%)에 경고가 없음 |
+| `lib/reports/mg-draft.test.ts` 평가구분 구성안·집필 분량 글·성과 절 띠 | 평가내용별 「블록 약 N개」·대주제 하한·쪽 근거(규정/전년 기준) 문구, 경영관리 분량 글 불변 · 성과 대주제 절 띠만 전년 칸 과반 경고(일반 절·경영관리 없음) |
+| `lib/reports/actuals.test.ts` 평가구분 띠·제목 시점·-ev 【확인】 규칙 | 띠 교정 문구 「한 칸만」 · `pastTitleIssues`(목표·대비·앞머리 시점은 뺌) · -ev 요청에 경영관리 재료표 머리가 다시 끼워짐 |
+| `lib/reports/mg-data-blocks.test.ts` year | 전년 수치 묶음이 성과 대주제 절에 데이터 블록으로 들어감 · year 없으면(경영관리) 그대로 |
+| `lib/reports/table-claims.test.ts` | 구성안 재료의 표 열 오독(’25 목표 칸 값을 ’25 실적으로)이 「원문 확인」을 받던 회귀(SG-1) · 3단 열 머리 · 거짓 양성(열 머리 없음·같은 값 두 칸·빈 칸·행 못 고름) |
+| `lib/evals/plan-callsites.test.ts`(덧붙임)·`mg-draft.test.ts` 「집필 점검 연결」 | 쪽 근거 `basis`·`themes`가 evAssemble·run.ts volumeOpts로 안 넘어감 · outline-actions가 `addMgDataBlocks`에 year를 안 넘김 · verifyMgDraft·recheck가 제목 수치 시점을 안 냄(연결부 — 비평 R3) |
+| `lib/prompts/prompts.test.ts` | -ev 판 고정(draft @b4ca9043·outline @ecda03f6·block @dd184803), 경영관리 판 그대로, 구성안 절 목록 = 경영관리 + `EV_OUTLINE_SECTIONS` |

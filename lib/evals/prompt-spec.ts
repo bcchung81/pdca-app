@@ -43,13 +43,18 @@ export const EV_REQUEST_SECTIONS = [
   "mode.project",
   "mode.planSubject",
   "volume.items",
+  "volume.items.loose",
+  "volume.limit.rule",
+  "volume.limit.loose",
   "volume.item",
   "volume.min",
 ] as const;
 export type EvRequestKey = (typeof EV_REQUEST_SECTIONS)[number];
 
-/** 구성안(report-outline-ev) — 경영관리 구성안과 같은 절(자료 블록은 집필 묶음 report-draft-ev가 줌) */
-export const EV_OUTLINE_PROMPT_SPEC: PromptSpec = { ...MG_OUTLINE_PROMPT_SPEC };
+/** 평가구분 구성안 전용 절(report-outline-ev/request.md — mg-draft.ts mgVolumePrompt가 이 묶음일 때만 씀, 2026-12-11 EA#2·EC#8): 쪽 근거(규정·그 밖)·평가내용별 쪽과 블록 수 감 */
+export const EV_OUTLINE_SECTIONS = ["volume.limit.rule", "volume.limit.loose", "volume.items.rule", "volume.items.loose", "volume.item"] as const;
+/** 구성안(report-outline-ev) — 경영관리 구성안과 같은 절 + 평가구분 분량 절(자료 블록은 집필 묶음 report-draft-ev가 줌) */
+export const EV_OUTLINE_PROMPT_SPEC: PromptSpec = { ...MG_OUTLINE_PROMPT_SPEC, request: [...MG_OUTLINE_PROMPT_SPEC.request, ...EV_OUTLINE_SECTIONS] };
 /** 집필(report-draft-ev) — 경영관리 집필 절 + 평가구분 요청 절 */
 export const EV_DRAFT_PROMPT_SPEC: PromptSpec = { ...MG_DRAFT_PROMPT_SPEC, request: [...MG_DRAFT_PROMPT_SPEC.request, ...EV_REQUEST_SECTIONS] };
 /** 블록 고치기(report-block-ev) — 경영관리 블록 고치기와 같은 절(분량 채움 보강 fill.* 포함) */

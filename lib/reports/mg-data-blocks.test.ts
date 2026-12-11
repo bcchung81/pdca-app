@@ -106,3 +106,23 @@ test("평가구분 인자(2026-11-23): 블록 상한 limits·한 쪽 높이 page
   assert.equal(addMgDataBlocks(c, roomy, undefined, PAGE_MM.height / 2).notes.length, 0, "한 쪽 높이가 반이면 예산도 반 → 넘음");
   assert.equal(addMgDataBlocks({ ...c, mg: { ...c.mg!, pageMm: PAGE_MM.height / 2 } }, roomy).notes.length, 0, "구성안 mg.pageMm도 같음");
 });
+
+test("평가구분 year(2026-12-11 EB#3): 전년 이전 수치 묶음은 성과 대주제 절에 넣지 않고 참고 경고만 — year 없으면(경영관리) 지금처럼 넣음, 올해 묶음·성과 대주제 밖 절은 넣음", () => {
+  const outcome: MgPart = { ...P1, themeTitle: "동반성장 추진성과" };
+  const PAST = { ...ROW, when: "’25" };
+  const c: Composition = { ...plan([blk(outcome.key, "cards", "추진배경", ["m1"]), blk(outcome.key, "stats", "추진성과", ["m4"])], [PAST, OUT]), mg: { indicator: "지표", parts: [outcome] } };
+  assert.equal(addMgDataBlocks(c, null).composition.blocks.length, 3, "경영관리: 그대로 넣음");
+  const r = addMgDataBlocks(c, null, undefined, undefined, MG_LIMITS, 2026);
+  assert.deepEqual(r.composition, c, "평가구분: 넣지 않음");
+  assert.equal(r.notes.length, 1);
+  assert.match(r.notes[0], /^데이터 블록: .*성과 대주제라 전년 이전 수치 묶음 재료 m1\(’25\)/);
+  assert.equal(warningLevel(r.notes[0]), "info");
+  // 설정 성과 대주제(closeThemes)로만 성과인 절도 같음 — 이름이 성과 대주제가 아니어도
+  const themed: MgPart = { ...P1, themeTitle: "성과 정리" };
+  const ct: Composition = { ...c, blocks: c.blocks.map((b) => ({ ...b, at: themed.key })), mg: { indicator: "지표", parts: [themed], closeThemes: [{ title: "성과 정리", evalNo: 1 }] } };
+  assert.equal(addMgDataBlocks(ct, null, undefined, undefined, MG_LIMITS, 2026).composition.blocks.length, 2);
+  const now: Composition = { ...c, materials: [{ ...ROW, when: "’26.8" }, OUT] };
+  assert.equal(addMgDataBlocks(now, null, undefined, undefined, MG_LIMITS, 2026).composition.blocks.length, 3, "올해 묶음은 넣음");
+  const plain: Composition = { ...c, mg: { indicator: "지표", parts: [P1] } };
+  assert.equal(addMgDataBlocks(plain, null, undefined, undefined, MG_LIMITS, 2026).composition.blocks.length, 3, "성과 대주제 밖 절은 넣음");
+});

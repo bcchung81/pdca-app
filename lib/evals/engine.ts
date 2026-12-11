@@ -13,6 +13,7 @@ import type { MgPart } from "../reports/mg-types.ts";
 import { PAGE_MM, blockRooms, bodyLayout, figuresWidth, slotOf, tableColsMm } from "../reports/fit.ts";
 import { MG_VOLUME_BAND } from "../reports/mg-draft.ts";
 import type { FillVolume } from "../reports/mg-fill.ts";
+import { MG_FILL } from "../reports/mg-fill-limits.ts";
 import { MG_LIMITS, type MgLimits, closesResult, isDataBlock } from "../reports/mg-outline.ts";
 import { type ReportSectionSpec, knownNumbers, numberTokens } from "../reports/section.ts";
 import { type PageFormat, volumeScale } from "./page-format.ts";
@@ -119,9 +120,10 @@ export function evItemVolumeWarnings(spec: ReportSectionSpec, items: readonly Ev
  * 규정이 아니어도 이미 배정 쪽을 채우거나 넘은 평가내용의 절은 hold(목표 셈은 예전 그대로) — 2026-11-25 C2 r2: 쪽 근거 「전년 기준」인 CE-5 평가내용 2가 이미 배정을 넘었는데
  * 보강이 그 블록에 +85mm를 더 줘 +25%가 되고, 모자란 평가내용 1(−40%)은 그대로였음.
  * 평가내용별 쪽이 하나도 없거나 쪽 있는 평가내용에 절이 하나도 없으면 null(지금 셈). 한 쪽 높이 = pageMm → spec.mg.pageMm → 판면 높이(evItemVolumeWarnings와 같음).
- * lack(2026-11-25 사용자 결정 — CE-5 a8 평가내용 1·2·3 = −29%·+12%·−11%인데 전체 94%라 평가내용 1이 한 번도 보강되지 않음): 쪽 있고 절이 선 평가내용 중 어림이 배정의 −25%(MG_VOLUME_BAND) 밖으로
- * 모자란 것의 절마다 (배정 − 어림) ÷ 절 수(mm). 쪽 근거가 「규정」이면(규정은 넘는 것만 봄 — evItemVolumeWarnings와 같음) 안 내고, 쪽 있고 절이 선 평가내용이 하나뿐이면(전체 판정과 같은 셈) 안 냄.
- * over = 어림이 배정의 125%를 넘은 평가내용의 절(받기가 보강 판을 거절 — acceptFill). 둘 다 없으면 열쇠 없음.
+ * lack(2026-11-25 사용자 결정 — CE-5 a8 평가내용 1·2·3 = −29%·+12%·−11%인데 전체 94%라 평가내용 1이 한 번도 보강되지 않음): 쪽 있고 절이 선 평가내용 중 어림이 배정 × MG_FILL.low(0.9) 미만인
+ * 것의 절마다 (배정 − 어림) ÷ 절 수(mm) — 쪽 근거 「규정」도(2026-12-11 EC#2: SG-3 규정 평가내용 1 −16%의 모자람이 전체 몫으로 평가내용 3 블록에 가 3이 규정 +10%가 됨). 쪽 있고 절이 선 평가내용이 하나뿐이면(전체 판정과 같은 셈) 안 냄.
+ * over = 어림이 상한(배정의 125%, 쪽 근거가 「규정」이면 100%)을 넘은 평가내용의 절(받기가 보강 판을 거절 — acceptFill). 둘 다 없으면 열쇠 없음.
+ * itemRoom = hold가 아니고 배정에 못 미친 평가내용의 절마다 그 평가내용의 남은 몫(배정 − 어림, mm) — 전체 몫을 그 평가내용 블록에 그 몫까지만 줌(pickFillTargets). 없으면 열쇠 없음.
  * 쪽 있는 평가내용이 하나뿐이고 그 평가내용별 분량 경고(evItemVolumeWarnings)가 나면 itemOnly(전체 분량 경고를 내지 않음 — 같은 셈이 두 번 뜸, 2026-11-24 표본 SG-9). 보강 목표·hold는 그대로
  */
 export function evFillVolume(items: readonly EvItemBudget[], basis: string | null | undefined, pageMm?: number): (spec: ReportSectionSpec) => (FillVolume & { itemOnly?: true }) | null {
@@ -133,6 +135,7 @@ export function evFillVolume(items: readonly EvItemBudget[], basis: string | nul
     const hold: string[] = [];
     const over: string[] = [];
     const lack: Record<string, number> = {};
+    const itemRoom: Record<string, number> = {};
     for (const it of items) {
       if (!(typeof it.pages === "number" && it.pages > 0)) continue;
       const sub = itemSpec(spec, it.no);
@@ -141,17 +144,19 @@ export function evFillVolume(items: readonly EvItemBudget[], basis: string | nul
       const mm = mgSpecHeight(sub);
       const budget = it.pages * page;
       const keys = sub.mg!.parts.map((p) => p.key);
-      if (mm > budget * (1 + MG_VOLUME_BAND)) over.push(...keys);
-      if (basis !== "규정" && mm < budget * (1 - MG_VOLUME_BAND)) for (const k of keys) lack[k] = Math.round((budget - mm) / keys.length);
+      if (mm > budget * (basis === "규정" ? 1 : 1 + MG_VOLUME_BAND)) over.push(...keys);
+      // 규정이면 몫을 배정의 95%까지만(상한 100%라 딱 배정을 겨누면 조금만 넘겨도 받기가 거절 — 2026-12-11 FX P1)
+      if (mm < budget * MG_FILL.low) for (const k of keys) lack[k] = Math.round(((basis === "규정" ? budget * 0.95 : budget) - mm) / keys.length);
       if (basis === "규정" && mm > budget) hold.push(...keys);
       else {
         room += budget - mm;
         // 규정이 아니어도 이미 배정을 채운 평가내용은 보태지 않음(목표 셈은 예전 그대로 — 넘은 만큼은 전체 목표에서 빠져 전체 분량 경고가 그대로 남음)
         if (mm >= budget) hold.push(...keys);
+        else for (const k of keys) itemRoom[k] = Math.round(budget - mm);
       }
     }
     if (!stood) return null;
-    const out: FillVolume = { target: Math.round(mgSpecHeight(spec) + room), hold, ...(stood > 1 && Object.keys(lack).length ? { lack } : {}), ...(over.length ? { over } : {}) };
+    const out: FillVolume = { target: Math.round(mgSpecHeight(spec) + room), hold, ...(stood > 1 && Object.keys(lack).length ? { lack } : {}), ...(over.length ? { over } : {}), ...(Object.keys(itemRoom).length ? { itemRoom } : {}) };
     return paged === 1 && evItemVolumeWarnings(spec, items, basis, pageMm).length ? { ...out, itemOnly: true as const } : out;
   };
 }
@@ -256,6 +261,7 @@ export function evPlanTrim(c: Composition, items: readonly EvItemBudget[], opts:
 
 /**
  * 평가구분 구성안 평가내용별 넘침(막힘 「구성안 분량」): 구성안 보통 모양 어림이 배정 높이를 넘는 평가내용마다 한 줄 — 집필 글은 보통 모양보다 길어지므로(EV_PLAN_GROWTH) 넘침이 커짐.
+ * 모자람(2026-12-11 EC#7 — CE-5 구성안 배정의 39%·74%·48%): 구성안 어림 × EV_PLAN_GROWTH가 배정의 75%(1 − MG_VOLUME_BAND) 미만이면 한 줄(같은 앞머리) — 보강은 있는 블록만 늘려 블록이 모자라면 못 채움.
  * 덜어 내기(evPlanTrim) 뒤 남은 넘침과 사람 편집 뒤 넘침에 씀(저장·미리보기 모두 지금 구성안으로 셈). 쪽이 없거나 절이 없는 평가내용은 보지 않음
  */
 export function evPlanVolumeWarnings(c: Composition, items: readonly EvItemBudget[], pageMm?: number): string[] {
@@ -272,6 +278,10 @@ export function evPlanVolumeWarnings(c: Composition, items: readonly EvItemBudge
     if (now.mm > b.budget)
       out.push(
         `구성안 분량: 평가내용 ${it.no}(${it.title}) 구성안 어림 ${Math.round(now.mm)}mm(블록 ${now.n}개)가 배정 ${it.pages}쪽(약 ${Math.round(b.budget)}mm)을 넘습니다 — 집필 글은 보통 모양보다 약 ${Math.round((EV_PLAN_GROWTH - 1) * 100)}% 길어져 더 넘칩니다. 블록을 빼거나 칸 수를 줄여 주세요(닫는 추진성과·데이터 블록·사람이 넣은 블록은 앱이 덜지 않음).`,
+      );
+    else if (now.mm * EV_PLAN_GROWTH < b.budget * (1 - MG_VOLUME_BAND))
+      out.push(
+        `구성안 분량: 평가내용 ${it.no}(${it.title}) 구성안 어림 ${Math.round(now.mm)}mm(블록 ${now.n}개)는 집필 늘어남(×${EV_PLAN_GROWTH})을 셈해도 배정 ${it.pages}쪽(약 ${Math.round(b.budget)}mm)의 ${Math.round(((now.mm * EV_PLAN_GROWTH) / b.budget) * 100)}%입니다 — 분량 보강은 있는 블록만 늘리므로 평가내용 ${it.no}에 근거 있는 블록을 더해 주세요.`,
       );
   }
   return out;

@@ -23,7 +23,7 @@
 //   보강 뒤 반복이 남으면 「반복 정리」 한 라운드, 빠진 데이터 블록은 그 절의 짝 없는 블록에 재료 값이 없을 때 되살림(missingSlot)
 // 2026-10-30 값 충돌(mg-consistency.ts): ⑥ 버린 값(spec.mg.conflicts의 쓰지 않을 값)이 남은 블록도 고칠 대상(반복 수치와 같은 방식 — fill.conflict 요청, 받은 뒤 남으면 kept로 보고),
 //   보탤 사실(원장·연결 근거)에서 버린 값을 쓴 줄은 뺌, 받은 판이 버린 값을 새로 쓰면 받지 않음
-// 2026-11-25 평가구분 평가내용별 부족(FillVolume.lack — 분량 함수가 있을 때만): 전체가 차도(다른 평가내용이 넘쳐) 배정의 75% 아래인 평가내용의 절 블록을 보강 —
+// 2026-11-25 평가구분 평가내용별 부족(FillVolume.lack — 분량 함수가 있을 때만): 전체가 차도(다른 평가내용이 넘쳐) 배정의 90%(MG_FILL.low, 2026-12-11 전엔 75%) 아래인 평가내용의 절 블록을 보강 —
 //   모자란 높이를 전체 남은 분량보다 먼저 나누고, 전체는 차고 이것만 남은 라운드는 보강 한 번에 LACK_ROUNDS번까지. 경영관리(분량 함수 없음)는 그대로
 // 서버 app/(app)/reports/cards/draft-write.ts writeMgDraft와 연기 시험 scripts/smoke/ai-report-mg-smoke.ts --app이 같은 함수를 부름. 표본 카드·지표·라벨 문구로 가르는 분기 없음.
 
@@ -125,18 +125,22 @@ export interface MgFillReasons {
   hold?: string[];
   /** 모자란 평가내용의 절 → 더 필요한 높이(mm — FillVolume.lack 그대로). 모자란 평가내용이 없거나 분량 함수가 없으면 열쇠 없음 */
   lack?: Record<string, number>;
+  /** 절 → 그 평가내용의 남은 몫(mm — FillVolume.itemRoom 그대로). 분량 함수가 없으면 열쇠 없음 */
+  itemRoom?: Record<string, number>;
 }
 
 /**
  * 평가구분 지표의 분량(lib/evals/engine.ts evFillVolume이 만듦 — 보강 라운드마다 지금 초안으로 다시 잼): target = 보강 목표(mm, 내용이 있는 평가내용 쪽으로 셈),
  * hold = 보태지 않을 절 열쇠(규정을 넘은 평가내용), lack = 배정보다 많이 모자란 평가내용의 절 열쇠 → 더 필요한 mm(없으면 열쇠 없음),
- * over = 배정의 125%를 넘은 평가내용의 절 열쇠(받기가 그만큼 늘린 판을 거절 — 없으면 열쇠 없음). 함수가 null을 내면 지금 셈(배정 쪽 spec.mg.pages × 한 쪽 높이)
+ * over = 상한(배정의 125%, 쪽 근거가 「규정」이면 100%)을 넘은 평가내용의 절 열쇠(받기가 그만큼 늘린 판을 거절 — 없으면 열쇠 없음),
+ * itemRoom = 아직 배정에 못 미친 평가내용의 절 열쇠 → 그 평가내용의 남은 몫(배정 − 어림, mm — 전체 몫을 평가내용 안에서만 나눔, 없으면 열쇠 없음). 함수가 null을 내면 지금 셈(배정 쪽 spec.mg.pages × 한 쪽 높이)
  */
 export interface FillVolume {
   target: number | null;
   hold: string[];
   lack?: Record<string, number>;
   over?: string[];
+  itemRoom?: Record<string, number>;
 }
 
 const hasLack = (r: MgFillReasons) => Object.keys(r.lack ?? {}).length > 0;
@@ -312,7 +316,7 @@ export function mgFillReasons(spec: ReportSectionSpec, card: Json, plan?: FillPl
     const id = `${h.index}\u0001${h.conflict.item}\u0001${h.conflict.drop}`;
     return !seen.has(id) && Boolean(seen.add(id));
   }).map(({ index, conflict }) => ({ index, conflict }));
-  return { height, target, short: target !== null && height < target * MG_FILL.low, hollow: hollowByBlock(spec), facts, refFacts: linkedFacts(spec, refs, facts).filter((x) => clean(x.text)), repeats: repeatsOf(spec, plan, unit), sentences: sentencesOf(spec, unit), conflicts, ...(vol ? { hold: vol.hold } : {}), ...(vol?.lack ? { lack: vol.lack } : {}) };
+  return { height, target, short: target !== null && height < target * MG_FILL.low, hollow: hollowByBlock(spec), facts, refFacts: linkedFacts(spec, refs, facts).filter((x) => clean(x.text)), repeats: repeatsOf(spec, plan, unit), sentences: sentencesOf(spec, unit), conflicts, ...(vol ? { hold: vol.hold } : {}), ...(vol?.lack ? { lack: vol.lack } : {}), ...(vol?.itemRoom ? { itemRoom: vol.itemRoom } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -490,6 +494,8 @@ export interface FillTarget {
   sentences: Array<Omit<FillSentence, "index">>;
   /** 이 블록에서 고칠 값 충돌(버린 값 → 쓸 값). 고른 까닭과 상관없이 이 블록에 버린 값이 남은 충돌 전부 */
   conflicts: MgConflict[];
+  /** 지난 라운드에 이 블록 판을 「새 반복」으로 거절한 까닭의 수치·다른 블록 문장(runMgFill이 붙임 — avoidList가 상한 없이 맨 앞에 넣음) */
+  avoid?: FillAvoid;
   /** 빠진 구성안 블록(why missing) — 라벨·모양 이름·목적과 그 블록 재료(자료 필요 재료는 뺌 — 근거가 아니라 요청) */
   missing?: { label: string; shape: string; purpose: string; materials: Array<{ id: string; text: string; quote: string }> };
 }
@@ -553,7 +559,8 @@ export interface PickOptions {
  * over(평가구분 지표)이고 어림이 목표의 125%를 넘으면 ②·④·⑤(빈 칸·반복 수치·문장)를 고르지 않음 — 값 충돌 블록만 남음(PickOptions.over)
  * lack(평가구분 지표 — 모자란 평가내용의 절, reasons.lack, 2026-11-25): 전체가 차 있어도 그 절의 보강할 수 있는 블록을 short로 고르고(다른 까닭으로 이미 고른 블록은 까닭 그대로 몫만)
  * 전체 남은 분량보다 먼저 몫을 줌 — 평가내용마다 모자란 mm를 MG_FILL.shareMin 이상이 되는 최소 개수에, 절을 돌아가며 줄 수 적은 블록부터(절에 빈 칸 블록뿐이면 그 블록도).
- * 나눈 만큼 전체 남은 분량에서 빼고 그 절 블록에는 전체 몫을 또 주지 않음. 어림이 목표의 125%를 넘거나 repeat이면 보지 않음. lack이 없으면(카드 경로) 지금 고르기 그대로
+ * 나눈 만큼 전체 남은 분량에서 빼고 그 절 블록에는 전체 몫을 또 주지 않음. 어림이 목표의 125%를 넘거나 repeat이면 보지 않음. lack이 없으면(카드 경로) 지금 고르기 그대로.
+ * itemRoom(평가구분, 2026-12-11): 전체 남은 분량도 평가내용마다 그 남은 몫까지만 그 평가내용 블록에 — 남은 몫이 없거나(쪽 없음·채움) 여럿 중 shareMin 미만인 평가내용 블록은 몫 없음
  */
 export function pickFillTargets(spec: ReportSectionSpec, reasons: MgFillReasons, closed: string[] = [], opts: PickOptions = {}): FillTarget[] {
   if (!hasFillReason(reasons)) return [];
@@ -618,8 +625,24 @@ export function pickFillTargets(spec: ReportSectionSpec, reasons: MgFillReasons,
           .filter((t) => t.why !== "hollow" && grows(t.index) && !lackOf(t.index))
           .map((t, k) => ({ t, k, lines: blockRoom(spec, t.index)?.now ?? 0 }))
           .sort((a, b) => a.lines - b.lines || a.k - b.k);
-    const n = Math.min(grow.length, Math.max(1, Math.floor(rest / MG_FILL.shareMin)));
-    for (const g of grow.slice(0, n)) g.t.share = Math.floor(rest / n);
+    // 평가구분(itemRoom — 2026-12-11 EC#2): 평가내용마다 그 남은 몫 안에서만 그 평가내용 블록에(남은 몫 없는 평가내용 — 쪽 없음·채움 — 블록은 몫 없음). 없으면 전체 한 덩이
+    const ir = reasons.itemRoom;
+    const keyOf = (g: (typeof grow)[number]) => spec.mg?.at[g.t.index] ?? "";
+    const evalOf = (g: (typeof grow)[number]) => spec.mg?.parts.find((p) => p.key === keyOf(g))?.evalNo;
+    const byItem = ir
+      ? [...new Set(grow.map(evalOf))].flatMap((no) => {
+          const gs = grow.filter((g) => evalOf(g) === no && (ir[keyOf(g)] ?? 0) > 0);
+          return gs.length ? [{ mm: Math.min(rest, ir[keyOf(gs[0])]), gs }] : [];
+        })
+      : [{ mm: rest, gs: grow }];
+    // shortcut: 평가내용마다 min(rest, 남은 몫)이라 몫 합이 rest를 넘을 수 있음 — 넘는 것은 규정 아닌 평가내용이 배정을 넘은 만큼뿐(해 작음), 받기 상한(acceptFill)이 막음
+    // 남은 몫이 있는 평가내용이 여럿이면 몫이 shareMin 미만인 평가내용(배정 언저리)은 부르지 않음 — 몇 mm 몫 호출은 늘지 않음(CE-5 평가내용 2: 남은 4mm에 블록 호출 1건)
+    const roomItems = new Set(Object.keys(ir ?? {}).map((k) => spec.mg?.parts.find((p) => p.key === k)?.evalNo)).size;
+    const pools = roomItems > 1 ? byItem.filter((p) => p.mm >= MG_FILL.shareMin) : byItem;
+    for (const { mm, gs } of pools) {
+      const n = Math.min(gs.length, Math.max(1, Math.floor(mm / MG_FILL.shareMin)));
+      for (const g of gs.slice(0, n)) g.t.share = Math.floor(mm / n);
+    }
     picked = picked.filter((t) => t.why !== "short" || (t.share ?? 0) > 0);
   }
   // hold 절의 값 충돌 블록은 사실을 받지 않음(글이 늘면 받기에서 버려짐 — 값만 바꿈)
@@ -746,14 +769,27 @@ function assignRefFacts(spec: ReportSectionSpec, targets: FillTarget[], facts: R
  * 수치 = 다른 블록 글의 수치(figureKeys, 블록 순, 이 블록에도 있는 수치는 뺌 — 그것은 fill.repeat가 다룸) MG_FILL.avoidFigures개까지,
  * 문장 = 다른 블록의 문장 중 이 블록 글·준 사실과 글자 두 개 묶음이 겹치는 것(겹침 큰 순 — 되풀이될 만한 것) MG_FILL.avoidSentences개, 앞 24자
  */
-export function avoidList(spec: ReportSectionSpec, t: FillTarget): { figures: string[]; sentences: string[] } {
+export function avoidList(spec: ReportSectionSpec, t: FillTarget): FillAvoid {
   const blocks = spec.blocks ?? [];
-  const mine = blocks[t.index] ? figureKeys(blockTexts(blocks[t.index]).join("\n")) : new Map<string, string>();
-  const figures = new Map<string, string>();
-  blocks.forEach((b, j) => {
+  const units = figureUnits(spec);
+  const mine = units[t.index] ? figureKeys(units[t.index].texts.join("\n")) : new Map<string, string>();
+  const group = units[t.index]?.group;
+  const seen = new Map<string, { shown: string; n: number; groups: Set<string> }>();
+  units.forEach((u, j) => {
     if (j === t.index) return;
-    for (const [k, shown] of figureKeys(blockTexts(b).join("\n"))) if (!mine.has(k) && !figures.has(k)) figures.set(k, shown);
+    for (const [k, shown] of figureKeys(u.texts.join("\n"))) {
+      if (mine.has(k)) continue;
+      const x = seen.get(k) ?? { shown, n: 0, groups: new Set<string>() };
+      x.n += 1;
+      x.groups.add(u.group);
+      seen.set(k, x);
+    }
   });
+  // 이 블록에 한 번 더 쓰면 새로 반복이 되는 수치(받기 newRepeats와 같은 기준 — 블록 REPEAT_MIN_BLOCKS개·절 REPEAT_MIN_PARTS개)는 상한 없이 전부 먼저, 나머지는 MG_FILL.avoidFigures까지(2026-12-11 EC#3 — CE-5 블록마다 다른 블록 수치 44~50개라 20개로는 거절 까닭 수치가 빠짐)
+  const repeated = (n: number, g: number) => n >= REPEAT_MIN_BLOCKS || g >= REPEAT_MIN_PARTS;
+  const risky = (x: { n: number; groups: Set<string> }) => !repeated(x.n, x.groups.size) && repeated(x.n + 1, new Set([...x.groups, group]).size);
+  const ordered = [...seen.values()].filter(risky).concat([...seen.values()].filter((x) => !risky(x))).map((x) => x.shown);
+  const cap = Math.max(MG_FILL.avoidFigures, [...seen.values()].filter(risky).length);
   const near = bigramSet([...(blocks[t.index] ? blockTexts(blocks[t.index]) : []), ...t.facts, ...t.refFacts.map((x) => x.text)].join("\n"));
   const sentences = blocks
     .flatMap((b, j) => (j === t.index ? [] : [b.text, ...b.items, ...b.cells.flatMap((c) => [...c.bullets, c.note]), ...b.rows.flatMap((r) => [...r.before, ...r.after])].filter((x) => plainText(x).trim().length >= 8)))
@@ -762,7 +798,15 @@ export function avoidList(spec: ReportSectionSpec, t: FillTarget): { figures: st
     .sort((a, b) => b.score - a.score || a.k - b.k)
     .slice(0, MG_FILL.avoidSentences)
     .map((x) => clipText(x.text));
-  return { figures: [...figures.values()].slice(0, MG_FILL.avoidFigures), sentences: [...new Set(sentences)] };
+  // 지난 라운드 거절 까닭(t.avoid)은 상한 밖에서 맨 앞에
+  const must = t.avoid ?? { figures: [], sentences: [] };
+  return { figures: [...new Set([...must.figures, ...ordered.slice(0, cap)])], sentences: [...new Set([...must.sentences.map((x) => clipText(x)), ...sentences])] };
+}
+
+/** 되풀이 금지 목록 — 다른 블록의 수치(보이는 모양)와 문장(원래 글 — avoidList가 앞 24자로 자름) */
+export interface FillAvoid {
+  figures: string[];
+  sentences: string[];
 }
 
 /**
@@ -799,7 +843,7 @@ export interface MgFillDeps {
   call: (prompt: BlockPrompt, target: FillTarget) => Promise<FillCall>;
   /** 기한 셈의 기준 시각(ms) — 서버는 서버 액션 진입(Prepared.entryAt — 준비·1차 집필까지 함수 시간에 셈, 2026-12-10 X-01), 연기 시험은 집필 호출 시작. 로컬 상한(보강 시작 + MG_FILL.maxSec)은 이 값과 무관 */
   t0: number;
-  /** 1차(집필) 호출 ms — 첫 보강 블록의 시간 어림(그 뒤는 직전 블록 호출 ms) */
+  /** 1차(집필) 호출 ms — 첫 보강 블록의 시간 어림(MG_FILL.blockSec까지, 그 뒤는 직전 블록 호출 ms) */
   firstMs: number;
   /** 기한(lib/ai/fix-policy.ts fixDeadlineMs — Vercel만 690초, 그 밖은 Infinity). 보강 시작 + MG_FILL.maxSec가 더 이르면 그것 */
   deadlineMs: number;
@@ -918,7 +962,7 @@ const countOf = (b: Block) => (b.kind === "bullets" || b.kind === "case" ? null 
  * 평가구분 지표(input.volume)는 받은 뒤 그 블록의 평가내용이 배정의 125%를 넘게 늘어도 안 받음(FillVolume.over).
  * 적용은 applyBlockEdit(짝 잃은 「가로 반씩」 정리 포함)이되 사람이 고친 블록 표시(humanEdits — 다시 만들기 경고)에는 넣지 않음(AI 글)
  */
-export function acceptFill(cur: ReportSectionSpec, index: number, out: BlockOutput, input: MgFillInput, found: (q: string) => boolean, target: number | null, repeats: FillTarget["repeats"] = [], sentences: FillTarget["sentences"] = [], conflicts: FillTarget["conflicts"] = []): { ok: true; spec: ReportSectionSpec; mm: number; repeats?: { removed: string[]; kept: string[] }; sentences?: { fixed: string[]; kept: string[] }; conflicts?: { fixed: string[]; kept: string[] } } | { ok: false; reason: string } {
+export function acceptFill(cur: ReportSectionSpec, index: number, out: BlockOutput, input: MgFillInput, found: (q: string) => boolean, target: number | null, repeats: FillTarget["repeats"] = [], sentences: FillTarget["sentences"] = [], conflicts: FillTarget["conflicts"] = []): { ok: true; spec: ReportSectionSpec; mm: number; repeats?: { removed: string[]; kept: string[] }; sentences?: { fixed: string[]; kept: string[] }; conflicts?: { fixed: string[]; kept: string[] } } | { ok: false; reason: string; avoid?: FillAvoid } {
   const before = cur.blocks![index];
   const unit = input.subject === "unit";
   const v = settle(before, out, found, unit);
@@ -938,10 +982,10 @@ export function acceptFill(cur: ReportSectionSpec, index: number, out: BlockOutp
   if (h1 < h0) return { ok: false, reason: `높이가 줄어듦(${Math.round(h1 - h0)}mm)` };
   if (target !== null && h1 > h0 && h1 > target * (1 + MG_VOLUME_BAND)) return { ok: false, reason: `분량이 배정의 ${Math.round((1 + MG_VOLUME_BAND) * 100)}%를 넘음` };
   if (h1 > h0 && input.volume?.(cur)?.hold.includes(cur.mg?.at[index] ?? "")) return { ok: false, reason: "배정 분량을 이미 채운 평가내용이라 늘리지 않음" };
-  if (h1 > h0 && input.volume?.(next)?.over?.includes(cur.mg?.at[index] ?? "")) return { ok: false, reason: `평가내용 분량이 배정의 ${Math.round((1 + MG_VOLUME_BAND) * 100)}%를 넘음` };
+  if (h1 > h0 && input.volume?.(next)?.over?.includes(cur.mg?.at[index] ?? "")) return { ok: false, reason: `평가내용 분량이 상한(배정의 ${Math.round((1 + MG_VOLUME_BAND) * 100)}%, 규정이면 100%)을 넘음` };
   const mm = Math.round(h1 - h0);
-  const made = newRepeats(cur, next, repeats.length > 0 || sentences.length > 0);
-  if (made) return { ok: false, reason: made };
+  const made = newRepeats(cur, next, repeats.length > 0 || sentences.length > 0, index);
+  if (made) return { ok: false, reason: made.reason, avoid: made.avoid };
   const all = cur.mg?.conflicts ?? [];
   const was = conflictsInBlock(before, all);
   const now = conflictsInBlock(block, all);
@@ -978,14 +1022,17 @@ function repeatState(spec: ReportSectionSpec): { figures: Map<string, string>; s
  * 받은 판이 새로 만든 반복(2026-10-29 저녁 — 6-2 r9b는 보강 전 반복 문장 0이 보강 뒤 5쌍): 보강 전(cur)에 없던 반복 수치·반복 문장 쌍이 생기면 못 받는 까닭.
  * 반복을 줄이는 것이 목적인 블록(fix — 반복 수치·문장 사유)은 새 쌍이 생겨도 반복 수(수치 + 문장 쌍)가 줄면 받음. 없으면 null
  */
-function newRepeats(cur: ReportSectionSpec, next: ReportSectionSpec, fix: boolean): string | null {
+function newRepeats(cur: ReportSectionSpec, next: ReportSectionSpec, fix: boolean, index: number): { reason: string; avoid: FillAvoid } | null {
   const was = repeatState(cur);
   const now = repeatState(next);
   const figs = [...now.figures].filter(([k]) => !was.figures.has(k)).map(([, f]) => f);
-  const pairs = [...now.sentences].filter((x) => !was.sentences.has(x)).length;
+  const made = [...now.sentences].filter((x) => !was.sentences.has(x));
+  const pairs = made.length;
   if (!figs.length && !pairs) return null;
   if (fix && now.figures.size + now.sentences.size < was.figures.size + was.sentences.size) return null;
-  return `새 반복(${[figs.length ? `수치 ${figs.slice(0, 3).join(", ")}` : "", pairs ? `문장 ${pairs}쌍` : ""].filter(Boolean).join("·")})`;
+  // 새 쌍의 상대 쪽 글(이 블록이 아닌 쪽) — 다음 라운드 이 블록 되풀이 금지 목록에 넣음
+  const others = made.flatMap((x) => x.split("\u0002").map((s) => s.split("\u0001")).filter(([at]) => at !== String(index)).map(([, text]) => text));
+  return { reason: `새 반복(${[figs.length ? `수치 ${figs.slice(0, 3).join(", ")}` : "", pairs ? `문장 ${pairs}쌍` : ""].filter(Boolean).join("·")})`, avoid: { figures: figs, sentences: [...new Set(others)] } };
 }
 
 /** 답 블록 정리: 블록 고치기 검증(verifyBlockEdit — 모양 규칙 없이 같은 종류만·원문 못 찾은 인용 버림) → 라벨·그림 자리는 원래 값(짜임 그대로) */
@@ -1043,7 +1090,7 @@ const LACK_ROUNDS = 2;
 /**
  * 분량 채움 보강: 빠진 구성안 블록도 1회차 사유·고를 블록도 없으면 null(보강 안 함). 먼저 빠진 블록(missingBlocks — 데이터 블록 먼저)마다 빈 모양을 구성안 자리에 끼워
  * fill.missing 요청으로 채우고 acceptMissing을 넘으면 넣음(못 받으면 끼우지 않은 초안 그대로 — 빈 모양이 남지 않음, 시간·호출 한도 멈춤은 라운드와 같음, 시간이면 라운드도 없음). 라운드(MG_FILL.rounds까지)마다 고른 블록을 하나씩 차례로(동시 2건 중 한 자리만 씀) — 블록마다 시작 전에
- * 기한 안에 한 번 더 부를 시간이 있는지(canFixAgain: 지금까지 + 직전 호출 ms × 1.1 ≤ 기한, 첫 블록은 1차 집필 ms로 어림. 기한 = deps.deadlineMs와 보강 시작 + MG_FILL.maxSec 중 이른 것) 보고,
+ * 기한 안에 한 번 더 부를 시간이 있는지(canFixAgain: 지금까지 + 직전 호출 ms × 1.1 ≤ 기한, 첫 블록은 1차 집필 ms와 MG_FILL.blockSec 중 작은 것으로 어림. 기한 = deps.deadlineMs와 보강 시작 + MG_FILL.maxSec 중 이른 것) 보고,
  * 시간이 없으면 보강을 끝내고, 호출 한도에 걸리면 기한 안에서 기다렸다 다시 부르고(MG_FILL.limitWaits번까지) 그래도 한도면 그 라운드를 끝냄. 앞 블록을 받은 초안 위에서 다음 블록 요청 글을 만듦.
  * 2회차는 1회차 뒤 다시 잰 어림이 아직 배정 × MG_FILL.low 미만일 때만 — 보강할 수 있는 블록 전부(pickFillTargets all: 1회차에 몫을 다 쓴 블록·못 받은 블록 포함)를
  * 남은 분량을 다시 나눈 새 몫으로 고름. 평가구분 지표는 전체가 차도 모자란 평가내용(reasons.lack)이 남으면 그 몫을 받은 블록만 더 — 전체는 차고 lack만 남은 라운드는 LACK_ROUNDS번까지.
@@ -1084,7 +1131,8 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
   const first = mgFillReasons(spec, input.card, input.plan, input.refs, input.volume, unit);
   const rounds: FillRound[] = [];
   let cur = spec;
-  let last = deps.firstMs;
+  // 첫 블록 어림은 블록 한 개 시간까지만(집필이 길어도 보강 블록은 짧음 — MG_FILL.blockSec)
+  let last = Math.min(deps.firstMs, MG_FILL.blockSec * 1000);
   // 0. 빠진 구성안 블록 되살리기 — 라운드 앞에 다 끝냄(끼우면 뒤 블록 번호가 바뀌므로 1~3의 사유·고르기는 되살린 초안에서 다시 잼)
   const plan = input.plan;
   const revived: FillResult[] = [];
@@ -1162,6 +1210,8 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
     }
     revived.push({ ...head, index: pos, ms, usage: got.usage, model: got.model, ...(a.ok ? { ok: true, mm: a.mm } : { ok: false, reason: a.reason }) });
   }
+  // 블록 번호 → 지난 라운드 「새 반복」 거절 까닭(라운드는 블록을 끼우거나 빼지 않아 번호가 그대로)
+  const avoidBy = new Map<number, FillAvoid>();
   // 한 라운드: 고른 블록을 하나씩 차례로 — 앞 블록을 받은 초안 위에서 다음 블록 요청 글(다른 블록에 이미 있는 것 목록 포함)을 만듦
   const runRound = async (round: number, reasons: MgFillReasons, targets: FillTarget[], cleanup: boolean): Promise<FillRound> => {
     const start = now();
@@ -1176,6 +1226,8 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
       }
       const label = cur.blocks![t.index].label;
       const share = t.share ?? undefined;
+      const must = avoidBy.get(t.index);
+      if (must) t.avoid = must;
       const req = { blockIndex: t.index, kind: "edit" as const, request: fillRequestText(deps.prompts, t, blockRoom(cur, t.index, share), cur), quote: "" };
       // 글 한도의 여유는 블록 몫(배정이 없으면 블록 고치기와 같은 「지금 줄 수 안팎」)
       const prompt = withLead(blockEditPrompt(deps.prompts, cur, req, evidence, undefined, share));
@@ -1193,7 +1245,11 @@ export async function runMgFill(spec: ReportSectionSpec, input: MgFillInput, dep
       addUsage(usage, got.usage);
       const a = acceptFill(cur, t.index, got.output.block, input, found, reasons.target, t.repeats, t.sentences, t.conflicts);
       results.push({ ...head, usage: got.usage, model: got.model, ...(a.ok ? { ok: true, mm: a.mm, ...(a.repeats ? { repeats: a.repeats } : {}), ...(a.sentences ? { sentences: a.sentences } : {}), ...(a.conflicts ? { conflicts: a.conflicts } : {}) } : { ok: false, reason: a.reason }) });
-      if (!a.ok) continue;
+      if (!a.ok) {
+        // 「새 반복」 까닭의 수치·문장은 다음 라운드 이 블록 목록에 반드시(2026-12-11 EC#3 — CE-5 블록 2·14가 같은 까닭으로 세 번 거절됨)
+        if (a.avoid) avoidBy.set(t.index, { figures: [...new Set([...(must?.figures ?? []), ...a.avoid.figures])], sentences: [...new Set([...(must?.sentences ?? []), ...a.avoid.sentences])] });
+        continue;
+      }
       cur = a.spec;
     }
     return { round, ...(cleanup ? { cleanup } : {}), reasons, targets, results, skipped, before, after: Math.round(mgSpecHeight(cur)), ms: now() - start };

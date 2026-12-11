@@ -305,10 +305,12 @@ function statCellName(c: { head: string; bullets: string[]; note: string }, i: n
   return text.length > CELL_NAME_CHARS ? `${text.slice(0, CELL_NAME_CHARS)}…` : text;
 }
 
-export function yearIssues(blocks: Array<{ kind: string; cells: Array<{ head: string; bullets: string[]; note: string }> }>, results: string[], allText: string, year: number, needsMax: number = NEEDS_MAX, opts: { biz?: boolean; unit?: boolean } = {}): string[] {
+/** opts.outcomeAt(평가구분): blocks의 i번째 블록이 성과 대주제 절(isOutcomeTheme·설정 성과 대주제)에 있는가 — 주면 그 절의 수치 띠만 전년 칸 과반을 봄, 없으면 보지 않음 */
+export function yearIssues(blocks: Array<{ kind: string; cells: Array<{ head: string; bullets: string[]; note: string }> }>, results: string[], allText: string, year: number, needsMax: number = NEEDS_MAX, opts: { biz?: boolean; unit?: boolean; outcomeAt?: (i: number) => boolean } = {}): string[] {
   const out: string[] = [];
   const yy = String(year % 100).padStart(2, "0");
-  for (const b of blocks.filter((x) => x.kind === "stats")) {
+  for (const [i, b] of blocks.entries()) {
+    if (b.kind !== "stats") continue;
     // 칸 이름: 경영관리는 head가 비면 칸 글 앞부분(statCellName), 주요사업은 예전 그대로 head(출력 불변)
     const cells = b.cells.map((c, i) => ({ head: opts.biz ? c.head : statCellName(c, i), timing: timingOf({ note: c.note, text: `${c.head} ${c.bullets.join(" ")}` }, year) }));
     const bare = cells.filter((c) => c.timing === "none");
@@ -316,7 +318,13 @@ export function yearIssues(blocks: Array<{ kind: string; cells: Array<{ head: st
     if (opts.biz) {
       const actual = actualStatCells(b.cells, year).length;
       if (actual < STATS_ACTUAL_MIN) out.push(`핵심 수치 띠에 올해(’${yy}년) 실적 칸이 ${actual}개뿐입니다(${cells.map((c) => `${c.head} ${TIMING_LABEL[c.timing]}`).join("·")}) — 올해 실적 값이 ${STATS_ACTUAL_MIN}개 이상 없으면 수치 띠를 빼고 다른 도식으로 바꿉니다(목표·예상·전년 값·자리표시로 칸을 채우지 않음).`);
-    } else if (!cells.some((c) => c.timing === "now" || c.timing === "need")) out.push(`핵심 수치 띠에 올해(’${yy}년) 실적 칸이 없습니다(${cells.map((c) => `${c.head} ${TIMING_LABEL[c.timing]}`).join("·")}) — 한 칸 이상을 「올해 실적 재료」나 ${opts.unit ? "지표 파일(수치를 근거로 쓰는 것)" : "수치를 근거로 쓰는 첨부(이 과제 카드 전용 자료·연결 확정한 보고서 추가자료)"}의 올해 값으로, 둘 다 없으면 【확인: …】 자리표시로 바꿉니다.`);
+    } else if (!cells.some((c) => c.timing === "now" || c.timing === "need")) out.push(`핵심 수치 띠에 올해(’${yy}년) 실적 칸이 없습니다(${cells.map((c) => `${c.head} ${TIMING_LABEL[c.timing]}`).join("·")}) — 한 칸 이상을 「올해 실적 재료」나 ${opts.unit ? "지표 파일(수치를 근거로 쓰는 것)의 올해 값으로, 둘 다 없으면 그 띠의 한 칸만" : "수치를 근거로 쓰는 첨부(이 과제 카드 전용 자료·연결 확정한 보고서 추가자료)의 올해 값으로, 둘 다 없으면"} 【확인: …】 자리표시로 바꿉니다.`);
+    else if (opts.unit && opts.outcomeAt?.(i)) {
+      // 평가구분(2026-12-11 EB#2): 성과 대주제 절의 띠가 now·need 한 칸으로 통과하던 「’25 값 3칸 + 【확인】 1칸」 — 전년 이전 칸이 과반이면 참고.
+      // 일반 절의 핵심 수치 띠(’25 값 + 【확인】 1칸)는 지침 §6이 허용하는 모양이라 보지 않음(CE-1 — 띠 라벨은 모두 「추진성과」라 라벨로는 못 가름)
+      const past = cells.filter((c) => c.timing === "past");
+      if (past.length * 2 > cells.length) out.push(`성과 수치 띠 칸 중 ${past.length}개가 전년 이전 값입니다(칸 ${cells.length}개 중 — ${past.map((c) => c.head).join("·")}) — 수치 띠는 올해 값 자리라 전년 값은 비교 기준 한두 칸만 두고, 나머지는 올해 성과로 바꾸거나 띠를 표·불릿으로 옮깁니다.`);
+    }
   }
   if (results.length && !results.some((r) => mentionsNow(r, year) || needsIn(r).length) && results.some((r) => planOnly(r, year) || pastFigure(r, year)))
     out.push(`추진성과에 올해(’${yy}년) 실적이 없습니다(예상·목표·전년 값뿐이거나 시점이 없음) — 올해 실적은 시점(’${yy}.8 등)과 함께 쓰고, 값이 없으면 【확인: …】 자리표시에 목표를 괄호로 함께 씁니다(예: …【확인: ’${yy}년 누적 건수】 달성(목표 N건)).`);
@@ -324,4 +332,23 @@ export function yearIssues(blocks: Array<{ kind: string; cells: Array<{ head: st
   // needsMax: 경영관리 초안은 절마다 2개(report-draft-mg/inputs.md — 절이 여럿이라 소항목 하나의 4개보다 큼)
   if (needs.length > needsMax) out.push(`자리표시가 ${needs.length}개입니다 — 평가 논점에 꼭 필요한 수치 ${needsMax}개까지만 남깁니다.`);
   return out;
+}
+
+/** 절 제목 끝 시점 뒤에 올 수 있는 글자 수(「’25년 기준)」·「’25.12 기준)」) */
+const TITLE_TAIL_CHARS = 10;
+
+/**
+ * 평가구분 절 제목이 전년 이전 수치·시점으로 끝남(참고 — 2026-12-11 EA#3②: 올해 근거가 없는데 제목 20/20개가 「…421건→552건(’24→’25년)」처럼 ’25 수치로 결론).
+ * 제목의 마지막 시점 표현이 끝에서 10자 안이고 그 꼬리의 시점이 전년 이전(timingOf "past" — 「’25 목표」는 target이라 뺌)이고, 바로 앞(8자 안)이 목표·계획이 아니고(「600건 목표(’25 대비)」), 올해 시점이 없는 제목(수치 없이 「…일원화(’25.11)」로 맺어도 셈).
+ * 앞머리 「제목 수치 시점」(warning-levels.ts — info). 부르는 쪽: 평가구분 초안 점검(mg-draft.ts, unit일 때만)
+ */
+export function pastTitleIssues(titles: readonly string[], year: number): string[] {
+  const bad = titles.filter((t) => {
+    const last = [...t.matchAll(/[’']\d{2}(?!\d)|20\d{2}(?=년|\.)/g)].at(-1);
+    if (!last) return false;
+    const tail = t.slice(last.index);
+    return tail.length <= TITLE_TAIL_CHARS && timingOf({ text: tail }, year) === "past" && !PLAN_BAR.test(t.slice(Math.max(0, last.index - 8), last.index)) && !mentionsNow(t, year);
+  });
+  if (!bad.length) return [];
+  return [`제목 수치 시점: 절 제목 ${bad.length}개가 전년 이전 수치·시점으로 끝납니다(${bad.slice(0, 3).map((t) => `「${t}」`).join(" / ")}) — 제목은 올해 한 일·방향으로 쓰고, 전년 값은 본문의 출발점·비교 자리에 둡니다.`];
 }

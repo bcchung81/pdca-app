@@ -20,7 +20,7 @@ import { blockAreaMm } from "../reports/fit.ts";
 import { SectionOutputSchema, moduleGuide, sectionContext, sectionPrompt } from "../reports/section.ts";
 import { PROMPT_FILES, PROMPT_ROOT } from "./load.ts";
 import { PROMPT_FEATURES, assistPrompts, assistPromptsMg, chatPrompts, chatPromptsMg, commentPrompts, commentPromptsMg, describePrompts, inspectPrompts, inspectPromptsMg, matchPrompts, reportBlockPrompts, reportBlockPromptsEv, reportBlockPromptsMg, reportDraftPrompts, reportDraftPromptsEv, reportDraftPromptsMg, reportOutlinePrompts, reportOutlinePromptsEv, reportOutlinePromptsMg, reportUnitPromptsMg, rulesDigestPrompts } from "./sets.ts";
-import { EV_REQUEST_SECTIONS } from "../evals/prompt-spec.ts";
+import { EV_OUTLINE_SECTIONS, EV_REQUEST_SECTIONS } from "../evals/prompt-spec.ts";
 import { type PromptSet, fill, fillFrom, parseSections, requireSections } from "./template.ts";
 import { NO_SEED_CARDS, seedCards } from "../testing/originals.ts";
 
@@ -540,7 +540,7 @@ test("평가구분 지표 초안(-ev, 2026-11-23): 경영관리 절 전부 + 평
   // 평가구분 절은 집필 묶음(구성안·집필 공용 자료 블록)에만
   const dr = reportDraftPromptsEv().prompts;
   assert.deepEqual(Object.keys(dr.request).filter((k) => !(k in reportDraftPromptsMg().prompts.request)).sort(), [...EV_REQUEST_SECTIONS].sort());
-  assert.deepEqual(Object.keys(reportOutlinePromptsEv().prompts.request).sort(), Object.keys(reportOutlinePromptsMg().prompts.request).sort());
+  assert.deepEqual(Object.keys(reportOutlinePromptsEv().prompts.request).sort(), [...Object.keys(reportOutlinePromptsMg().prompts.request), ...EV_OUTLINE_SECTIONS].sort());
   assert.deepEqual(Object.keys(reportBlockPromptsEv().prompts.request).sort(), Object.keys(reportBlockPromptsMg().prompts.request).sort());
   // 시스템 자리표시 = 경영관리와 같음(집필 style·rules, 구성안 골격 판정, 블록 고치기 없음)
   assert.deepEqual(placeholders(dr.system.system), ["style", "rules"]);
@@ -553,7 +553,7 @@ test("평가구분 지표 초안(-ev, 2026-11-23): 경영관리 절 전부 + 평
   assert.deepEqual(placeholders(dr.request["guide.fill"]), ["indicatorGuide"]);
   assert.match(dr.request["guide.indicator"], /^「지표 작성 지침」[^\n]*주 작성 지시[^\n]*평가구분 공통 지침과 다르면 이 지침이 앞섭니다/);
   assert.match(dr.request["guide.fill"], /^「지표 작성 지침」[^\n]*블록 모양·라벨·칸 수·글 한도와 승인된 구성안의 짜임은 그대로 지킵니다/);
-  const vars = { kindGuide: "공통 지침", indicatorGuide: "지표 지침", count: 2, no: 1, title: "더미 사업", pages: 2, height: 400, themes: 4, indicator: "더미 지표", rest: "", evals: "2", n: 1, name: "더미 파일", relation: "더미 표지", part: "더미 몫" };
+  const vars = { kindGuide: "공통 지침", indicatorGuide: "지표 지침", count: 2, no: 1, title: "더미 사업", pages: 2, height: 400, themes: 4, indicator: "더미 지표", basis: "전년 기준", rest: "", evals: "2", n: 1, name: "더미 파일", relation: "더미 표지", part: "더미 몫" };
   for (const k of EV_REQUEST_SECTIONS) assert.doesNotMatch(fillFrom(dr, "request", k, vars), /\{\{\w+\}\}/, k);
   for (const phrase of ["근거 아님", "실적 아님", "평가 대상 계획", "올해 값으로 쓰지 않음", "사실·숫자 근거 아님"]) assert.ok(EV_REQUEST_SECTIONS.some((k) => k.startsWith("files.note.") && dr.request[k].includes(phrase)), `자료 표지 「${phrase}」`);
   // 새 폴더 글(편집자 메모 아래 절 글, 끼움 줄 제외)에 기관 이름·평가구분 이름·과제번호 없음 — 이름은 요청 머리·지침 자리로만
@@ -569,9 +569,11 @@ test("평가구분 지표 초안(-ev, 2026-11-23): 경영관리 절 전부 + 평
   // 2026-11-26 요청 때 절 나누기 표지(files.trimmed·files.item.part·files.part.* — lib/evals/file-sections.ts)로 집필 판 바뀜(@de99a4c8 → @51dedbc8)
   // 2026-11-27 집필 자료 블록의 타 기관 사례 첨부 줄(files.note.peer.draft — lib/evals/materials.ts stage draft, XFILE C)로 집필 판 바뀜(@51dedbc8 → @1233601a — 구성안·블록 고치기 판 그대로)
   // 2026-12-07 그림 판독 구간의 관계 문구(request files.relation.imageRead — 숫자 근거 파일에 확인 전 판독 구간이 남았을 때만 자료 표지 뒤에 붙음, lib/evals/materials.ts relationOf)로 집필 판 바뀜(@1233601a → @b1de2804 — 구성안·블록 고치기 판 그대로)
-  assert.equal(dr.version, "report-draft-ev@b1de2804");
+  // 2026-12-11 올해 실적 【확인】 자리 규칙 하나로(plan.materialsHead·inputs·role·output·actuals.monthlyNone, report-block-ev system — EA#1·EB#2) + 집필 분량 쪽 근거 절(volume.limit.*·volume.items.loose — mg-draft.ts mgPlanPrompt가 pagesBasis로 고름, EC#8)과 성과 대주제 절의 수치 띠만 전년 칸 절반 이하(inputs.md — actuals.ts yearIssues unit·outcomeAt과 같은 기준)로 세 판 바뀜(@b1de2804 → @b4ca9043, 구성안 @e65fba65 → @a98a88e5 — 평가내용별 블록 수 감·절 하한 대주제 수·쪽 근거 절 EV_OUTLINE_SECTIONS, EA#2, 블록 고치기 @61f265e9 → @dd184803 — 경영관리 판 그대로)
+  assert.equal(dr.version, "report-draft-ev@b4ca9043");
   // 2026-11-25 저녁 구성안 평가내용별 분량 묶음(report-outline-ev/request.md#volume.tail — 영역·평가내용 쪽 목표의 약 80%, lib/evals/engine.ts evPlanTrim)으로 판 바뀜(@7dcacf7b → @bf9f3d44 — 경영관리 report-outline-mg 그대로)
-  assert.equal(reportOutlinePromptsEv().prompts.version, "report-outline-ev@e65fba65");
+  // 같은 날 비평 되돌림(FX R1·P3): 지침이 블록 수를 정하면 그 수를 따름(volume.items.rule·loose) + 「쪽 근거가 규정이면 그 쪽수」(system)로 구성안 판만 바뀜(@a98a88e5 → @ecda03f6 — 집필·블록 고치기 판 그대로)
+  assert.equal(reportOutlinePromptsEv().prompts.version, "report-outline-ev@ecda03f6");
   // 2026-11-26 블록 요청 캐시 재배치(근거 절을 앞으로 — 머리 설명·추진성과 「앞의 근거」 — lib/reports/block-edit.ts BlockPrompt)로 판 바뀜(@61f265e9 그대로 — ③ 중복 빼기 되돌림(2026-11-26): 중복 빼기 안내 절 뺌)
-  assert.equal(reportBlockPromptsEv().prompts.version, "report-block-ev@61f265e9");
+  assert.equal(reportBlockPromptsEv().prompts.version, "report-block-ev@dd184803");
 });

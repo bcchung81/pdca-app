@@ -378,8 +378,8 @@ test("다시 쓰기: 호출 한도에 걸리면(stop) 기다렸다 같은 블록
   assert.deepEqual(limited!.rounds.map((r) => r.skipped?.why), Array.from({ length: MG_FILL.rounds }, () => "limit"));
   assert.equal(limited!.rounds[0].skipped?.blocks.length, limited!.rounds[0].targets.length);
   let timedCalls = 0;
-  // 지금까지 600초 + 1차 집필 100초 × 1.1 > 기한 690초 → 시작하지 않음
-  const timed = await runMgFill(mgSpec(baseRows, 3), input, deps(async () => ((timedCalls += 1), { ok: false, stop: false, message: "x" }), { t0: 0, now: () => 600_000, firstMs: 100_000, deadlineMs: 690_000 }));
+  // 지금까지 640초 + 첫 블록 어림(1차 집필 100초를 MG_FILL.blockSec 60초로 묶음) × 1.1 > 기한 690초 → 시작하지 않음
+  const timed = await runMgFill(mgSpec(baseRows, 3), input, deps(async () => ((timedCalls += 1), { ok: false, stop: false, message: "x" }), { t0: 0, now: () => 640_000, firstMs: 100_000, deadlineMs: 690_000 }));
   assert.equal(timedCalls, 0);
   assert.equal(timed!.rounds[0].skipped?.why, "time");
   assert.equal(timed!.rounds.length, 1, "시간이 없으면 2회차도 없음");
@@ -784,11 +784,11 @@ test("되풀이 금지 목록(avoidList): 다른 블록의 수치(이 블록에�
   ], 3);
   const t = pickFillTargets(spec, mgFillReasons(spec, card)).find((x) => x.index === 0) ?? { index: 0, why: "short" as const, boxes: [], share: 30, facts: [], refFacts: [], repeats: [], sentences: [], conflicts: [] };
   const a = avoidList(spec, t);
-  assert.deepEqual(a.figures, ["23곳", "31명"], "120명은 이 블록에도 있어 뺌(반복 수치 요청이 다룸)");
+  assert.deepEqual(a.figures, ["31명", "23곳"], "120명은 이 블록에도 있어 뺌(반복 수치 요청이 다룸) — 다른 절(B)의 31명은 이 블록에 쓰면 바로 반복이라 먼저");
   assert.ok(a.sentences[0].startsWith("「직무교육 과정 개편"), JSON.stringify(a.sentences));
   assert.ok(a.sentences.length <= MG_FILL.avoidSentences);
   const text = fillRequestText(P, t, blockRoom(spec, 0, 30), spec);
-  assert.match(text, /다른 블록에 이미 있는 것 — 수치: 23곳, 31명 \/ 문장: 「직무교육 과정 개편/);
+  assert.match(text, /다른 블록에 이미 있는 것 — 수치: 31명, 23곳 \/ 문장: 「직무교육 과정 개편/);
   assert.match(text, /같은 수치나 비슷한 문장을 새로 만들면 앱이 이 판을 받지 않습니다/);
   assert.doesNotMatch(fillRequestText(P, t, blockRoom(spec, 0, 30)), /다른 블록에 이미 있는 것/, "초안을 안 주면(시험·예전 호출) 목록 없음");
 });
@@ -799,9 +799,9 @@ test("새 반복 거절(2026-10-29 저녁): 받은 판이 보강 전에 없던 �
   const spec = mgSpec([[A, bullets("추진내용", ["교육 120명 운영", S])], [B, bullets("추진내용", ["운영 점검 결과 공유"])]], 3);
   const b1 = spec.blocks![1];
   const fig = acceptFill(spec, 1, out({ ...b1, items: [...b1.items, "직무교육 120명 수료로 현장 역량을 높임"] }), input, found, 765);
-  assert.deepEqual(fig, { ok: false, reason: "새 반복(수치 120명)" }, "120명이 절 둘에 — 「반복 수치」 기준");
+  assert.deepEqual(fig, { ok: false, reason: "새 반복(수치 120명)", avoid: { figures: ["120명"], sentences: [] } }, "120명이 절 둘에 — 「반복 수치」 기준, 다음 라운드 목록에 넣을 까닭");
   const sent = acceptFill(spec, 1, out({ ...b1, items: [...b1.items, S] }), input, found, 765);
-  assert.deepEqual(sent, { ok: false, reason: "새 반복(문장 1쌍)" });
+  assert.deepEqual(sent, { ok: false, reason: "새 반복(문장 1쌍)", avoid: { figures: [], sentences: [S] } }, "상대 쪽(0번 블록) 문장");
   assert.ok(acceptFill(spec, 1, out({ ...b1, items: [...b1.items, EXTRA[0]] }), input, found, 765).ok, "새 반복이 없으면 받음");
   // 반복 둘(120명·15건)을 빼고 새 반복 하나(23곳)를 만든 판: 반복을 고칠 블록이면 반복 수가 2 → 1로 줄어 받음, 아니면 안 받음
   const rows: Array<[MgPart, Block]> = [
@@ -816,7 +816,7 @@ test("새 반복 거절(2026-10-29 저녁): 받은 판이 보강 전에 없던 �
   const fix = out({ ...rep.blocks![3], items: ["참여 기관 23곳과 교육 과정을 함께 운영함"] });
   const fixed = acceptFill(rep, 3, fix, input, found, 765, reps);
   assert.ok(fixed.ok && fixed.repeats?.removed.length === 2, JSON.stringify(fixed));
-  assert.deepEqual(acceptFill(rep, 3, fix, input, found, 765), { ok: false, reason: "새 반복(수치 23곳)" });
+  assert.deepEqual(acceptFill(rep, 3, fix, input, found, 765), { ok: false, reason: "새 반복(수치 23곳)", avoid: { figures: ["23곳"], sentences: [] } });
 });
 
 test("반복 정리 라운드: 보강 라운드 뒤 반복이 남고 시간이 있으면 반복 블록만 몫 0으로 한 번 더 — 고치면 받고 경고에 「반복 정리」, 반복이 없거나 시간이 없으면 안 돎", async () => {
@@ -848,7 +848,7 @@ test("반복 정리 라운드: 보강 라운드 뒤 반복이 남고 시간이 �
   const plain = (await runMgFill(mgSpec(twoRows, 2), input, deps(growCall(mgSpec(twoRows, 2), () => true))))!;
   assert.ok(!plain.rounds.some((r) => r.cleanup));
   // 시간이 모자라 보강 라운드가 멈췄으면 정리 라운드 없음
-  const timed = (await runMgFill(spec, input, deps(call, { t0: 0, now: () => 600_000, firstMs: 100_000, deadlineMs: 690_000 })))!;
+  const timed = (await runMgFill(spec, input, deps(call, { t0: 0, now: () => 640_000, firstMs: 100_000, deadlineMs: 690_000 })))!;
   assert.deepEqual(timed.rounds.map((r) => [r.cleanup ?? false, r.skipped?.why]), [[false, "time"]]);
 });
 
@@ -1115,7 +1115,7 @@ test("되살리기 받기: 하나만 받으면 경고는 새 셈(5블록 중 4�
 
 test("되살리기 멈춤·조건: 기한이면 빠진 블록을 시작하지 않고 라운드도 없음, 호출 한도면 남은 빠진 블록만 멈춤, 구성안이 없으면 되살리지 않음", async () => {
   let calls = 0;
-  const timed = (await runMgFill(missSpec(2), missInput, deps(async () => ((calls += 1), { ok: false, stop: false, message: "x" }), { t0: 0, now: () => 600_000, firstMs: 100_000, deadlineMs: 690_000 })))!;
+  const timed = (await runMgFill(missSpec(2), missInput, deps(async () => ((calls += 1), { ok: false, stop: false, message: "x" }), { t0: 0, now: () => 640_000, firstMs: 100_000, deadlineMs: 690_000 })))!;
   assert.equal(calls, 0);
   assert.deepEqual(timed.revived.map((r) => [r.ok, r.reason]), [[false, "시간이 모자라 시작하지 않음"], [false, "시간이 모자라 시작하지 않음"]]);
   assert.equal(timed.rounds.length, 0, "시간이 없으면 라운드도 없음");
@@ -1302,7 +1302,7 @@ test("고르기 lack: 전체도 부족하면 모자란 평가내용이 먼저 �
   const sumA = inA.reduce((n, t) => n + t.share!, 0);
   assert.equal(sumA, 70, "모자란 평가내용이 먼저");
   const others = ts.filter((t) => spec.mg!.at[t.index] !== A.key);
-  assert.deepEqual(others.map((t) => t.share), [room - 70], "나머지 남은 분량은 다른 절 한 블록에");
+  assert.deepEqual(others.map((t) => t.share), [d - itemMm(spec, D)], "나머지 남은 분량은 다른 평가내용(D) 블록에 그 평가내용의 남은 몫까지만(itemRoom)");
   assert.ok(sumA + others.reduce((n, t) => n + t.share!, 0) <= room, "두 번 주지 않음");
   // 다른 까닭으로 이미 고른 블록(값 충돌) — 까닭은 그대로, 몫만
   const conflict = { item: "과정", drop: "체계 개편", keep: "제도 개편", why: "" };
@@ -1343,8 +1343,8 @@ test("라운드 lack(runMgFill): 전체는 차고 모자란 평가내용만 남�
   assert.ok(fills[1].results.every((r) => r.ok), JSON.stringify(fills.map((r) => r.results.map((x) => [x.index, x.ok, x.mm, x.reason]))));
   assert.ok(itemMm(run.spec, A) > itemMm(spec, A));
   assert.equal(itemMm(run.spec, B), itemMm(spec, B), "넘친 평가내용은 그대로");
-  // 1회로 풀리면(−25% 안) 2회차 없음
-  const need = Math.ceil(itemMm(spec, A) / 3) + 2;
+  // 1회로 풀리면(배정의 90% 이상) 2회차 없음
+  const need = Math.ceil(itemMm(spec, A) / 9) + 2;
   const once = (await runMgFill(spec, vol(lackPlan(spec, need, 0.96)), deps(growCall(spec, (i) => i <= 1))))!;
   assert.ok(once.rounds[0].reasons.lack, "1회차에는 모자람");
   assert.equal(once.rounds.filter((r) => !r.cleanup).length, 1);
@@ -1384,6 +1384,47 @@ test("받기(평가구분): 늘려서 그 평가내용이 배정의 125%를 넘�
   assert.ok(grown > (a + 1) * 1.25);
   const target = Math.round(mgSpecHeight(spec) * 2);
   const vol = (mm: number) => ({ ...input, volume: itemVol([[A, mm], [B, 1000], [D, 1000]]) });
-  assert.deepEqual(acceptFill(spec, 0, more, vol(a + 1), () => true, target), { ok: false, reason: "평가내용 분량이 배정의 125%를 넘음" });
+  assert.deepEqual(acceptFill(spec, 0, more, vol(a + 1), () => true, target), { ok: false, reason: "평가내용 분량이 상한(배정의 125%, 규정이면 100%)을 넘음" });
   assert.equal(acceptFill(spec, 0, more, vol(grown), () => true, target).ok, true);
+});
+
+
+// ---------------------------------------------------------------------------
+// 2026-12-11 평가구분 초안 개선 고치기(FA — EC#1·#3)
+
+test("첫 블록 어림(EC#1): 집필이 길어도(CE-1 458초) 첫 보강 블록은 MG_FILL.blockSec까지로 어림 — Vercel 기한 690초 안이면 보강이 돎(예전엔 470 + 458 × 1.1 > 690으로 0건)", async () => {
+  let calls = 0;
+  const run = (await runMgFill(mgSpec(twoRows, 2), input, deps(async () => ((calls += 1), { ok: false, stop: false, message: "x" }), { t0: 0, now: () => 470_000, firstMs: 458_000, deadlineMs: 690_000 })))!;
+  assert.ok(calls > 0);
+  assert.notEqual(run.rounds[0].skipped?.why, "time");
+  // 집필이 블록 상한보다 짧으면 그 값 그대로(640 + 40 × 1.1 ≤ 690 → 돎, 640 + 60 × 1.1 > 690)
+  let short = 0;
+  await runMgFill(mgSpec(twoRows, 2), input, deps(async () => ((short += 1), { ok: false, stop: false, message: "x" }), { t0: 0, now: () => 640_000, firstMs: 40_000, deadlineMs: 690_000 }));
+  assert.ok(short > 0);
+});
+
+test("되풀이 금지 목록(EC#3): 이 블록에 쓰면 바로 반복이 되는 수치(다른 절에 있음)는 상한(20) 없이 전부 먼저, 지난 라운드 「새 반복」 까닭(다른 블록 문장)은 겹침 순 목록 밖이어도 다음 라운드 그 블록 목록 맨 앞에", async () => {
+  // A절 한 블록에 수치 25개(B절 블록에 쓰면 절 둘 — 바로 반복), B절 다른 블록에 같은 절 수치 하나(한 번 더 써도 반복 아님)
+  const figs = Array.from({ length: 25 }, (_, i) => `과정 ${i + 1}차 수료 ${100 + i}명`);
+  const many = mgSpec([[A, bullets("추진배경", figs)], [B, bullets("추진내용", ["운영 점검 결과 공유", "협력 기관 77곳 참여"])], [B, bullets("개선", ["운영 방식 개선"])]], 6);
+  const t = { index: 2, why: "short" as const, boxes: [], share: 30, facts: [], refFacts: [], repeats: [], sentences: [], conflicts: [] };
+  const a = avoidList(many, t);
+  assert.equal(a.figures.length, 25, "바로 반복이 될 수치 25개 전부(예전 상한 20 — 124명이 빠졌음)");
+  assert.ok(a.figures.includes("124명") && !a.figures.includes("77곳"), "같은 절 수치(블록 둘 — 반복 아님)는 뒤라 상한에 밀림");
+  assert.deepEqual(avoidList(many, { ...t, avoid: { figures: ["77곳"], sentences: [] } }).figures[0], "77곳", "까닭 수치는 맨 앞");
+  // 라운드: 1번 블록이 0번 블록 문장 S를 그대로 써 1회차에 「새 반복(문장 1쌍)」 → 2회차 1번 블록 요청 글 목록에 S(1번 블록 글과 겹침이 없어 예전 목록엔 없음)
+  const S = "협약 기관과 공동 점검반을 꾸려 분기마다 현장 안전 상태를 살핌";
+  const spec = mgSpec([[A, bullets("추진내용", ["교육 마침", S])], [B, bullets("개선", ["운영 방식 개선"])]], 6);
+  const seen: string[] = [];
+  const run = (await runMgFill(spec, { ...input, card: bare }, deps(async (p, x) => {
+    if (x.index !== 1) return { ok: false, stop: false, message: "가짜 실패" };
+    seen.push(JSON.stringify(p));
+    const b = spec.blocks![1];
+    return { ok: true, output: { block: out({ ...b, items: [...b.items, S] }), reply: "" }, usage, model: "fake" };
+  })))!;
+  const tries = run.rounds.flatMap((r) => r.results.filter((x) => x.index === 1).map((x) => x.reason));
+  assert.ok(tries.length >= 2 && tries.every((why) => why === "새 반복(문장 1쌍)"), JSON.stringify(tries));
+  assert.doesNotMatch(seen[0], /협약 기관과 공동 점검반/, "1회차 목록에는 없음");
+  assert.match(seen[1], /문장: 「협약 기관과 공동 점검반/, "2회차는 거절 까닭 문장이 맨 앞");
+  assert.deepEqual(run.rounds[1].targets.find((x) => x.index === 1)?.avoid, { figures: [], sentences: [S] });
 });

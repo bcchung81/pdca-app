@@ -47,4 +47,9 @@ export const MG_FILL = {
    */
   limitWaitSec: 65,
   limitWaits: 5,
+  /**
+   * 첫 보강 블록의 시간 어림 상한(초 — 2026-12-11 EC#1): 첫 블록 어림을 집필 호출 시간(deps.firstMs)으로 두면 Vercel(기한 690초)에서 집필이 약 325초를 넘을 때
+   * 보강·빠진 블록 되살리기가 0건이 됨(CE-1 집필 458초). 보강 블록 실측 11~55초(e1211 CE-1·CE-5) → 60초. 그 뒤 블록은 직전 블록 호출 ms
+   */
+  blockSec: 60,
 } as const;
