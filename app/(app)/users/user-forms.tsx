@@ -5,6 +5,7 @@ import { NAME_MAX } from "../../../lib/users/name.ts";
 import type { AssignCard } from "../../../lib/users/service.ts";
 import { type UserFormState, inviteUser, setEvalManager, setUserActive, setUserAssignments, setViewScopes, updateUser } from "./actions";
 import { T } from "../../../components/ui/kit";
+import { groupByHq } from "../../../lib/users/team-groups.ts";
 
 type Team = { id: number; name: string; hq: string | null };
 const ROLE_OPTIONS = [
@@ -20,11 +21,7 @@ const ghost = `h-9 rounded-md border border-field-line bg-paper px-3 text-sm fon
 
 /** 본부별로 묶은 팀 선택 */
 function TeamSelect({ teams, value, required }: { teams: Team[]; value: number | null; required?: boolean }) {
-  const groups = useMemo(() => {
-    const by = new Map<string, Team[]>();
-    for (const t of teams) by.set(t.hq ?? "본부 없음", [...(by.get(t.hq ?? "본부 없음") ?? []), t]);
-    return [...by.entries()].sort((a, b) => a[0].localeCompare(b[0], "ko"));
-  }, [teams]);
+  const groups = useMemo(() => groupByHq(teams), [teams]);
   return (
     <select name="team_id" defaultValue={value ?? ""} required={required} className={field}>
       <option value="">{required ? "팀을 골라 주세요" : "부서 없음"}</option>
@@ -185,6 +182,29 @@ export function EvalManagerEditor({ userId, options, isAdmin, canAdd, note }: { 
   );
 }
 
+/** 본부 머리 줄 체크: 다 고르면 체크, 일부면 indeterminate */
+function HqHead({ hq, ids, picked, disabled, onToggle }: { hq: string; ids: number[]; picked: Set<number>; disabled: boolean; onToggle: (ids: number[]) => void }) {
+  const n = ids.filter((id) => picked.has(id)).length;
+  return (
+    <label className="flex min-w-0 cursor-pointer items-center gap-2 bg-row-hover px-3 py-1.5 text-sm font-semibold text-ink">
+      <input
+        type="checkbox"
+        aria-label={`${hq} 전체 선택`}
+        checked={n === ids.length}
+        ref={(el) => {
+          if (el) el.indeterminate = n > 0 && n < ids.length;
+        }}
+        disabled={disabled}
+        onChange={() => onToggle(ids)}
+        className="shrink-0"
+      />
+      <span className="min-w-0 truncate">
+        {hq} 전체 ({ids.length}팀)
+      </span>
+    </label>
+  );
+}
+
 /**
  * 옆 창: 열람 범위(관리자만) — 없음 / 전체 / 팀 여러 개. 열람 전용 계정은 과제원장·경평 초안을 부서 화면 보기(읽기 전용)로만 봄.
  * 지정은 활성·팀 없는 부서 담당자만(canAdd — DB 트리거도 막음), 해제는 언제나. 「저장」을 눌러야 반영
@@ -200,6 +220,18 @@ export function ViewScopeEditor({ userId, teams, value, canAdd, note }: { userId
       if (!next.delete(id)) next.add(id);
       return next;
     });
+  // 본부 머리 체크: 그 본부 팀을 모두 넣거나(일부·없음일 때) 모두 뺌
+  const toggleHq = (ids: number[]) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      const allOn = ids.every((id) => next.has(id));
+      for (const id of ids) {
+        if (allOn) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+  const hqGroups = useMemo(() => groupByHq(teams), [teams]);
   const save = () =>
     start(async () => {
       const r = await setViewScopes(userId, { all: mode === "all", teamIds: mode === "teams" ? [...picked] : [] });
@@ -222,13 +254,17 @@ export function ViewScopeEditor({ userId, teams, value, canAdd, note }: { userId
         ))}
       </div>
       {mode === "teams" && (
-        <div className="max-h-56 overflow-y-auto rounded-md border border-line">
-          {teams.map((t) => (
-            <label key={t.id} className="flex min-w-0 cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-row-hover">
-              <input type="checkbox" checked={picked.has(t.id)} disabled={pending} onChange={() => toggle(t.id)} className="shrink-0" />
-              <span className="min-w-0 truncate text-ink">{t.name}</span>
-              {t.hq ? <span className="shrink-0 text-xs text-muted">{t.hq}</span> : null}
-            </label>
+        <div className="max-h-80 overflow-y-auto rounded-md border border-line">
+          {hqGroups.map(([hq, list]) => (
+            <div key={hq}>
+              <HqHead hq={hq} ids={list.map((t) => t.id)} picked={picked} disabled={pending} onToggle={toggleHq} />
+              {list.map((t) => (
+                <label key={t.id} className="flex min-w-0 cursor-pointer items-center gap-2 py-1.5 pl-8 pr-3 text-sm hover:bg-row-hover">
+                  <input type="checkbox" checked={picked.has(t.id)} disabled={pending} onChange={() => toggle(t.id)} className="shrink-0" />
+                  <span className="min-w-0 truncate text-ink">{t.name}</span>
+                </label>
+              ))}
+            </div>
           ))}
         </div>
       )}

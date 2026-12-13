@@ -10,6 +10,7 @@ import { visibleEvalKinds } from "../../../lib/tracks/current.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
 import { listUsers } from "../../../lib/users/queries.ts";
 import { assignmentView } from "../../../lib/users/service.ts";
+import { scopeSummary } from "../../../lib/users/team-groups.ts";
 import { ActiveToggle, AssignmentEditor, EvalManagerEditor, InviteForm, UserEditForm, ViewScopeEditor } from "./user-forms";
 
 export const metadata: Metadata = { title: "사용자·담당 과제 · 경평AI비서" };
@@ -237,8 +238,8 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
                           </span>
                         )}
                         {u.viewScope && (
-                          <span className="ml-1 rounded-chip border border-field-line px-[5px] text-xs leading-5 text-muted-2" title="열람 전용 — 과제원장·경평 초안 읽기만">
-                            열람 전용 · {u.viewScope.all ? "전체" : `팀 ${u.viewScope.teamIds.length}`}
+                          <span className="ml-1 rounded-chip border border-field-line px-[5px] text-xs leading-5 text-muted-2" title={`열람 전용 — 과제원장·경평 초안 읽기만\n${scopeSummary(u.viewScope, teams).title}`}>
+                            열람 전용 · {scopeSummary(u.viewScope, teams).text}
                           </span>
                         )}
                       </td>
