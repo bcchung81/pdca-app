@@ -83,7 +83,7 @@ export function isCardTable(t: Table): boolean {
 const isBundleHeading = (b: LayoutBlock) => b.kind === "para" && /^\[[^\]]{2,20}\]$/.test(plain(b.para));
 
 /** 문서의 최상위 덩이(표는 하나씩, 글 문단은 그대로) — 한 문단에 표가 여럿이면 나눔 */
-function topBlocks(doc: HwpDoc): LayoutBlock[] {
+export function topBlocks(doc: HwpDoc): LayoutBlock[] {
   const out: LayoutBlock[] = [];
   for (const s of doc.sections)
     s.paras.forEach((p, pi) => {
@@ -157,7 +157,7 @@ const blockParaIndex = new WeakMap<LayoutBlock, number>();
 const blockPara = (b: LayoutBlock) => blockParaIndex.get(b);
 
 /** 쓰인 모양만 모아 번호를 다시 매김 */
-function subset(doc: HwpDoc, blocks: LayoutBlock[], page: PageDef | null, deco: { footer?: HeadFoot; pageNum?: PageNumPos; firstPage?: number } = {}): CardLayout {
+export function subset(doc: HwpDoc, blocks: LayoutBlock[], page: PageDef | null, deco: { footer?: HeadFoot; pageNum?: PageNumPos; firstPage?: number } = {}): CardLayout {
   const cp = new Map<number, number>();
   const pp = new Map<number, number>();
   const bf = new Map<number, number>();

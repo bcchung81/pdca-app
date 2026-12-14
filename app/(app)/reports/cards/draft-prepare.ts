@@ -11,6 +11,7 @@ import { type KnowledgeBundle, relevantRefs } from "../../../../lib/knowledge/bu
 import { selectTag } from "../../../../lib/knowledge/select.ts";
 import { aiErrorMessage } from "../../../../lib/ai/run.ts";
 import { reportLockedFor } from "../../../../lib/reports/queries.ts";
+import { FINAL_DRAFT_LOCKED_MSG, finalActiveFor } from "../../../../lib/reports/final-queries.ts";
 import { requireUser } from "../../../../lib/auth/dal.ts";
 import { currentPeriod } from "../../../../lib/cards/view.ts";
 import { isoDay } from "../../../../lib/format.ts";
@@ -63,6 +64,15 @@ export const OUTLINE_MATERIAL_GONE_MSG = "구성안을 만든 뒤 근거 자료�
 
 /** 제출·승인한 보고서의 과제 — 역할과 상관없이 쓰기 거절(2026-12-10 X-12). 부서는 「확정 취소」·「제출 취소」, 성과관리팀은 「승인 풀기」(메모) 뒤 고침 */
 export const DRAFT_LOCKED_MSG = "확정(승인)·제출한 보고서의 과제라 고칠 수 없습니다 — 「경평 초안」에서 확정·제출을 취소하면(성과관리팀은 「승인 풀기」) 고칠 수 있습니다.";
+
+/**
+ * 카드 초안 쓰기 잠금(서버 판정 — DB 트리거 guard_card_report_draft가 뒤를 받침): 제출·승인한 보고서의 과제(DRAFT_LOCKED_MSG — 누구도) →
+ * 활성 최종본이 있는 과제(FINAL_DRAFT_LOCKED_MSG — 누구도, 「최종본 내리기」로 풂, 2026-12-14 D2). 없으면 null. 읽기 전용(질문·미리보기·목록)은 부르지 않음
+ */
+export async function draftWriteBlock(supabase: Prepared["supabase"], card: Parameters<typeof reportLockedFor>[1] & { id: string }, year: number): Promise<string | null> {
+  if (await reportLockedFor(supabase, card, year)) return DRAFT_LOCKED_MSG;
+  return (await finalActiveFor(supabase, card.id, year)) ? FINAL_DRAFT_LOCKED_MSG : null;
+}
 
 export const refresh = (uid: string) => {
   revalidatePath(`/reports/cards/${uid}`);
@@ -178,8 +188,9 @@ export async function prepareDraft(uid: string, sources?: DraftSources, opts: { 
   if (card.status !== "active") return { ok: false, message: "보관한 과제는 초안을 만들지 않습니다." };
   // readOnly(블록 질문 — 초안을 바꾸지 않음): 카드를 읽을 수 있으면(RLS — 주관 부서 등) 물을 수 있음
   if (!opts.readOnly && me.role === "dept_user" && card.team_id !== me.team?.id) return { ok: false, message: "자기 부서 과제만 초안을 만들 수 있습니다." };
-  // 제출·승인한 보고서의 과제는 누구도 못 씀(2026-12-10 X-12 — 판 되돌리기·보강 다시와 같은 서버 판정, DB 트리거는 부서만)
-  if (!opts.readOnly && (await reportLockedFor(supabase, card, Number(currentPeriod().slice(0, 4))))) return { ok: false, message: DRAFT_LOCKED_MSG };
+  // 제출·승인한 보고서의 과제는 누구도 못 씀(2026-12-10 X-12 — 판 되돌리기·보강 다시와 같은 서버 판정, DB 트리거는 부서만), 활성 최종본이 있어도 누구도(D2 — AI를 부르기 전에)
+  const blocked = opts.readOnly ? null : await draftWriteBlock(supabase, card, Number(currentPeriod().slice(0, 4)));
+  if (blocked) return { ok: false, message: blocked };
 
 
   const year = Number(currentPeriod().slice(0, 4));

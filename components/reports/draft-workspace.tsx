@@ -35,6 +35,7 @@ import { type AltsRequest, OutlineAlts, reopenAlts, startAlts } from "./outline-
 import { T } from "../ui/kit";
 import { ShapePicker } from "./shape-picker";
 import { type DomHwpxItem, useDomHwpx } from "./dom-hwpx-download";
+import { type FinalAct, FinalDialogs, finalCopyTarget } from "./final-dialogs";
 import { BlockShapes } from "./block-shapes";
 import { UNIT_WORDS, isUnitKey, unitMenuTitle, unitSibName } from "./unit-words.ts";
 import type { ShapeMenuItem } from "../../lib/reports/block-shape.ts";
@@ -47,13 +48,28 @@ const SIDE_LABEL = { ai: "AI 초안", sources: "근거 자료", history: "수정
 const SIDE_SHORT: Partial<Record<keyof typeof SIDE_LABEL, string>> = { ai: "AI" };
 /** 구성안 고치기 창 단추 중 AI 요청(시작하면 창을 닫고 대화에서 진행 줄을 봄 — 판면 줄이기·저장은 창에 남음) */
 const OUTLINE_AI = new Set(["story", "again", "approve"]);
-/** 더보기 항목이 부르는 화면 동작(링크가 아님) — fill = 분량 보강 다시(오른쪽 「AI 초안」 대화가 확인 창·진행 줄을 맡음, lib/reports/mg-fill-again.ts) */
-export type MenuAct = "fill";
+/** 더보기 항목이 부르는 화면 동작(링크가 아님) — fill = 분량 보강 다시(오른쪽 「AI 초안」 대화가 확인 창·진행 줄을 맡음, lib/reports/mg-fill-again.ts), final-* = 최종본 올리기·내리기·이력 창(final-dialogs.tsx) */
+export type MenuAct = "fill" | FinalAct;
 /**
  * 더보기 항목: 링크(download면 내려받기) 또는 화면 그대로 한글 내려받기(dom — 누르면 숨은 사본을 떠 서버로 보냄, dom-hwpx-download.tsx)
  * 또는 화면 동작(act — href는 쓰지 않음, 빈 글)
  */
-export type MenuItem = { href: string; label: string; hint?: string; download?: boolean; dom?: DomHwpxItem; act?: MenuAct };
+export type MenuItem = {
+  href: string;
+  label: string;
+  hint?: string;
+  download?: boolean;
+  dom?: DomHwpxItem;
+  /** dom과 함께: 최종본 작업용 사본(사업 조판 자리 모양 — final-dialogs.tsx finalCopyTarget) */
+  slot?: boolean;
+  act?: MenuAct;
+  /** 막힌 까닭(있으면 항목을 끄고 까닭을 보임 — 부서 보고서 제출·승인 중 최종본 올리기·내리기) */
+  blocked?: string;
+};
+/** 종이 자리에 보는 판 — final = 올린 최종본 쪽 보기(있을 때만) */
+type PaperView = "final" | "draft" | "outline";
+const VIEW_LABEL: Record<PaperView, string> = { final: "최종본", draft: "초안", outline: "구성안" };
+const VIEW_TITLE: Record<PaperView, string> = { final: "한글에서 다듬어 올린 최종본(읽기 전용)", draft: "AI가 쓴 초안", outline: "구성안 블록을 높이 예산대로 쌓은 판면" };
 type Sib = { href: string; taskNo: string; title: string } | null;
 
 /** 머리의 아이콘 단추(과제원장 옆 창·전체 페이지와 같은 모양, 이름은 aria-label·title) */
@@ -126,8 +142,12 @@ export function DraftWorkspace(
     outline: OutlineData | null;
     /** 구성안 블록마다 초안 블록 순번(planMatch) */
     match: Array<number | null>;
-    /** 처음 볼 판(구성안이 확인 전·초안 없음·짝이 절반 미만이면 구성안) */
-    defaultView: "draft" | "outline";
+    /** 처음 볼 판(구성안이 확인 전·초안 없음·짝이 절반 미만이면 구성안, 최종본이 있으면 최종본) */
+    defaultView: PaperView;
+    /** 올린 최종본 쪽 보기(2026-12-14 — 있으면 보는 판 맨 앞 「최종본」, 초안·구성안은 읽기 전용으로 봄) */
+    finalView?: ReactNode;
+    /** 초안을 고칠 수 없는 까닭 한 줄(최종본이 올라감 — 머리 아래 띠·대화 아래 칸) */
+    lockNote?: string | null;
     /** 초안 행 updated_at(블록 목록 초안일 때만 — 블록 고치기의 동시 편집 확인값, 없으면 블록 고치기 끔) */
     version: string | null;
     /** 사람이 고친 블록 순번(다시 만들기 전 경고) */
@@ -225,12 +245,16 @@ export function DraftWorkspace(
     setSeenEdBusy(ed.busy);
     if (ed.busy && OUTLINE_AI.has(ed.busy) && other === "outline") setOther(null);
   }
-  // 초안 | 구성안 판: 둘 다 있을 때만 바꿔 봄
-  const [view, setView] = useState<"draft" | "outline">(props.defaultView);
-  const shown = !outline ? "draft" : !props.hasSpec ? "outline" : view;
+  // 최종본 | 초안 | 구성안 판: 둘 이상 있을 때만 바꿔 봄(최종본이 없으면 예전처럼 초안 | 구성안)
+  const [view, setView] = useState<PaperView>(props.defaultView);
+  const shown: PaperView = props.finalView && view === "final" ? "final" : !outline ? "draft" : !props.hasSpec ? "outline" : view === "final" ? "draft" : view;
+  const views = (["final", "draft", "outline"] as const).filter((v) => (v === "final" ? Boolean(props.finalView) : v === "draft" ? props.hasSpec || !outline : Boolean(outline)));
+  // 최종본 창(더보기 올리기·내리기·이력)
+  const [finalAct, setFinalAct] = useState<FinalAct | null>(null);
   // 블록 고치기(초안 판·블록 목록 초안): 끌어 고른 글 → 도구줄 → 여백 작성 카드 → 결과 메모. 여백 열은 좁은 창에서도 이때는 둠
   // 좁은 폭(64rem 미만)에서는 끌어 고르기·여백 메모 열(272px)을 쓰지 않음 — 구성안 메모는 시트의 구성안 목록으로, 고친 이력은 수정 이력으로
-  const reviewOn = shown === "draft" && Boolean(props.version) && !props.deptView && !narrow;
+  // 최종본이 올라가 있으면(lockNote) 끌어 고르기·여백 메모도 그리지 않음 — 질문 포함 초안 요청을 받지 않음
+  const reviewOn = shown === "draft" && Boolean(props.version) && !props.deptView && !narrow && !props.lockNote;
   // 고칠 수 있음(쓰기 권한 + 1차 저장 뒤 고치는 중이 아님 — fixing)
   const canEdit = props.canWrite && !fixing;
   const review = useDraftReview({ uid: props.uid, userId: props.userId, version: props.version, enabled: reviewOn, canEdit, paper: paperRef, content: contentRef, pick });
@@ -295,7 +319,7 @@ export function DraftWorkspace(
       const j = Number(b.dataset.block);
       if (!Number.isInteger(j)) return;
       const go = () => flashBlock(paperRef.current, j);
-      if (shown === "outline" && props.hasSpec) {
+      if (shown !== "draft" && props.hasSpec) {
         setView("draft");
         setTimeout(go, 60);
       } else go();
@@ -328,7 +352,7 @@ export function DraftWorkspace(
         { duration: still ? 2400 : 1800, easing: "ease-out" },
       );
     };
-    if (shown === "outline" && props.hasSpec) {
+    if (shown !== "draft" && props.hasSpec) {
       setView("draft");
       setTimeout(find, 60);
     } else find();
@@ -368,14 +392,13 @@ export function DraftWorkspace(
         </div>
         {phone && (
           <div className="flex shrink-0 items-center gap-1.5">
-            {outline && props.hasSpec && (
+            {views.length > 1 && (
               <span role="group" aria-label="보는 판" className="inline-flex overflow-hidden rounded-md border border-field-line">
-                <button type="button" aria-pressed={shown === "draft"} onClick={() => setView("draft")} className={phoneSeg(shown === "draft")}>
-                  초안
-                </button>
-                <button type="button" aria-pressed={shown === "outline"} onClick={() => setView("outline")} className={`${phoneSeg(shown === "outline")} border-l border-field-line`}>
-                  구성안
-                </button>
+                {views.map((v, i) => (
+                  <button key={v} type="button" aria-pressed={shown === v} onClick={() => setView(v)} className={i ? `${phoneSeg(shown === v)} border-l border-field-line` : phoneSeg(shown === v)}>
+                    {VIEW_LABEL[v]}
+                  </button>
+                ))}
               </span>
             )}
             {todoCount > 0 && (
@@ -437,7 +460,12 @@ export function DraftWorkspace(
             items={props.menu}
             unit={isUnit}
             actBlocked={Boolean(busy) || Boolean(ed.busy) || fixing || reportRunning}
-            onAct={() => {
+            onAct={(act) => {
+              // 최종본 올리기·내리기·이력은 창(final-dialogs.tsx)
+              if (act !== "fill") {
+                setFinalAct(act);
+                return;
+              }
               // 확인 창·진행 줄은 오른쪽 「AI 초안」 대화에서 — 다른 패널이 열려 있거나 접혀 있으면 대화를 펼침
               openSide(null);
               setFillAsk((n) => n + 1);
@@ -522,6 +550,11 @@ export function DraftWorkspace(
           </Link>
         </div>
       )}
+      {props.lockNote && (
+        <div role="status" className="flex shrink-0 items-center border-b border-line bg-thead px-5 py-2 text-ui text-muted-2">
+          <span className="min-w-0 break-keep">{props.lockNote}</span>
+        </div>
+      )}
       <div className="flex min-h-0 grow">
         {/* 왼쪽: 보고서(과제원장의 카드 편집기 자리) — 도구줄 + 회색 바탕 위 종이(확대) + 여백 메모 */}
         <div className="relative flex min-w-0 grow flex-col">
@@ -530,14 +563,13 @@ export function DraftWorkspace(
             {/* 칩은 자르거나 가로로 밀지 않고 다음 줄로(2026-12-07) */}
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">{props.toolbar}</div>
             <span className="ml-auto flex shrink-0 items-center gap-2">
-              {outline && props.hasSpec && (
+              {views.length > 1 && (
                 <span role="group" aria-label="보는 판" className="inline-flex overflow-hidden rounded-md border border-field-line">
-                  <button type="button" aria-pressed={shown === "draft"} onClick={() => setView("draft")} className={segBtn(shown === "draft")} title="AI가 쓴 초안">
-                    초안
-                  </button>
-                  <button type="button" aria-pressed={shown === "outline"} onClick={() => setView("outline")} className={`${segBtn(shown === "outline")} border-l border-field-line`} title="구성안 블록을 높이 예산대로 쌓은 판면">
-                    구성안
-                  </button>
+                  {views.map((v, i) => (
+                    <button key={v} type="button" aria-pressed={shown === v} onClick={() => setView(v)} className={i ? `${segBtn(shown === v)} border-l border-field-line` : segBtn(shown === v)} title={VIEW_TITLE[v]}>
+                      {VIEW_LABEL[v]}
+                    </button>
+                  ))}
                 </span>
               )}
               <ZoomControl zoom={zoom} fitted={hand === null} range={HAND_ZOOM} onZoom={setZoom} />
@@ -577,13 +609,14 @@ export function DraftWorkspace(
                 onDoubleClick={text.startEdit}
                 title={textEditable ? "글을 두 번 누르면 그 자리에서 고칩니다(Enter 끝 · Esc 취소)" : undefined}
               >
-                {shown === "outline" ? sheet : props.preview}
+                {shown === "outline" ? sheet : shown === "final" ? props.finalView : props.preview}
               </div>
               {column && (
                 <OutlineNotes
                   box={paperRef}
                   layoutKey={`${shown}|${zoom}`}
-                  view={shown}
+                  // 여백 열은 초안·구성안 판에서만 그려짐(최종본 판이면 column이 거짓)
+                  view={shown === "outline" ? "outline" : "draft"}
                   data={outline}
                   showOutline={Boolean(outline) && margin}
                   ed={ed}
@@ -667,6 +700,7 @@ export function DraftWorkspace(
                 thread={props.thread}
                 cardHref={props.cardHref}
                 locked={props.locked}
+                lockNote={props.lockNote}
                 onOpenOutline={openOutline}
                 onGotoBlock={(j) => {
                   revealPaper();
@@ -828,6 +862,7 @@ export function DraftWorkspace(
         </>
       )}
       <OutlineAlts uid={props.uid} req={alts} onClose={() => setAlts(null)} onAdopted={() => setOther(null)} />
+      <FinalDialogs uid={props.uid} act={finalAct} onClose={() => setFinalAct(null)} />
     </main>
   );
 }
@@ -936,6 +971,7 @@ function MoreMenu({ items, unit = false, onAct, actBlocked = false }: { items: M
               <>
                 {it.label}
                 {it.hint && <span className="block text-xs text-muted">{it.hint}</span>}
+                {it.blocked && <span className="block text-xs text-warn">{it.blocked}</span>}
               </>
             );
             if (it.act) {
@@ -945,8 +981,9 @@ function MoreMenu({ items, unit = false, onAct, actBlocked = false }: { items: M
                   key={it.label}
                   type="button"
                   role="menuitem"
-                  disabled={actBlocked || !onAct}
-                  title={actBlocked ? "AI 작업이 도는 중입니다 — 끝난 뒤 누를 수 있습니다" : undefined}
+                  // 이력(읽기)은 AI 작업 중에도 열림
+                  disabled={Boolean(it.blocked) || (actBlocked && act !== "final-history") || !onAct}
+                  title={actBlocked && act !== "final-history" ? "AI 작업이 도는 중입니다 — 끝난 뒤 누를 수 있습니다" : undefined}
                   onClick={() => {
                     setOpen(false);
                     onAct?.(act);
@@ -967,7 +1004,8 @@ function MoreMenu({ items, unit = false, onAct, actBlocked = false }: { items: M
                   disabled={hwpx.busy}
                   onClick={() => {
                     setOpen(false);
-                    hwpx.start(dom);
+                    if (it.slot) hwpx.startTarget(finalCopyTarget(dom));
+                    else hwpx.start(dom);
                   }}
                   className={`${itemCls} text-left ${T.off}`}
                 >

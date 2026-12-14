@@ -3,7 +3,8 @@
 //  · SSRF 막기: 스냅숏의 주소를 그대로 받아오지 않음. 이 프로젝트 저장소 주소(base — NEXT_PUBLIC_SUPABASE_URL)의 서명 주소
 //    `/storage/v1/object/sign/<bucket>/<folder>/<…>`만 받아 경로에서 저장소 키를 뽑고, 서명 주소(토큰)는 따라가지 않고
 //    부르는 쪽이 넘긴 저장소(요청 사용자 권한 RLS 클라이언트의 storage)로 그 키를 내려받음
-//  · 키의 첫 경로(folder)가 요청 대상(카드 uid)이 아니면 거절 — 금기 4(카드 전용 자료를 다른 카드에 넣지 않음)
+//  · 키의 첫 경로(folder)가 요청 대상(카드 uid)이 아니면 거절 — 금기 4(카드 전용 자료를 다른 카드에 넣지 않음).
+//    folder를 여러 개(목록) 주면 그중 하나로 시작하는 키만 — 각 항목은 경로 앞부분(「uid/업로드 uuid」처럼 여러 조각도 됨, 사업 조판의 경평 최종본 그림 폴더들 — 2026-12-14)
 //  · 상한(PICTURE_LIMITS): 서로 다른 그림 수·받은 바이트 합. 넘거나 거절·못 받음·모르는 형식이면 그 그림은 자리만(변환기) — 400이 아니라 응답 머리로 알림
 //  · 형식은 바이트 서명으로 판정(PNG·JPEG·GIF·BMP) — 확장자·Content-Type을 믿지 않음
 // 어느 저장소 칸(bucket)·폴더인지는 부르는 쪽(과제관리카드 라우트)이 정함 — 이 모듈은 카드를 모름. 입출력은 넘겨받은 storage로만
@@ -117,7 +118,7 @@ export type ObjectPath = { ok: true; path: string } | { ok: false; reason: "not-
  * 경로가 `<base 경로>/storage/v1/object/sign/<bucket>/<folder>/<나머지>`인 주소만. 키 = `<folder>/<나머지>`(경로 조각마다 퍼센트 풂).
  * 빈 조각·`.`·`..`·역슬래시·제어 글자가 있으면 잘못된 경로, 첫 조각이 folder가 아니면(대소문자 무시) 다른 대상
  */
-export function storageObjectPath(url: string, o: { base: string; bucket: string; folder: string }): ObjectPath {
+export function storageObjectPath(url: string, o: { base: string; bucket: string; folder: string | readonly string[] }): ObjectPath {
   let u: URL;
   let b: URL;
   try {
@@ -137,8 +138,12 @@ export function storageObjectPath(url: string, o: { base: string; bucket: string
     return { ok: false, reason: "bad-path" };
   }
   if (parts.length < 2 || parts.some((s) => !s || s === "." || s === ".." || /[\\\u0000-\u001f\u007f]/.test(s) || s.includes("/"))) return { ok: false, reason: "bad-path" };
-  if (parts[0].toLowerCase() !== o.folder.toLowerCase()) return { ok: false, reason: "other-folder" };
-  return { ok: true, path: [o.folder, ...parts.slice(1)].join("/") };
+  // 폴더 하나(문자열)면 첫 조각만 견줌(예전 그대로), 목록이면 항목마다 앞 조각들을 견줌 — 폴더 뒤에 조각이 하나 이상 있어야 함
+  const hit = (typeof o.folder === "string" ? [o.folder] : o.folder)
+    .map((f) => f.split("/"))
+    .find((segs) => parts.length > segs.length && segs.every((s, k) => parts[k].toLowerCase() === s.toLowerCase()));
+  if (!hit) return { ok: false, reason: "other-folder" };
+  return { ok: true, path: [...hit, ...parts.slice(hit.length)].join("/") };
 }
 
 /** 내려받기에 쓰는 저장소(Supabase 클라이언트의 storage 모양 — 요청 사용자 권한 클라이언트를 넘김) */
@@ -159,7 +164,7 @@ export interface PictureLoad {
  * 그림 주소들 → 허용한 것만 저장소에서 받아 바이트로. 주소 순서대로 판정하고(같은 입력이면 같은 결과) 4개씩 나눠 받음.
  * 수 상한은 허용된 주소에 대해 받기 전에, 바이트 상한은 받은 뒤 주소 순서로 더해 넘는 그림부터 뺌
  */
-export async function resolvePictures(urls: readonly string[], o: { base: string; bucket: string; folder: string; storage: PictureStorage; limits?: { count: number; bytes: number } }): Promise<PictureLoad> {
+export async function resolvePictures(urls: readonly string[], o: { base: string; bucket: string; folder: string | readonly string[]; storage: PictureStorage; limits?: { count: number; bytes: number } }): Promise<PictureLoad> {
   const limits = o.limits ?? PICTURE_LIMITS;
   const out: PictureLoad = { pictures: new Map(), skipped: [], bytes: 0 };
   const todo: { url: string; path: string }[] = [];

@@ -5,11 +5,10 @@ import type { ReportSelectPreview } from "../../../../lib/ai/progress.ts";
 import { requireUser } from "../../../../lib/auth/dal.ts";
 import { PREVIEW_WRITE_MSG, previewWriteBlocked } from "../../../../lib/auth/preview.ts";
 import { currentPeriod } from "../../../../lib/cards/view.ts";
-import { reportLockedFor } from "../../../../lib/reports/queries.ts";
 import { saveDraftRow } from "../../../../lib/reports/draft-store.ts";
 import { readSection } from "../../../../lib/reports/section.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
-import { DRAFT_LOCKED_MSG, type DraftSources, type ReportDraftState, prepareDraft, refresh } from "./draft-prepare.ts";
+import { type DraftSources, type ReportDraftState, draftWriteBlock, prepareDraft, refresh } from "./draft-prepare.ts";
 import { fillMgDraftAgain, fillUnitDraftAgain, writeDraft } from "./draft-write.ts";
 import { UNIT_CONFIRMED_MSG, prepareUnitDraft, unitGate, unitOf } from "../../evals/prepare-unit.ts";
 import { readFillAgainDraft } from "../../../../lib/reports/mg-fill-again.ts";
@@ -29,8 +28,9 @@ export async function setReportSectionBp(uid: string, bp: boolean): Promise<Repo
   const { data: card } = await supabase.from("cards").select("id, eval_unit_id, task_no, team_id").eq("uid", uid).maybeSingle();
   if (!card) return { ok: false, message: "카드를 찾을 수 없습니다." };
   const year = Number(currentPeriod().slice(0, 4));
-  // 제출·승인한 보고서의 과제는 누구도(X-12 — prepareDraft와 같음)
-  if (await reportLockedFor(supabase, card, year)) return { ok: false, message: DRAFT_LOCKED_MSG };
+  // 제출·승인한 보고서의 과제·활성 최종본이 있는 과제는 누구도(X-12·D2 — prepareDraft와 같음)
+  const blocked = await draftWriteBlock(supabase, card, year);
+  if (blocked) return { ok: false, message: blocked };
   const { data: draft } = await supabase.from("card_report_drafts").select("spec, updated_at").eq("card_id", card.id).eq("year", year).maybeSingle();
   const spec = readSection(draft?.spec);
   if (!spec || !draft) return { ok: false, message: "초안이 없습니다." };
@@ -77,7 +77,8 @@ export async function fillReportDraftAgain(uid: string): Promise<ReportDraftStat
   const { data: card } = await supabase.from("cards").select("id, eval_unit_id, task_no, team_id").eq("uid", uid).maybeSingle();
   if (!card) return { ok: false, message: "카드를 찾을 수 없습니다." };
   const year = Number(currentPeriod().slice(0, 4));
-  if (await reportLockedFor(supabase, card, year)) return { ok: false, message: DRAFT_LOCKED_MSG };
+  const blocked = await draftWriteBlock(supabase, card, year);
+  if (blocked) return { ok: false, message: blocked };
   const { data: row } = await supabase.from("card_report_drafts").select(FILL_AGAIN_COLS).eq("card_id", card.id).eq("year", year).maybeSingle();
   const d = readFillAgainDraft(row);
   if (!d.ok) return d;

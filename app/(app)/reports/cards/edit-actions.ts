@@ -19,6 +19,7 @@ import { PREVIEW_WRITE_MSG, previewWriteBlocked } from "../../../../lib/auth/pre
 import { currentPeriod } from "../../../../lib/cards/view.ts";
 import { type ReportSectionSpec, cleanLine, evidenceKey, quoteFoundIn, readSection, recheckSection } from "../../../../lib/reports/section.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
+import { FINAL_DRAFT_LOCKED_MSG, isFinalLockError } from "../../../../lib/reports/final-rules.ts";
 import { recheckMgSection } from "../../../../lib/reports/mg-draft.ts";
 import { type DraftSources, type Prepared, beginAi, logAiError, prepareDraft, refresh } from "./draft-prepare.ts";
 import { type DraftPick, mergeSources, readPick, specSources, withFileSources } from "../../../../lib/reports/draft-sources.ts";
@@ -90,7 +91,7 @@ async function saveEditedDraft(p: Prepared, edited: ReportSectionSpec, version: 
   const { data: saved, error } = await q.select("updated_at");
   if (error) {
     console.error("saveEditedDraft", error.message);
-    return { ok: false, message: "초안을 저장하지 못했습니다(권한을 확인해 주세요)." };
+    return { ok: false, message: isFinalLockError(error.message) ? FINAL_DRAFT_LOCKED_MSG : "초안을 저장하지 못했습니다(권한을 확인해 주세요)." };
   }
   if (!saved?.length) return { ok: false, conflict: true, message: "그사이 초안이 바뀌었습니다(다시 만들기·다른 수정). 화면을 새로 고친 뒤 다시 요청해 주세요." };
   // 블록이 아닌 글(소항목 제목·추진성과)을 직접 고친 것은 이력 행 없이(이력은 블록 단위). 여러 블록을 한 번에 고쳤으면 블록마다 한 행

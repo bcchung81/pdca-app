@@ -960,8 +960,11 @@ export function blocksSampleHtml(blocks: Block[]): string {
  */
 export const REPORT_DOC_SCRIPT = `/* 글꼴 표지(진짜 원본 글꼴이면 Noto 흉내 자간 보정을 끔 — report-fonts.ts) → 글꼴 준비 → 자간 맞춤(1~2글자 넘친 칸 글을 한 줄로) */${reportFontsScript()}.then(function () { return document.fonts ? document.fonts.ready : null; }).then(function () { (${fitTextLines.toString()})(document); });`;
 
-/** 내려받기용 HTML 문서(글꼴 파일·외부 링크 없이 한 파일). 되풀이 표시(repeats)는 기본으로 켬 — 한글 내려받기 사본(html?for=hwpx)만 { repeats: false } */
-export function sectionDocument(spec: ReportSectionSpec, unknownNumbers: string[] = [], meta: { year: number; generatedAt: string; model: string } = { year: 2026, generatedAt: "", model: "" }, opts: Pick<SectionHtmlOptions, "marks" | "repeats"> = {}): string {
+/**
+ * 내려받기용 HTML 문서(글꼴 파일·외부 링크 없이 한 파일). 되풀이 표시(repeats)는 기본으로 켬 — 한글 내려받기 사본(html?for=hwpx)만 { repeats: false }.
+ * head·mgCont = 사업 조판 자리 모양(최종본 작업용 사본 html?for=hwpx&slot=1 — final-slot.ts), 주지 않으면 예전 출력 그대로
+ */
+export function sectionDocument(spec: ReportSectionSpec, unknownNumbers: string[] = [], meta: { year: number; generatedAt: string; model: string } = { year: 2026, generatedAt: "", model: "" }, opts: Pick<SectionHtmlOptions, "marks" | "repeats" | "head" | "mgCont"> = {}): string {
   const o = { repeats: true, ...opts };
   const rm = o.repeats ? repeatMarks(spec) : null;
   const repNote = rm && (rm.figures.size || rm.sentences.size) ? ` · 노란 바탕 = 되풀이한 수치·문장(한 곳만 남기기)` : "";

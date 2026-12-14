@@ -120,3 +120,26 @@ test("buildTodoBoard(2026-11-19): 지표 단위 전년 대비의 담당 카드 �
   assert.equal(b.rows[0].needs, 1, "상생 ② 지역업체(담당 미정) 한 줄");
   assert.match(b.rows[0].samples[0], /^전년 대비 담당 카드 없음 — '26 신설 「지역업체/, "견본은 앞부분만(SAMPLE_CHARS)");
 });
+
+test("buildTodoBoard: 활성 최종본 과제는 초안 기준 항목 대신 최종본 남은 【확인】 수만 셈(D7), 최종본 없는 입력은 결과가 같음", () => {
+  const base: TodoCard[] = [
+    { unitId: "U1", teamId: 1, data: kpi2, submit: sub("a", "1-가", { draft: drafted(["【확인: 값】"], ["99%"]) }) },
+    { unitId: "U1", teamId: 1, data: kpi2, submit: sub("b", "1-나", { draft: drafted(["【확인: 누적】"], ["7건"]) }) },
+  ];
+  const before = buildTodoBoard(input(base));
+  // final 칸이 없거나 undefined면 예전과 같음
+  assert.deepEqual(buildTodoBoard(input(base.map((c) => ({ ...c, final: undefined })))), before);
+  const withFinal = buildTodoBoard(input([base[0], { ...base[1], final: { pending: 3 } }]));
+  const r = withFinal.rows[0];
+  assert.equal(r.kpiTotal, 2); // 최종본 과제의 계량 행·결손은 세지 않음
+  assert.equal(r.kpiMissing, 1);
+  assert.equal(r.needs, 1 + 3);
+  assert.equal(r.unknown, 1);
+  assert.equal(r.noDraft, 0);
+  assert.deepEqual(r.samples, ["1-가 값", "1-나 최종본 【확인】 3개"]);
+  assert.equal(r.todo, 1 + 4 + 1);
+  // 남은 【확인】이 없으면 0, 목차에서 뺀 과제의 최종본은 안 셈, 초안이 없어도 최종본이면 초안 없음이 아님
+  const none = buildTodoBoard(input([{ ...base[1], final: { pending: 0 } }, { unitId: "U1", teamId: 1, data: noKpi, submit: sub("c", "1-다", { included: false }), final: { pending: 5 } }, { unitId: "U1", teamId: 1, data: noKpi, submit: sub("d", "1-라"), final: { pending: 0 } }]));
+  assert.deepEqual(none.totals, { requests: 0, needs: 0, kpiMissing: 0, noDraft: 0, unknown: 0, todo: 0 });
+  assert.equal(none.rows[0].cards, 3);
+});

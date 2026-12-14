@@ -9,12 +9,15 @@
 //  · 쪽 나눔: 묶음(표지·앞·본문 규칙 경계·뒤)마다 CSS break-before: page만 줌 — 추출기가 계산값을 싣고 변환기가 그 묶음 첫 문단에 쪽 나눔을 둠. 묶음 안은 흐름대로(한글이 나눔)
 //  · 판(version): 묶음 HTML 전체의 해시 — 화면(단추)·사본(meta)·변환 라우트(409)가 같은 함수로 같은 재료에서 셈. 초안·카드 밖 부분·목차·주소 인자 중
 //    사본 내용을 바꾸는 것이 하나라도 바뀌면 다른 값(내용이 같은 다시 저장은 같은 값)
+//  · 최종본(2026-12-14): 그 과제 자리에 올린 파일의 흐름 HTML(finalPieceHtml — 그림은 서명 주소). 서명 주소는 열 때마다 바뀌므로 판은 최종본 조각을 「최종본 행 id」로 바꾼 글로 셈
+//    (최종본 행은 내리기만 되고 내용이 바뀌지 않음 — 화면·사본·변환 라우트가 서명 여부와 상관없이 같은 판). 최종본이 없으면 판 셈 글 = 사본 글(예전 판 그대로)
 
 import { createHash } from "node:crypto";
 import { BUSINESS_COPY_FRAME_ATTR } from "./business-copy-marks.ts";
-import { BUSINESS_CSS, bizMapHtml } from "./business-html.ts";
+import { BUSINESS_CSS, bizMapHtml, finalPieceHtml } from "./business-html.ts";
 import { type BusinessLayout, SUB_GAP_MM, pageBoundary } from "./business-layout.ts";
 import { REPORT_DOC_CSP_META } from "./doc-csp.ts";
+import { FINAL_CSS } from "./final/render.ts";
 import { DRAFT_VERSION_META } from "./dom-hwpx/policy.ts";
 import { REPORT_CSS, UNIT_PARTS_CSS } from "./section-css.ts";
 import { REPORT_DOC_SCRIPT, sectionBodyHtml } from "./section-html.ts";
@@ -46,6 +49,8 @@ export interface BusinessCopy {
   drafts: number;
   /** 빠진 과제 수(초안 없음·그리지 못함) */
   skipped: number;
+  /** 사본에 넣은 최종본 수(0이 아니면 문서에 FINAL_CSS) */
+  finals: number;
 }
 
 /** 묶음 HTML → 판 */
@@ -58,8 +63,12 @@ export function businessCopy(input: BusinessCopyInput): BusinessCopy {
   const { layout, view, remarks, mg } = input;
   const outside = layout.outside;
   const groups: string[] = [];
-  const group = (pieces: string[]) => {
-    if (pieces.length) groups.push(`<div class="${GROUP_CLASS}">${pieces.join("\n")}</div>`);
+  // 판 셈 글(최종본 조각만 행 id로 — 위 머리말)
+  const keys: string[] = [];
+  const group = (pieces: string[], stable: string[] = pieces) => {
+    if (!pieces.length) return;
+    groups.push(`<div class="${GROUP_CLASS}">${pieces.join("\n")}</div>`);
+    keys.push(`<div class="${GROUP_CLASS}">${stable.join("\n")}</div>`);
   };
   // 표지(쪽 수에 안 셈 — 화면과 같이 카드 밖 부분 표지가 있을 때만)
   const cover = view ? unitPartChapterHtml(view, "cover") : "";
@@ -73,13 +82,30 @@ export function businessCopy(input: BusinessCopyInput): BusinessCopy {
   outsideGroup(outside?.front);
   // 본문: 조판 규칙이 정한 새 쪽(pageBoundary — 주요사업 대상사업·실행과제, 경영관리 평가내용 경계)에서만 새 묶음. 어림으로 다음 쪽에 밀린 곳·한 쪽보다 큰 소항목은 흐름대로(한글이 나눔)
   let drafts = 0;
+  let finals = 0;
   let pieces: string[] = [];
+  let stable: string[] = [];
   layout.sections.forEach((s, i) => {
     if (i > 0 && pageBoundary(s.head, mg)) {
-      group(pieces);
+      group(pieces, stable);
       pieces = [];
+      stable = [];
     }
     const it = layout.items[i];
+    if (it.final) {
+      let html: string;
+      try {
+        html = finalPieceHtml(it.final);
+      } catch {
+        return;
+      }
+      const gap = pieces.length ? ` style="margin-top:${SUB_GAP_MM}mm"` : "";
+      pieces.push(`<div class="bz-piece bz-final"${gap}>${html}</div>`);
+      stable.push(`<div class="bz-piece bz-final"${gap}>final:${it.final.id}</div>`);
+      drafts += 1;
+      finals += 1;
+      return;
+    }
     if (!it.spec) return;
     let body: string;
     try {
@@ -90,11 +116,12 @@ export function businessCopy(input: BusinessCopyInput): BusinessCopy {
     // 같은 묶음 둘째 과제부터 띄움(화면 같은 쪽 소항목 사이와 같은 간격) — 앞 과제가 빠져 묶음 첫 조각이 되면 띄우지 않음
     const gap = pieces.length ? ` style="margin-top:${SUB_GAP_MM}mm"` : "";
     pieces.push(`<div class="k-frame bz-piece"${gap}>${body}</div>`);
+    stable.push(pieces[pieces.length - 1]);
     drafts += 1;
   });
-  group(pieces);
+  group(pieces, stable);
   outsideGroup(outside?.back);
-  return { groups, version: businessCopyVersion(groups), drafts, skipped: layout.sections.length - drafts };
+  return { groups, version: businessCopyVersion(keys), drafts, skipped: layout.sections.length - drafts, finals };
 }
 
 /** 사본 CSS: 바깥 틀 폭 = 쪽 본문 폭(170mm — 변환 라우트가 대조), 묶음마다 새 쪽 */
@@ -105,8 +132,8 @@ body{margin:0;background:#fff}
 `;
 
 /**
- * 사본 HTML 문서(글꼴 파일·외부 링크 없이 한 파일): 과제별 초안 사본(section-html.ts sectionDocument + html?for=hwpx)과 같은 글꼴 면·글꼴 표지·자간 맞춤 스크립트·CSP meta,
- * 판 meta(DRAFT_VERSION_META). CSS는 화면과 같이 REPORT_CSS + BUSINESS_CSS(+ 경영관리 UNIT_PARTS_CSS)
+ * 사본 HTML 문서(글꼴 파일·외부 링크 없이 한 파일 — 최종본 그림만 저장소 서명 주소): 과제별 초안 사본(section-html.ts sectionDocument + html?for=hwpx)과 같은 글꼴 면·글꼴 표지·자간 맞춤 스크립트·CSP meta,
+ * 판 meta(DRAFT_VERSION_META). CSS는 화면과 같이 REPORT_CSS + BUSINESS_CSS(+ 경영관리 UNIT_PARTS_CSS, + 최종본이 있을 때만 FINAL_CSS — 없으면 문서 바이트 그대로)
  */
 export function businessCopyDocument(copy: BusinessCopy, o: { title: string; mg: boolean }): string {
   return `<!doctype html>
@@ -121,7 +148,7 @@ ${REPORT_DOC_CSP_META}
 ${REPORT_CSS}
 ${BUSINESS_CSS}
 ${o.mg ? UNIT_PARTS_CSS : ""}
-${COPY_CSS}
+${copy.finals ? `${FINAL_CSS}\n` : ""}${COPY_CSS}
 </style>
 </head>
 <body>

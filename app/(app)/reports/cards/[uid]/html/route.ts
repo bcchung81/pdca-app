@@ -7,6 +7,8 @@ import { REPORT_DOC_CSP_META } from "../../../../../../lib/reports/doc-csp.ts";
 import { readDraftSpec, recountFailWarning, storedView } from "../../../../../../lib/reports/draft-recount.ts";
 import { recountStored } from "../../../../../../lib/reports/draft-recount-queries.ts";
 import { DRAFT_VERSION_META } from "../../../../../../lib/reports/dom-hwpx/policy.ts";
+import { slotHtmlOptions } from "../../../../../../lib/reports/final-slot.ts";
+import { loadCardSlot } from "../../../../../../lib/reports/final-slot-queries.ts";
 import { sectionDocument } from "../../../../../../lib/reports/section-html.ts";
 import { logAccess } from "../../../../../../lib/ops/access-log.ts";
 import { createClient } from "../../../../../../lib/supabase/server.ts";
@@ -15,6 +17,7 @@ import { createClient } from "../../../../../../lib/supabase/server.ts";
  * 보고서 과제별 초안 HTML 한 파일 내려받기(글꼴 파일·외부 링크 없음). 볼 수 있는 사람만(RLS)
  *  · `?for=hwpx`: 「한글 내려받기(화면 그대로)」가 숨은 iframe으로 여는 표지 없는 사본 — 검토 표지(카드에 없는 숫자 붉은 점선·되풀이 노란 바탕 등)를 빼고(표지 인자를 비우고 repeats: false),
  *    화면에 띄움(inline), 초안 판(updated_at)을 meta(DRAFT_VERSION_META)로 실음(내려받기 단추가 화면 판과 대조 — lib/reports/dom-hwpx/policy.ts)
+ *    `&slot=1`이면 사업 조판의 그 과제 자리 모양(머리 모드·경영관리 이어쓰기 — 최종본 작업용, lib/reports/final-slot*.ts)으로 그림. 자리 모양이 없으면(목차에 없음 등) 예전 그대로
  *    우리 출처에서 inline으로 열리므로 인라인 스크립트 하나만 허용하는 CSP meta를 맨 앞에 둠(lib/reports/doc-csp.ts — 머리글이 아닌 이유도 거기)
  *  · 그 밖(검토용 내려받기)의 붉은 점선은 저장된 unknown_numbers만 믿지 않고 저장 경로와 같은 근거로 다시 센 값과 합침(lib/reports/draft-recount*.ts — 과제별 초안 화면과 같음)
  *  · 실패하면 막힘(2026-11-17 3차): 초안이 모양 검사에 걸리거나 그리기가 던지면 500 대신 까닭을 적은 안내 문서(422), 다시 세지 못하면 문서 맨 위에 「없는 숫자 확인 불가」 띠
@@ -34,7 +37,8 @@ export async function GET(request: NextRequest, { params }: RouteContext<"/repor
   const meta = { year, generatedAt: fmtDateTime(draft?.updated_at), model: draft?.model ?? "" };
   if (request.nextUrl.searchParams.get("for") === "hwpx") {
     const version = String(draft?.updated_at ?? "").replace(/[&"<>]/g, "");
-    const doc = renderDoc(() => sectionDocument(spec, [], meta, { repeats: false }), card.id);
+    const slot = request.nextUrl.searchParams.get("slot") === "1" ? await loadCardSlot(supabase, card, year) : null;
+    const doc = renderDoc(() => sectionDocument(spec, [], meta, { repeats: false, ...slotHtmlOptions(slot) }), card.id);
     if (doc === null) return brokenDoc("초안을 그리지 못함");
     const html = doc.replace("<head>", `<head>\n${REPORT_DOC_CSP_META}\n<meta name="${DRAFT_VERSION_META}" content="${version}">`);
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "content-disposition": "inline", "cache-control": "private, no-store" } });

@@ -184,7 +184,8 @@ test("카드 열쇠(uuid): prepareDraft 결과가 이음매 전과 같음(주요
     g.__seam = { me: ME, db, clients: 0 };
     const p = await prep.prepareDraft(c.uid, c.sources);
     assert.equal(p.ok, true, `${c.name}: ${p.ok ? "" : p.message}`);
-    got[c.name] = { prepared: snap(p as unknown as Row), reads: log.filter((l) => l.startsWith("from ") || l.startsWith("rpc ")) };
+    // 최종본 잠금 판정 읽기(2026-12-14 D2 — 스냅숏 뒤에 더함)는 빼고 견줌: 최종본이 없으면 Prepared·나머지 읽기는 그대로
+    got[c.name] = { prepared: snap(p as unknown as Row), reads: log.filter((l) => (l.startsWith("from ") || l.startsWith("rpc ")) && l !== "from card_report_finals") };
   }
   if (process.env.SEAM_WRITE === "1") writeFileSync(SNAP, `${JSON.stringify(got, null, 1)}\n`);
   const want = JSON.parse(readFileSync(SNAP, "utf8"));
@@ -214,6 +215,27 @@ test("카드 열쇠: 그림 설명 첨부(카드 전용·연결한 추가자료)
       assert.ok(p.quoteOnly.includes(n), n);
     }
   }
+});
+
+test("카드 열쇠: 활성 최종본이 있으면 쓰기 경로(구성안 만들기·BP·prepareDraft)는 AI·근거 읽기 전에 최종본 문구로 거절, 읽기 전용(질문)·내린 판은 그대로(2026-12-14 D2)", async () => {
+  const { FINAL_DRAFT_LOCKED_MSG } = await import("../../../../lib/reports/final-rules.ts");
+  const final = (withdrawn: string | null): Row => ({ id: 1, card_id: "card-b1", year: 2026, withdrawn_at: withdrawn, storage_path: `${BIZ_UID}/x.hwpx`, file_name: "최종.hwpx", format: "hwpx", text: "" });
+  const active = { ...CARD_TABLES(), card_report_finals: [final(null)] };
+  const { db, log } = fakeDb(active);
+  g.__seam = { me: ME, db, clients: 0 };
+  const w = await prep.prepareDraft(BIZ_UID, { card: [], report: [] });
+  assert.deepEqual(w, { ok: false, message: FINAL_DRAFT_LOCKED_MSG });
+  assert.ok(!log.includes("from card_materials"), "근거를 읽기 전에 거절");
+  const o = await outlineActions.runReportOutline(BIZ_UID, { card: [], report: [] });
+  assert.deepEqual(o, { ok: false, message: FINAL_DRAFT_LOCKED_MSG });
+  assert.equal(g.__seam.jobs, undefined, "AI 작업을 시작하지 않음");
+  assert.deepEqual(await actions.setReportSectionBp(BIZ_UID, true), { ok: false, message: FINAL_DRAFT_LOCKED_MSG });
+  // 질문(readOnly)은 막지 않음
+  assert.equal((await prep.prepareDraft(BIZ_UID, { card: [], report: [] }, { readOnly: true })).ok, true);
+  // 다른 과제(경영관리 카드)·내린 판만 있으면 예전처럼 씀
+  assert.equal((await prep.prepareDraft(MG_UID, { card: [], report: [] })).ok, true);
+  g.__seam = { me: ME, db: fakeDb({ ...CARD_TABLES(), card_report_finals: [final("2026-12-14T00:00:00Z")] }).db, clients: 0 };
+  assert.equal((await prep.prepareDraft(BIZ_UID, { card: [], report: [] })).ok, true);
 });
 
 // ── 지표 열쇠(unit:<지표 id>) ─────────────────────────────────────────────────────────────

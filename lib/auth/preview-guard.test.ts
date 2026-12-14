@@ -31,6 +31,7 @@ const NOT_GUARDED: Record<string, string> = {
   "app/(app)/reports/business/[unit]/parts/actions.ts loadUnitParts": READ,
   "app/(app)/reports/cards/actions.ts getReportSelectPreview": READ,
   "app/(app)/reports/cards/edit-actions.ts listDraftEdits": READ,
+  "app/(app)/reports/cards/final-actions.ts listFinalVersions": READ,
   "app/(app)/reports/cards/outline-actions.ts listOutlineExamples": READ,
   "app/(app)/reports/cards/outline-actions.ts previewReportOutline": READ,
   "app/(app)/reports/cards/outline-actions.ts outlineShapeChoices": READ,

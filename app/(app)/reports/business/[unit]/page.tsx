@@ -14,6 +14,8 @@ import { unitCopySearch } from "../../../../../lib/reports/business-copy-marks.t
 import { BUSINESS_CSS, outsideSheetHtml, sheetHtml } from "../../../../../lib/reports/business-html.ts";
 import { type HeadMode, type LaidOutside, type LaidSection, OUTSIDE_FILL_MAX, SAME_TEXT_MIN, type layoutBusiness, sheetsOf } from "../../../../../lib/reports/business-layout.ts";
 import { recountFailNote } from "../../../../../lib/reports/draft-recount.ts";
+import { slotLabel, slotOfCard } from "../../../../../lib/reports/final-slot.ts";
+import { FINAL_CSS } from "../../../../../lib/reports/final/render.ts";
 import { FIT_BAND, PAGE_MM } from "../../../../../lib/reports/fit.ts";
 import { PAGE_BUDGET } from "../../../../../lib/reports/outline.ts";
 import { REPORT_CSS, UNIT_PARTS_CSS } from "../../../../../lib/reports/section-css.ts";
@@ -82,7 +84,8 @@ export default async function BusinessLayoutPage({ params, searchParams }: PageP
   // 붉은 점선(없는 숫자)은 저장값 대신 다시 센 값(2026-11-17 3차 — 동시 4장, 실패한 장은 저장값 + 조판 알림 「없는 숫자 확인 불가」)
   // 조판은 HWPX 사본·변환 라우트와 같은 함수(loadUnitLayout — 같은 재료·같은 조판이어야 사본 판이 맞음)
   const copyQuery = { map: mapOn, start: mg && startQuery > 0 ? startQuery : null };
-  const { items, layout, loaded } = await loadUnitLayout(supabase, unit, year, { mg, view, ...copyQuery, recount: true });
+  // 최종본 과제(2026-12-14)는 올린 파일 그대로 그림 — 그림 서명 주소(sign), 다시 세기·같은 문장 점검에서 빠짐
+  const { items, layout, loaded } = await loadUnitLayout(supabase, unit, year, { mg, view, ...copyQuery, recount: true, sign: true });
   timer.mark("layout");
   const inOutline = new Set(items.map((it) => it.cardId));
   const notInOutline = (unitCards ?? []).filter((c) => !inOutline.has(c.id as string)).length;
@@ -215,7 +218,7 @@ export default async function BusinessLayoutPage({ params, searchParams }: PageP
           <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
             {/* 쪽 보기(주 콘텐츠): 쪽마다 위에 한 줄 띠(쪽·채움·넘침·그 쪽의 소항목) + 종이 */}
             <section aria-label="쪽 보기" className="flex min-w-0 flex-col gap-6">
-              <style>{REPORT_CSS + BUSINESS_CSS + (mg ? UNIT_PARTS_CSS : "")}</style>
+              <style>{REPORT_CSS + BUSINESS_CSS + (mg ? UNIT_PARTS_CSS : "") + (layout.items.some((it) => it.final) ? FINAL_CSS : "")}</style>
               <BusinessZoomColumn>
               {/* 경영관리 카드 밖 부분(R5d): 표지(쪽 수에 안 셈) → 앞(지적사항 조치실적 + 전년 대비) → 본문 → 뒤(성과분석 및 환류). 읽기만 — 고치는 곳은 「카드 밖 부분」 화면 */}
               {coverHtml && (
@@ -267,6 +270,12 @@ export default async function BusinessLayoutPage({ params, searchParams }: PageP
                             </span>
                             {x.over && !x.cont && <Tag tone="warnSolid">배정 넘침</Tag>}
                             {!s.drafted && !x.cont && <Tag>초안 없음</Tag>}
+                            {s.final && !x.cont && (
+                              <Tag tone="navy" title="부서가 한글에서 다듬어 올린 최종본 — 시스템 점검(없는 숫자·같은 문장 등) 제외">
+                                최종본
+                              </Tag>
+                            )}
+                            {s.final && !s.final.slotOk && !x.cont && <Tag tone="warnSolid">자리 모양 다름</Tag>}
                             {!x.cont && <WriteLink uid={s.uid} title={s.title} from={selfHref} />}
                           </span>
                         );
@@ -450,6 +459,7 @@ function SidePanel({ layout, byUid, excluded, notInOutline, from, rule, heads, n
             </span>
           </div>
         )}
+        <FinalRow layout={layout} row={row} keyCls={key} />
         <CardChips label="초안 없음" tone="muted" list={checks.missing.map((m) => ({ ...m, note: `배정 ${pagesLabel(m.pages)}` }))} from={from} row={row} keyCls={key} />
         <CardChips label="다시 만들기" tone="warnSolid" list={checks.stale} note="초안 뒤 원장이 바뀜 — 다시 만들기 권장" from={from} row={row} keyCls={key} />
         <CardChips label="어림 없음" tone="warn" list={checks.unestimated} note="옛 초안(블록 목록 전)이라 판면 어림이 없어 배정 쪽수로 셈" from={from} row={row} keyCls={key} />
@@ -487,6 +497,35 @@ function SidePanel({ layout, byUid, excluded, notInOutline, from, rule, heads, n
           ))}
         </ol>
       </section>
+    </div>
+  );
+}
+
+/** 검사 레일의 최종본 줄: 건수(시스템 점검 제외) + 과제별 자리 모양 다름(올릴 때 → 지금)·남은 【확인】 수. 최종본이 없으면 그리지 않음 */
+function FinalRow({ layout, row, keyCls }: { layout: ReturnType<typeof layoutBusiness>; row: string; keyCls: string }) {
+  const list = layout.sections.flatMap((s, i) => (s.final ? [{ s, f: s.final, saved: layout.items[i].final?.slot ?? null }] : []));
+  if (!list.length) return null;
+  return (
+    <div className={row}>
+      <span className={keyCls}>최종본</span>
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-muted">{list.length}건 · 시스템 점검 제외</span>
+        {list
+          .filter(({ f }) => !f.slotOk || f.pending > 0)
+          .map(({ s, f, saved }) => (
+            <span key={s.cardId} className="min-w-0 text-xs break-keep">
+              <a href={`#bz-${s.uid}`} className="font-mono font-semibold">
+                {s.taskNo}
+              </a>{" "}
+              {!f.slotOk && (
+                <span className="text-warn">
+                  자리 모양 다름 — 작업용으로 다시 내려받아 고친 뒤 다시 올리기(올릴 때 「{saved ? slotLabel(saved) : "확인 못 함"}」 → 지금 「{slotLabel(slotOfCard(layout, s.cardId))}」){f.pending > 0 ? " · " : ""}
+                </span>
+              )}
+              {f.pending > 0 && <span className="text-muted">남은 【확인】 {f.pending}</span>}
+            </span>
+          ))}
+      </span>
     </div>
   );
 }

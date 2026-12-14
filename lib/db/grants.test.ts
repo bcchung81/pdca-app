@@ -113,6 +113,9 @@ const TABLE_WRITES = [
   "authenticated INSERT public.card_report_drafts",
   "authenticated UPDATE public.card_report_drafts",
   "authenticated DELETE public.card_report_drafts",
+  // 경평 초안 최종본(20261214100000): 넣기(가드가 이전 활성 판을 내림), 고치기는 내림 칸만 — 지우기 없음(카드 연쇄 삭제만)
+  "authenticated INSERT public.card_report_finals",
+  "authenticated UPDATE(withdrawn_at,withdrawn_by) public.card_report_finals",
   // 작성본
   "authenticated INSERT public.card_versions",
   "authenticated UPDATE public.card_versions",
@@ -229,6 +232,8 @@ const FUNCTIONS = [
   "authenticated EXECUTE public.mg_biz_refs(p_card_id text, p_year integer)",
   "authenticated EXECUTE public.mg_biz_stale(p_card_ids text[], p_year integer)",
   "authenticated EXECUTE public.report_outline_context(p_eval_unit text, p_year integer)",
+  // 경평 초안 최종본 자리 모양 재료(20261214100000 — 표지 확인 맨 앞, 접근은 report_outline_context와 같음, 목차 줄 + 초안 절 끝 번호만)
+  "authenticated EXECUTE public.report_slot_context(p_eval_unit text, p_year integer)",
   "authenticated EXECUTE public.report_submit_cards(p_report_id bigint)",
   "authenticated EXECUTE public.start_ai_request(p_feature text, p_card_id text, p_mode text, p_job text, p_key_hashes text[], p_batch boolean)",
 ];
@@ -602,6 +607,7 @@ test("저장소 객체의 쓰기 정책(넣기·지우기·FOR ALL)은 모두 �
       "card_originals_objects_eval_read:r", "card_originals_objects_import:a", "card_originals_objects_read:r", "card_originals_objects_write:*",
       "eval_materials_objects_delete:d", "eval_materials_objects_insert:a", "eval_materials_objects_read:r",
       "knowledge_objects_read:r", "knowledge_objects_write:*",
+      "report_finals_objects_delete:d", "report_finals_objects_insert:a", "report_finals_objects_read:r",
       "report_materials_objects_delete:d", "report_materials_objects_insert:a", "report_materials_objects_read:r",
     ],
   );
@@ -715,7 +721,7 @@ test("정책 식(public·storage)에 행마다 부르는 카드 판정 함수가
 });
 
 // ── 열람 범위(부서장·기관장 — 20261211120000) ─────────────────────────────
-test("열람 범위 표(view_scopes — 20261211120000): 정책은 명령별 셋(읽기·넣기·지우기 — 고치기 없음), 외래 키 열은 PK가 아님(PostgREST 다대다 모호 방지), 집합 함수 셋은 private security definer·로그인 사용자만 실행, 트리거 함수는 실행 권한 없음, 읽기 정책 10개에만 열람 집합이 OR로 붙음", async () => {
+test("열람 범위 표(view_scopes — 20261211120000): 정책은 명령별 셋(읽기·넣기·지우기 — 고치기 없음), 외래 키 열은 PK가 아님(PostgREST 다대다 모호 방지), 집합 함수 셋은 private security definer·로그인 사용자만 실행, 트리거 함수는 실행 권한 없음, 읽기 정책 10개(+ 경평 초안 최종본 표·객체 읽기 2개 — 20261214100000)에만 열람 집합이 OR로 붙음", async () => {
   const policies = (await clientPolicies()).filter((p) => p.tbl === "view_scopes").map((p) => `${p.name}:${p.cmd}`);
   assert.deepEqual(policies, ["view_scopes_delete:d", "view_scopes_insert:a", "view_scopes_read:r"]);
   const pk = await rows<{ cols: string }>("select pg_get_constraintdef(oid) as cols from pg_constraint where conrelid = 'public.view_scopes'::regclass and contype = 'p'");
@@ -738,7 +744,7 @@ test("열람 범위 표(view_scopes — 20261211120000): 정책은 명령별 셋
   const withView = [...(await clientPolicies()), ...(await clientPolicies("storage"))].filter((p) => /view_(team|card)_u?ids/.test(`${p.qual} ${p.check}`));
   assert.deepEqual(withView.filter((p) => p.cmd !== "r" || /view_/.test(p.check ?? "")).map((p) => p.name), [], "쓰기 정책에 열람 집합");
   assert.deepEqual(withView.map((p) => p.name).sort(), [
-    "card_edits_read", "card_originals_objects_read", "card_report_draft_versions_read", "card_report_drafts_read", "card_version_edits_read",
-    "card_versions_read", "cards_read", "report_draft_edits_read", "report_outline_read", "reports_read",
+    "card_edits_read", "card_originals_objects_read", "card_report_draft_versions_read", "card_report_drafts_read", "card_report_finals_read", "card_version_edits_read",
+    "card_versions_read", "cards_read", "report_draft_edits_read", "report_finals_objects_read", "report_outline_read", "reports_read",
   ]);
 });

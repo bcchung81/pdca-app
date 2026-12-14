@@ -96,6 +96,8 @@ export function DraftCompose(props: {
   cardHref: string;
   /** 제출·승인된 보고서의 과제(부서) */
   locked: boolean;
+  /** 초안을 고칠 수 없는 다른 까닭 한 줄(최종본이 올라감 — 2026-12-14). 있으면 입력 칸 자리에 이 글 */
+  lockNote?: string | null;
   /** 구성안 고치기 창 열기 */
   onOpenOutline: () => void;
   /** 왼쪽 종이의 블록으로(-1 = 추진성과) */
@@ -699,7 +701,7 @@ export function DraftCompose(props: {
           }
         />
       ) : (
-        <p className="shrink-0 border-t border-line bg-thead px-5 py-3 text-xs leading-5 text-muted-2">{props.locked ? "확정(또는 제출)한 보고서의 과제라 고칠 수 없습니다." : isUnit ? UNIT_WORDS.readOnly : "이 과제를 맡은 부서나 성과관리팀이 초안을 만듭니다."}</p>
+        <p className="shrink-0 border-t border-line bg-thead px-5 py-3 text-xs leading-5 text-muted-2">{props.lockNote ? props.lockNote : props.locked ? "확정(또는 제출)한 보고서의 과제라 고칠 수 없습니다." : isUnit ? UNIT_WORDS.readOnly : "이 과제를 맡은 부서나 성과관리팀이 초안을 만듭니다."}</p>
       )}
       <FrameworkGallery
         open={gallery}

@@ -13,10 +13,12 @@
 //      폴더 = card_import_items.new_uid(확정 매칭이면 카드 uid와 같음)와 card_id의 uid → card_import_items.parsed·layout
 //      이름 = 적재·현행화 그림 {biz|imp}N-{파일}(JSON에는 …/{biz|imp}N/{파일}로 적힘 — lib/cards/original-html.ts),
 //             원본 배치 그림 hwp-{해시}.{확장자}(layout bins[].key — lib/hwp/layout.ts layoutImageKeys)
+//  report-finals/{cards.uid}/{업로드 uuid}.{ext} ← card_report_finals.storage_path(원본), {cards.uid}/{업로드 uuid}/{그림 키} ← 같은 행
+//      (storage_path에서 확장자를 뺀 것이 그림 폴더 — 20261214100000). 내린 판도 행이 남으므로 참조됨(finalReferenced)
 //  knowledge 버킷은 범위 밖: 쓰기는 관리자만이고 그림은 pnpm knowledge:prune-images, 문서 파일은 removeDocumentFiles가 정리함.
 
 /** 정리하는 버킷 */
-export const PRUNE_BUCKETS = ["card-materials", "report-materials", "card-imports", "card-originals", "eval-materials"] as const;
+export const PRUNE_BUCKETS = ["card-materials", "report-materials", "card-imports", "card-originals", "eval-materials", "report-finals"] as const;
 export type PruneBucket = (typeof PRUNE_BUCKETS)[number];
 
 /** 첨부 버킷 → 그 객체를 가리키는 표(행의 storage_path가 객체 경로 그대로) */
@@ -29,6 +31,21 @@ export type MaterialBucket = keyof typeof MATERIAL_BUCKET_TABLE;
 export const isMaterialBucket = (b: PruneBucket): b is MaterialBucket => b in MATERIAL_BUCKET_TABLE;
 
 export const isPruneBucket = (s: string): s is PruneBucket => (PRUNE_BUCKETS as readonly string[]).includes(s);
+
+/** 경평 초안 최종본 버킷(20261214100000) */
+export const FINAL_BUCKET = "report-finals";
+
+/** card_report_finals.storage_path 목록 → report-finals 객체가 참조되는가: 원본은 경로 그대로, 그림은 원본 경로에서 확장자를 뺀 폴더 아래 */
+export function finalReferenced(storagePaths: Iterable<string>): (path: string) => boolean {
+  const originals = new Set<string>();
+  const folders = new Set<string>();
+  for (const p of storagePaths) {
+    originals.add(p);
+    const dot = p.lastIndexOf(".");
+    if (dot > p.lastIndexOf("/") + 1) folders.add(`${p.slice(0, dot)}/`);
+  }
+  return (path) => originals.has(path) || [...folders].some((f) => path.startsWith(f) && path.length > f.length);
+}
 
 /** 이보다 새 객체는 지우지 않음(올리는 중 보호) — 하루 */
 export const ORPHAN_MIN_AGE_MS = 24 * 60 * 60 * 1000;

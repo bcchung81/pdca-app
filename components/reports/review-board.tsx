@@ -11,6 +11,7 @@ import { COMMENT_KINDS } from "../../lib/reports/model.ts";
 import { DRAFT_STATE_LABEL, type DraftState } from "../../lib/reports/submission.ts";
 import { FIT_RANGE_TEXT, fitVerdict } from "../../lib/reports/fit.ts";
 import { T, Tag, type Tone } from "../ui/kit";
+import { FinalTag } from "./final-tag";
 import { FIT_TAG } from "../ui/status-tone.ts";
 import { NarrowSheet, SheetButton } from "../workspace/narrow-sheet";
 import { NARROW_QUERY, PHONE_QUERY, mediaMatches, useMedia } from "../workspace/use-narrow.ts";
@@ -57,6 +58,8 @@ export interface ReviewCard {
   unknown: number;
   /** 경영관리: 참고한 주요사업 초안이 바뀐 과제번호(「3-나」 — 없으면 비움, 주요사업은 늘 비어 줄이 그대로) */
   bizStale?: string[];
+  /** 활성 최종본이 있는 과제(2026-12-14 — 「최종본」 칩만, 초안 상태는 그대로) */
+  final?: boolean;
   /** blockMarks를 켠 sectionHtml — data-block마다 클릭해 그 블록에 코멘트를 답니다 */
   html: string | null;
   /**
@@ -245,6 +248,7 @@ export function ReviewBoard({
                   </h3>
                   {!c.included && <Tag tone="muted">목차 제외</Tag>}
                   <Tag tone={STATE_TONE[c.state]}>{DRAFT_STATE_LABEL[c.state]}</Tag>
+                  {c.final && <FinalTag />}
                   {c.fitPct !== null && (
                     <FitTag pct={c.fitPct} />
                   )}

@@ -27,6 +27,8 @@ export interface TodoCard {
   /** 화면이 같은 기준(today·트랙)으로 이미 읽은 올해 실적 — 있으면 다시 읽지 않음 */
   actuals?: YearActuals;
   submit: SubmitCard;
+  /** 활성 최종본(2026-12-14 설계 D7) — 있으면 초안 기준 항목(올해 실적·【확인】·초안 없음·없는 숫자·자료 필요) 대신 최종본 글에 남은 【확인】 수만 셈 */
+  final?: { pending: number };
 }
 
 export interface TodoInput {
@@ -124,6 +126,14 @@ export function buildTodoBoard(input: TodoInput): TodoBoard {
     let kpiMissing = 0;
     const samples: string[] = [];
     for (const c of cs) {
+      if (c.final) {
+        // 최종본은 시스템 점검 제외(D7) — 목차에 든 과제만 남은 【확인】 수를 셈(견본은 수만)
+        if (c.submit.included && c.final.pending) {
+          needs += c.final.pending;
+          samples.push(`${c.submit.taskNo} 최종본 【확인】 ${c.final.pending}개`);
+        }
+        continue;
+      }
       const actuals = c.actuals ?? yearActuals(c.data, input.today, { wide: trackOfUnit(unitId) === "경영관리" });
       kpiTotal += actuals.kpi.length;
       kpiMissing += kpiGaps(actuals).length;

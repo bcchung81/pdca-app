@@ -13,6 +13,7 @@ import { loadPriorSections } from "../../../../../lib/reports/prior-queries.ts";
 import { listComments, listMaterials, reportLockedFor } from "../../../../../lib/reports/queries.ts";
 import { reportCardsOf, reportUnitOf, reportUnitSources } from "../../../../../lib/reports/mg-items.ts";
 import { subjectOf } from "../../../../../lib/evals/subject.ts";
+import { finalImageUrls, listFinals, loadActiveFinal } from "../../../../../lib/reports/final-queries.ts";
 
 /** 과제별 초안 화면이 읽는 카드 한 줄(cards + 평가단위·팀 이름) */
 export interface CardRow {
@@ -136,7 +137,7 @@ export async function loadReportCardData(supabase: SupabaseClient, card: CardRow
       return spec ? loadImagePending(supabase, [{ table: "card_materials", ids: srcIds("card") }, { table: "report_materials", ids: srcIds("report") }]) : [];
     }),
   );
-  const [draft, report, matRows, { data: sibs }, { data: outlineSort }, locked, priorSections, lens, finalIns, { data: edits }, describedCard, check, [{ data: signed }, reportMats, comments, describedReport]] = await Promise.all([
+  const [draft, report, matRows, { data: sibs }, { data: outlineSort }, locked, priorSections, lens, finalIns, { data: edits }, describedCard, check, [{ data: signed }, reportMats, comments, describedReport], final, finalVersions] = await Promise.all([
     draftP,
     reportP,
     matsP,
@@ -161,6 +162,9 @@ export async function loadReportCardData(supabase: SupabaseClient, card: CardRow
       reportP.then((r) => (r ? listComments(supabase, r.id) : [])),
       reportP.then((r) => (r ? loadDescribed(supabase, "report_materials", "report_id", r.id) : new Set<string>())),
     ]),
+    // 최종본(2026-12-14 — docs/plan/경평초안-최종본-설계.md §3.5): 활성 판(쪽 보기 배치 포함)과 그림 서명 주소, 올린 판 수(내린 판 포함 — 더보기 「최종본 이력」). 표가 없거나 못 읽으면 없음
+    loadActiveFinal(supabase, card.id, year, { layout: true }).then(async (row) => (row ? { row, imageUrl: row.layout ? await finalImageUrls(supabase, { storage_path: row.storage_path, layout: row.layout }) : () => null } : null)),
+    listFinals(supabase, card.id, year).then((v) => v.length),
   ]);
   const inspectionLabel = inspectionSourceLabel(followupBasis(finalIns));
   return {
@@ -184,6 +188,9 @@ export async function loadReportCardData(supabase: SupabaseClient, card: CardRow
     edits: (edits ?? []) as EditRow[],
     /** 읽은 글이 그림 설명인 자료(카드 전용·보고서 추가자료 id) */
     described: { card: describedCard, report: describedReport },
+    /** 활성 최종본(없으면 null)과 그림 주소 */
+    final,
+    finalVersions,
   };
 }
 

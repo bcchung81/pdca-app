@@ -11,6 +11,7 @@ import { FIT_RANGE_TEXT } from "../../../../../lib/reports/fit.ts";
 import { storyLabel } from "../../../../../lib/reports/frameworks.ts";
 import type { ReportSectionSpec } from "../../../../../lib/reports/section.ts";
 import { unitUsedChip } from "../../../../../components/reports/unit-words.ts";
+import { FinalTag } from "../../../../../components/reports/final-tag";
 import { sourceGroups } from "./derive.ts";
 import type { DraftRow } from "./load.ts";
 
@@ -156,6 +157,16 @@ export function ReportToolbar({
           반영: {usedParts.length ? usedParts.join(" · ") : "카드만"}
         </Tag>
       )}
+    </>
+  );
+}
+
+/** 최종본 칩(2026-12-14 D7): 「최종본」(올린 때·파일 이름은 title) + 남은 【확인】 수(참고 톤) — 최종본은 시스템 점검(없는 숫자·판면·같은 문장) 제외 */
+export function FinalChips({ fileName, createdAt, pending }: { fileName: string; createdAt: string; pending: number }) {
+  return (
+    <>
+      <FinalTag title={`최종본 · ${fmtDateTime(createdAt)} 올림 · ${fileName}\n한글에서 다듬어 올린 파일 그대로 — 시스템 점검(없는 숫자·판면·같은 문장) 제외`} />
+      {pending > 0 && <Tag title="최종본 글에 남은 【확인: …】 자리 — 한글에서 채운 뒤 다시 올리면 없어집니다">남은 【확인】 {pending}</Tag>}
     </>
   );
 }

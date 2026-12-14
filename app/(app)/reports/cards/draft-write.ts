@@ -7,6 +7,7 @@ import { priorLabel } from "../../../../lib/reports/prior.ts";
 import { type ReportSectionSpec, type ReportSource, verifySection } from "../../../../lib/reports/section.ts";
 import { draftTimings, fixDeadlineMs } from "../../../../lib/ai/fix-policy.ts";
 import { saveDraftRow } from "../../../../lib/reports/draft-store.ts";
+import { FINAL_DRAFT_LOCKED_MSG, isFinalLockError } from "../../../../lib/reports/final-rules.ts";
 import { type MgDraftContext, verifyMgDraft } from "../../../../lib/reports/mg-draft.ts";
 import { type MgFillDeps, type MgFillInput, type MgFillRun, fillMessage, mgAdherenceWarning, mgFillPatch, runMgFill, saveFirstThenFill } from "../../../../lib/reports/mg-fill.ts";
 import { reportBlockPromptsMg } from "../../../../lib/prompts/sets.ts";
@@ -331,7 +332,7 @@ async function finishFillAgain(ai: AiReq, t0: number, run: MgFillRun | null, sav
   await ai.finish({ status: "ok", timings: { call: Date.now() - t0 } });
   if (!saved.ok) {
     if (!saved.conflict) console.error("fillDraftAgain save", saved.message);
-    return { ok: false, message: saved.conflict ? FILL_AGAIN_MSG.conflict : FILL_AGAIN_MSG.saveError };
+    return { ok: false, message: isFinalLockError(saved.message) ? FINAL_DRAFT_LOCKED_MSG : saved.conflict ? FILL_AGAIN_MSG.conflict : FILL_AGAIN_MSG.saveError };
   }
   return { ok: true, message: `분량 보강을 다시 돌렸습니다.${fillMessage(run, "saved")}${unknown ? ` 근거에 없는 숫자 ${unknown}개(붉은 점선)를 원자료로 확인해 주세요.` : ""}` };
 }

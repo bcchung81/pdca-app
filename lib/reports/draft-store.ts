@@ -8,6 +8,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { canonicalJson } from "../cards/fixed.ts";
 import type { LooseJson } from "../loose-json.ts";
 import { DRAFT_SAVE_HEADER, type DraftSaveKind } from "./draft-versions.ts";
+import { FINAL_DRAFT_LOCKED_MSG, isFinalLockError } from "./final-rules.ts";
 
 export const DRAFT_CONFLICT_MSG = "AI가 쓰는 동안 이 과제의 초안(구성안)이 바뀌었습니다 — 새 결과는 저장하지 않았습니다. 화면을 새로 고친 뒤 다시 만들어 주세요.";
 
@@ -62,19 +63,24 @@ export async function saveOutlineSide(db: SupabaseClient, key: { cardId: string;
   return saveVersionedRow(db, t.table, t.key, row, String(data.updated_at), t.msg);
 }
 
-/** 버전 조건 저장(표·키 열을 받음): 키 열 + updated_at 조건 update, 처음이면 키를 넣어 insert */
+/**
+ * 버전 조건 저장(표·키 열을 받음): 키 열 + updated_at 조건 update, 처음이면 키를 넣어 insert.
+ * DB가 활성 최종본으로 거절하면(서버 확인 뒤 최종본이 올라간 경합 — guard_card_report_draft) 그 문구로 conflict(덮지 않음·다시 하지 않음, 부르는 쪽이 글을 그대로 보임)
+ */
 async function saveVersionedRow(db: SupabaseClient, table: string, key: Record<string, string | number>, row: Record<string, unknown>, base: string | null, conflictMsg: string, kind?: DraftSaveKind): Promise<DraftSaveResult> {
   if (base) {
     let q = db.from(table).update(row);
     for (const [k, v] of Object.entries(key)) q = q.eq(k, v);
     if (kind) q = q.setHeader(DRAFT_SAVE_HEADER, kind);
     const { data, error } = await q.eq("updated_at", base).select("updated_at");
+    if (isFinalLockError(error?.message)) return { ok: false, conflict: true, message: FINAL_DRAFT_LOCKED_MSG };
     if (error) return { ok: false, conflict: false, message: error.message };
     if (!data?.length) return { ok: false, conflict: true, message: conflictMsg };
     return { ok: true, version: String(data[0].updated_at) };
   }
   const { data, error } = await db.from(table).insert({ ...row, ...key }).select("updated_at");
   if (error?.code === "23505") return { ok: false, conflict: true, message: conflictMsg };
+  if (isFinalLockError(error?.message)) return { ok: false, conflict: true, message: FINAL_DRAFT_LOCKED_MSG };
   if (error || !data?.length) return { ok: false, conflict: false, message: error?.message ?? "저장 결과가 없습니다" };
   return { ok: true, version: String(data[0].updated_at) };
 }

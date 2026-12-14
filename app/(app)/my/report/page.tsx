@@ -24,9 +24,11 @@ import { outlineName } from "../../../../lib/reports/outline.ts";
 import { listMaterials, listReports, loadSubmitCards, loadTeamSubmitCards, openCommentCounts, submitKey } from "../../../../lib/reports/queries.ts";
 import { DRAFT_STATE_LABEL, SUBMIT_OVER, type CardSubmitRow, type DraftState, type SubmitCard, missingLabel, submitBlockedReason, submitReadiness, withTeamCards } from "../../../../lib/reports/submission.ts";
 import { buildTodoBoard } from "../../../../lib/reports/todo-board.ts";
+import { pendingConfirms } from "../../../../lib/reports/final/text.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { getCardTrack, getTrack } from "../../../../lib/tracks/current.ts";
 import { CardTrackOnly } from "../../../../components/shell/track-gate";
+import { FinalTag } from "../../../../components/reports/final-tag";
 import { loadImagePending } from "../../materials/image-pending-load.ts";
 
 export const metadata: Metadata = { title: "경평 초안 · 경평AI비서" };
@@ -83,7 +85,7 @@ const HEAD_TITLE: Record<string, string> = {
 };
 
 /** 「과제별 초안」 표(제출 준비된 보고서·보고서 준비 전 사업 공용): 과제번호·과제명·배정 쪽·초안 상태·판면·채울 자료·없는 숫자·고친 블록·초안 열기(쓰기)·카드 */
-function DraftTable({ rows, teamQs, from, preview }: { rows: CardSubmitRow[]; teamQs: string; from: string; preview: boolean }) {
+function DraftTable({ rows, teamQs, from, preview, finals }: { rows: CardSubmitRow[]; teamQs: string; from: string; preview: boolean; /** 활성 최종본이 있는 과제 id — 초안 상태 아래 「최종본」(상태 값은 그대로) */ finals: ReadonlyMap<string, number> }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <div className="overflow-x-auto rounded-md border border-line">
@@ -126,12 +128,15 @@ function DraftTable({ rows, teamQs, from, preview }: { rows: CardSubmitRow[]; te
                   </td>
                   <td className={`${T.td} font-mono text-xs text-muted-2`}>{r.included ? (r.pages !== null ? `${r.pages}쪽` : "—") : "제외"}</td>
                   <td className={T.td}>
-                    {r.bizStale && r.bizStale.length > 0 ? (
+                    {(r.bizStale && r.bizStale.length > 0) || finals.has(r.id) ? (
                       <div className="flex flex-col items-start gap-0.5">
                         <Tag tone={DRAFT_TONE[r.state]}>{DRAFT_STATE_LABEL[r.state]}</Tag>
-                        <Tag tone="warn" title={`참고한 주요사업 초안이 그 뒤 바뀜: ${r.bizStale.join("·")}`}>
-                          참고 초안 바뀜
-                        </Tag>
+                        {finals.has(r.id) && <FinalTag pending={finals.get(r.id) ?? 0} />}
+                        {r.bizStale && r.bizStale.length > 0 && (
+                          <Tag tone="warn" title={`참고한 주요사업 초안이 그 뒤 바뀜: ${r.bizStale.join("·")}`}>
+                            참고 초안 바뀜
+                          </Tag>
+                        )}
                       </div>
                     ) : (
                       <Tag tone={DRAFT_TONE[r.state]}>{DRAFT_STATE_LABEL[r.state]}</Tag>
@@ -253,7 +258,7 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
   const unitIds = new Set((units ?? []).map((u) => u.id as string));
   const reports = scope.team ? (await listReports(supabase, year, scope.team.id)).filter((r) => unitIds.has(r.evalUnitId)) : [];
   // 목차·확정 판정 rpc는 보고서 목록만 있으면 되므로 같은 묶음에서
-  const [materials, cardMap, openComments, { data: cardRows }, outlineData, teamData] = await Promise.all([
+  const [materials, cardMap, openComments, { data: cardRows }, outlineData, teamData, { data: finalRows }] = await Promise.all([
     listMaterials(
       supabase,
       reports.map((r) => r.id),
@@ -267,7 +272,10 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
     Promise.all(reports.map((r) => supabase.rpc("report_outline_context", { p_eval_unit: r.evalUnitId, p_year: year }))),
     // 확정 판정 재료(rpc) — 보고서마다 그 평가단위 × 팀 과제 전부(지정 안 된 동료 과제 포함, 2026-11-03 §5-1). 실패하면 자기 과제로(서버 확정 검사가 다시 막음)
     Promise.all(reports.map(async (r) => [r.id, await loadTeamSubmitCards(supabase, r.id)] as const)),
+    // 활성 최종본(2026-12-14) — 표의 「최종본」 표시와 입력할 것 모음(최종본 글에 남은 【확인】 수만 — D7). 배치는 읽지 않음, 표가 없으면 빈 목록
+    scope.team ? supabase.from("card_report_finals").select("card_id, text").eq("year", year).is("withdrawn_at", null) : Promise.resolve({ data: [] }),
   ]);
+  const finals = new Map(((finalRows ?? []) as Array<{ card_id: string; text: string | null }>).map((f) => [f.card_id, pendingConfirms(f.text ?? "")]));
   // 원장 구역에서 올해 실적을 카드마다 한 번 — 「입력할 것」 모음과 근거 넣기가 같이 씀(트랙 = 보고서 평가단위의 트랙)
   const today = isoDay();
   const cards = ((cardRows ?? []) as unknown as HubCardRow[]).map((c) => {
@@ -302,7 +310,8 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
     cards: scope.team
       ? cards.flatMap((c) => {
           const submit = submitById.get(c.id);
-          return submit ? [{ unitId: c.ru, teamId: scope.team!.id, data: c.data, actuals: c.actuals, submit }] : [];
+          const pending = finals.get(c.id);
+          return submit ? [{ unitId: c.ru, teamId: scope.team!.id, data: c.data, actuals: c.actuals, submit, final: pending === undefined ? undefined : { pending } }] : [];
         })
       : [],
     today,
@@ -349,7 +358,7 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
             <p className="border-b border-line px-5 py-2.5 text-ui text-muted-2">성과관리팀이 보고서를 준비하고 있습니다 — 과제별 초안은 먼저 쓸 수 있습니다</p>
             <HubBand label={label} hub={hub} anchor={`unit-${unit.id}`} teamQs={teamQs} from={selfHref} />
             <Step n={2} title="과제별 초안" aside={`${rows.length}개 · 초안 있음 ${rows.filter((r) => r.state === "draft" || r.state === "stale").length}/${rows.length}`}>
-              <DraftTable rows={rows} teamQs={teamQs} from={selfHref} preview={scope.preview} />
+              <DraftTable rows={rows} teamQs={teamQs} from={selfHref} preview={scope.preview} finals={finals} />
             </Step>
           </Panel>
         );
@@ -457,7 +466,7 @@ export default async function MyReportPage({ searchParams }: PageProps<"/my/repo
               </div>
             </details>
             <Step n={2} title="과제별 초안" aside={`${cs.length}개 · 초안 있음 ${own.drafted}/${own.total}`}>
-              {own.rows.length ? <DraftTable rows={own.rows} teamQs={teamQs} from={selfHref} preview={scope.preview} /> : <p className="text-ui text-muted">연결된 과제가 없습니다.</p>}
+              {own.rows.length ? <DraftTable rows={own.rows} teamQs={teamQs} from={selfHref} preview={scope.preview} finals={finals} /> : <p className="text-ui text-muted">연결된 과제가 없습니다.</p>}
             </Step>
             <Step n={3} title="확정" id={`${anchor}-submit`}>
               <p className="text-ui text-muted-2">

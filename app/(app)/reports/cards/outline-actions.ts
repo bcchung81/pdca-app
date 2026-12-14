@@ -10,6 +10,7 @@ import { requireUser } from "../../../../lib/auth/dal.ts";
 import { PREVIEW_WRITE_MSG, previewWriteBlocked } from "../../../../lib/auth/preview.ts";
 import { currentPeriod } from "../../../../lib/cards/view.ts";
 import { reportLockedFor } from "../../../../lib/reports/queries.ts";
+import { FINAL_DRAFT_LOCKED_MSG, finalActiveFor } from "../../../../lib/reports/final-queries.ts";
 import { DRAFT_CONFLICT_MSG, OUTLINE_SIDE_COLS, outlineSideKey, saveDraftRow, saveOutlineSide } from "../../../../lib/reports/draft-store.ts";
 import type { Story } from "../../../../lib/reports/blocks.ts";
 import { type Composition, type CompositionEdit, type CompositionOutput, type ShapeChoice, applyCompositionEdit, cleanComposition, compositionFit, compositionIssues, compositionOutSchema, fitComposition, readComposition, shapeChoices, withFixedStory } from "../../../../lib/reports/composition.ts";
@@ -572,6 +573,8 @@ export async function saveReportOutline(uid: string, change: { edit: Composition
   if (await previewWriteBlocked()) return { ok: false, message: PREVIEW_WRITE_MSG };
   const o = await loadOutline(uid);
   if (!o.ok) return o;
+  // 활성 최종본이 있으면 구성안도 못 고침(D2 — loadOutline은 미리보기도 지나므로 쓰기에서만)
+  if (await finalActiveFor(o.supabase, o.card.id, o.year)) return { ok: false, message: FINAL_DRAFT_LOCKED_MSG };
   if (o.outline.mg) return saveMgOutline(uid, o, change);
   const next = "fit" in change ? fitComposition(o.outline, o.ctx.module, o.ctx.head) : (() => {
     const r = applyCompositionEdit(o.outline, change.edit, undefined, o.hayKey);

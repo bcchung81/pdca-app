@@ -24,8 +24,11 @@ import { loadCard, loadReportCardData } from "./load.ts";
 import { fillAgainVisible } from "../../../../../lib/reports/mg-fill-again.ts";
 import { ReportCardPreview } from "./report-card-preview";
 import { ReportFontNotice } from "../../../../../components/reports/report-font-status";
-import { ReportToolbar, ReportToolbarEnd } from "./report-card-toolbar";
+import { FinalChips, ReportToolbar, ReportToolbarEnd } from "./report-card-toolbar";
 import { imageCheckTodos } from "../../../materials/image-pending-load.ts";
+import { FinalPreview } from "../../../../../components/reports/final-preview";
+import { FINAL_SUBMIT_LOCKED_MSG } from "../../../../../lib/reports/final-rules.ts";
+import { FINAL_LOCK_NOTE, withFinalMenu } from "./final-menu.ts";
 
 export const metadata: Metadata = { title: "과제별 초안 · 경평 초안 · 경평AI비서" };
 // Vercel Pro 최대 800초 — 과제별 초안은 판면 맞추기 두 번까지 돌면 300초에 가까움, Hobby 플랜(최대 300초)에서는 배포가 거절되므로 운영은 Pro
@@ -73,7 +76,7 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   const year = Number(currentPeriod().slice(0, 4));
   // 경영관리 카드만: 참고할 주요사업 경평 초안 후보(그 카드를 읽을 수 있는 사람에게만 DB 함수가 돌려줌 — 없거나 오류면 빈 목록이라 주요사업 화면·권한 없는 사람은 그대로) — 카드만 있으면 되므로 재료 조회와 겹침
   const bizP = timer.wrap("biz", mg ? loadBizRefs(supabase, card.id, year) : Promise.resolve([]));
-  const { draft, report, matRows, sibs, outlineSort, locked, priorSections, lens, inspectionLabel, signed, reportMats, comments, edits, described, spec, brokenSpec, stored, recount: recountP, imageFiles: imageP } = await loadReportCardData(supabase, card, { year, staffView, storedOnly: Boolean(viewer) });
+  const { draft, report, matRows, sibs, outlineSort, locked, priorSections, lens, inspectionLabel, signed, reportMats, comments, edits, described, spec, brokenSpec, stored, recount: recountP, imageFiles: imageP, final, finalVersions } = await loadReportCardData(supabase, card, { year, staffView, storedOnly: Boolean(viewer) });
   timer.mark("data");
   const prior = priorChoices(card.data, priorSections);
   const { cardFiles, reportFiles } = sourceFilesOf({ matRows, signed, report, reportMats, described }, card.id);
@@ -91,7 +94,10 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   const composition = readComposition(draft?.outline);
   const outlineModule = composition?.module ?? spec?.module ?? 1;
   const own = !staff && card.team_id === me.team?.id;
-  const canWrite = card.status === "active" && (staff || own) && !locked && !deptView;
+  // 활성 최종본이 있으면 초안 쓰기 전부 막음(D2 — 서버 draftWriteBlock·DB 트리거도 막음, 화면은 헛 요청을 줄임)
+  const canWrite = card.status === "active" && (staff || own) && !locked && !deptView && !final;
+  // 최종본 올리기·내리기(D4·D6 — 서버 final-actions.ts finalGate와 같은 판정): 쓰기 권한자만, 부서 화면 보기·열람 전용은 숨김, 부서는 제출·승인 중이면 막고 까닭
+  const finalWrite = card.status === "active" && (staff || own) && !deptView;
   const stale = Boolean(draft && draft.source_rev !== null && draft.source_rev !== card.data_rev);
   const warnings: string[] = recount?.warnings ?? stored.warnings;
   const unknown: string[] = recount?.unknown ?? [];
@@ -107,7 +113,14 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
   const group = mg ? ((ru === card.eval_unit_id ? unit?.name : MGMT_INDICATORS.find((i) => i.id === ru)?.name) ?? ru) : (unit?.card_group ?? card.eval_unit_id);
   // 분량 보강 다시: 잠김은 부서만이 아니라 누구에게나(제출·승인한 보고서 — 서버 fillReportDraftAgain도 같은 판정)
   const fill = fillAgainVisible({ mg, hasSpec: Boolean(spec?.blocks?.length), outlineApproved: draft?.outline_status === "approved" && Boolean(composition?.mg), canWrite, locked: report?.status === "submitted" || report?.status === "approved" });
-  const menu = menuOf({ uid, teamQs, selfHref: `/reports/cards/${uid}${teamQs}`, reportId: report?.id ?? null, staffView, mg, evalUnitId: card.eval_unit_id, hasSpec: Boolean(spec), version: draft?.updated_at ? String(draft.updated_at) : null, module: spec?.module ?? 1, fill });
+  const menu = withFinalMenu(menuOf({ uid, teamQs, selfHref: `/reports/cards/${uid}${teamQs}`, reportId: report?.id ?? null, staffView, mg, evalUnitId: card.eval_unit_id, hasSpec: Boolean(spec), version: draft?.updated_at ? String(draft.updated_at) : null, module: spec?.module ?? 1, fill }), {
+    uid,
+    hasSpec: Boolean(spec),
+    final: final ? { fileName: final.row.file_name } : null,
+    versions: finalVersions,
+    write: finalWrite,
+    blocked: !staff && locked ? FINAL_SUBMIT_LOCKED_MSG : null,
+  });
 
   // 오른쪽 「AI 초안」 대화: 저장된 구성안·초안·블록 고치기 이력으로 차례, 예전 점검 결과(채울 자료·확인할 것)는 마지막 답의 할 일 하나로(2026-11-04)
   const needs = checkNeedsOf(spec, card.data);
@@ -141,6 +154,7 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
       toolbar={
         <>
           <ReportFontNotice />
+          {final && <FinalChips fileName={final.row.file_name} createdAt={final.row.created_at} pending={final.row.pending} />}
           <ReportToolbar spec={spec} draft={draft} composition={composition} stale={stale} unknown={unknown} bizStale={bizStale} changed={changed} recountFail={recountFail} broken={Boolean(brokenSpec)} imagePending={{ count: recount?.imagePending?.length ?? 0, href: imageChecks[0]?.href ?? null }} />
         </>
       }
@@ -148,8 +162,10 @@ export default async function ReportCardPage({ params, searchParams }: PageProps
       preview={<ReportCardPreview spec={spec} unknown={unknown} imagePending={recount?.imagePending ?? []} weak={needs.weakSentences} canWrite={canWrite} hasOutline={Boolean(composition)} broken={brokenSpec} />}
       outline={outline}
       match={composition ? planMatch(composition, spec?.blocks ?? []) : []}
-      // 처음 볼 판(2026-09-28 사용자 요구): 초안이 있으면 늘 초안, 초안 없이 구성안만 있으면 구성안 판면
-      defaultView={spec ? "draft" : composition ? "outline" : "draft"}
+      // 처음 볼 판(2026-09-28 사용자 요구): 초안이 있으면 늘 초안, 초안 없이 구성안만 있으면 구성안 판면 — 최종본이 있으면 최종본(2026-12-14)
+      defaultView={final ? "final" : spec ? "draft" : composition ? "outline" : "draft"}
+      finalView={final ? <FinalPreview layout={final.row.layout} imageUrl={final.imageUrl} /> : undefined}
+      lockNote={final ? FINAL_LOCK_NOTE : null}
       version={spec && spec.version === 3 && spec.blocks?.length && draft?.updated_at ? String(draft.updated_at) : null}
       humanEdits={spec?.humanEdits ?? []}
       mg={mg}

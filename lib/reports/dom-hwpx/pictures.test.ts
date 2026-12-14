@@ -2,7 +2,8 @@
 // 지키는 것: 허용 주소 판정과 키 뽑기(이 프로젝트 저장소 서명 주소만 · 다른 호스트·프로토콜·버킷·경로 종류 거절 · 첫 경로가 다른 uid면 거절 ·
 // `..`·빈 조각·역슬래시 거절 · 퍼센트 풂) · 형식 판정(PNG·JPEG·GIF·BMP 서명, 모르면 null) · CSS url(…) 읽기 · 스냅숏 그림 주소 모으기 ·
 // resolvePictures: 저장소에는 허용된 키만(그 대상 폴더 안) 요청 · 수·바이트 상한 → 자리만(까닭) · 못 받음·모르는 형식 → 자리만 · 응답 머리 값(ASCII) ·
-// 카드 라우트의 권한 경로(요청 사용자 권한 클라이언트의 storage·카드 uid 폴더·card-originals — 서비스 키 클라이언트를 쓰지 않음)
+// 카드 라우트의 권한 경로(요청 사용자 권한 클라이언트의 storage·카드 uid 폴더·card-originals — 서비스 키 클라이언트를 쓰지 않음) ·
+// 폴더 목록(사업 조판 최종본 그림 「uid/업로드 uuid」 — 목록 안 폴더만, 사업 조판 변환 라우트의 권한 경로)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -230,4 +231,31 @@ test("카드 라우트 권한 경로: 요청 사용자 권한 클라이언트(cr
 
 test("cssUrls: 범위 밖(0x10FFFF 초과·대리 영역) 16진 이스케이프는 던지지 않고 U+FFFD로(CSS 규칙), 정상 이스케이프는 풂", () => {
   assert.deepEqual(cssUrls(String.raw`url("https://a.example/\110000 x\D800 y\AC00 .png")`), ["https://a.example/�x�y가.png"]);
+});
+
+test("폴더 여러 개(사업 조판 최종본 그림 — 「uid/업로드 uuid」 폴더들): 그중 하나로 시작하는 키만 허용 · 같은 카드의 다른 업로드·카드 폴더 바로 아래·다른 카드·다른 버킷은 거절", async () => {
+  const UP = "9f9f9f9f-0000-4000-8000-00000000000a";
+  const UP2 = "9f9f9f9f-0000-4000-8000-00000000000b";
+  const F = { base: BASE, bucket: "report-finals", folder: [`${UID}/${UP}`, `${OTHER}/${UP2}`] };
+  const fin = (p: string, bucket = "report-finals") => signed(p, BASE, bucket);
+  assert.deepEqual(storageObjectPath(fin(`${UID}/${UP}/hwp-abc.png`), F), { ok: true, path: `${UID}/${UP}/hwp-abc.png` });
+  assert.deepEqual(storageObjectPath(fin(`${OTHER.toUpperCase()}/${UP2}/hwp-d.jpg`), F), { ok: true, path: `${OTHER}/${UP2}/hwp-d.jpg` });
+  assert.deepEqual(storageObjectPath(fin(`${UID}/${UP2}/hwp-abc.png`), F), { ok: false, reason: "other-folder" });
+  assert.deepEqual(storageObjectPath(fin(`${UID}/${UP}`), F), { ok: false, reason: "other-folder" });
+  assert.deepEqual(storageObjectPath(fin(`${UID}/${UP}.hwpx`), F), { ok: false, reason: "other-folder" });
+  assert.deepEqual(storageObjectPath(fin(`${UID}/${UP}/../../${OTHER}/a.png`), F), { ok: false, reason: "other-folder" });
+  assert.deepEqual(storageObjectPath(fin(`${UID}/${UP}/a.png`, "card-originals"), F), { ok: false, reason: "not-allowed" });
+  assert.deepEqual(storageObjectPath(fin(`${UID}/${UP}/a.png`), { ...F, folder: [] }), { ok: false, reason: "other-folder" });
+  // 폴더 하나(문자열)는 예전처럼 첫 조각만 견줌
+  assert.deepEqual(storageObjectPath(signed(`${UID}/${UP}/a.png`), O), { ok: true, path: `${UID}/${UP}/a.png` });
+  const { storage, calls } = fakeStorage({ [`${UID}/${UP}/hwp-abc.png`]: PNG, [`${UID}/${UP2}/x.png`]: PNG });
+  const r = await resolvePictures([fin(`${UID}/${UP}/hwp-abc.png`), fin(`${UID}/${UP2}/x.png`), fin(`${UID}/${UP}/hwp-abc.png`, "card-originals")], { ...F, storage });
+  assert.deepEqual(calls, [`report-finals:${UID}/${UP}/hwp-abc.png`]);
+  assert.deepEqual(r.skipped.map((s) => s.reason), ["other-folder", "not-allowed"]);
+});
+
+test("사업 조판 변환 라우트: 최종본이 있을 때만 그림을 받음 — report-finals·그 지표 최종본 폴더들·요청 사용자 권한 storage, 서명 주소를 따라가지 않음", () => {
+  const src = readFileSync(new URL("../../../app/(app)/reports/business/[unit]/hwpx/route.ts", import.meta.url), "utf8");
+  assert.match(src, /r\.finalFolders\.length \? await resolvePictures\(snapshotPictureUrls\(v\.snap\), \{ base: supabaseEnv\(\)\.url, bucket: FINAL_BUCKET, folder: r\.finalFolders, storage: supabase\.storage \}\) : null/);
+  assert.doesNotMatch(src, /supabase\/admin|SUPABASE_SECRET_KEY|createAdminClient|\bfetch\(/);
 });

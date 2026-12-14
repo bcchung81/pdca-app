@@ -11,6 +11,7 @@ import { reportUnitOf } from "../../../../lib/reports/mg-items.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
 import { getCardTrack, getTrack } from "../../../../lib/tracks/current.ts";
 import { CardTrackOnly } from "../../../../components/shell/track-gate";
+import { FinalTag } from "../../../../components/reports/final-tag";
 import type { LooseJson } from "../../../../lib/loose-json.ts";
 
 export const metadata: Metadata = { title: "과제별 초안 · 경평 초안 · 경평AI비서" };
@@ -52,7 +53,7 @@ export default async function ReportCardsPage({ searchParams }: PageProps<"/repo
   const filter = (FILTER_KEYS.find((k) => k === sp.state) ?? "all") as Filter;
   const year = Number(currentPeriod().slice(0, 4));
   const supabase = await createClient();
-  const [{ data: units }, { data: cards }, { data: teams }, { data: drafts }, { data: mats }, { data: reports }, { data: repMats }] = await Promise.all([
+  const [{ data: units }, { data: cards }, { data: teams }, { data: drafts }, { data: mats }, { data: reports }, { data: repMats }, { data: finals }] = await Promise.all([
     supabase.from("eval_units").select("id, name, card_group").eq("track", track).order("sort").order("id"),
     supabase.from("cards").select("id, uid, task_no, title, eval_unit_id, team_id, data_rev, unit:eval_units!inner(track)").eq("status", "active").eq("unit.track", track),
     supabase.from("teams").select("id, name"),
@@ -60,7 +61,10 @@ export default async function ReportCardsPage({ searchParams }: PageProps<"/repo
     supabase.from("card_materials").select("card_id"),
     supabase.from("reports").select("id, eval_unit_id, team_id").eq("year", year),
     supabase.from("report_materials").select("report_id"),
+    // 활성 최종본(2026-12-14) — 과제 줄에 「최종본」(초안 상태는 그대로, 과제 id만 읽음)
+    supabase.from("card_report_finals").select("card_id").eq("year", year).is("withdrawn_at", null),
   ]);
+  const finalIds = new Set((finals ?? []).map((f) => f.card_id as string));
   const teamName = new Map((teams ?? []).map((t) => [t.id as number, t.name as string]));
   const draftOf = new Map(((drafts ?? []) as ListDraftRow[]).map((d) => [d.card_id, d]));
   const matCount = new Map<string, number>();
@@ -134,6 +138,7 @@ export default async function ReportCardsPage({ searchParams }: PageProps<"/repo
                     // 모양 검사(2026-11-17 3차): 앱 밖에서 깨뜨린 초안 하나로 목록 전체가 오류가 되지 않게 — 깨진 초안은 첨부 수 0(초안 있음 셈은 그대로)
                     const spec = readDraftSpec(d?.spec).spec;
                     const st = state(c);
+                    const draftTag = st === "none" ? <Tag>초안 없음</Tag> : st === "stale" ? <Tag tone="warnSolid">다시 만들기 권장</Tag> : <Tag tone="navy">초안 있음</Tag>;
                     const unknown = d?.unknown_numbers?.length ?? 0;
                     // 첨부 = 카드 전용 자료·보고서 추가자료만(전년 절·평가 근거는 sources에 함께 남지만 첨부가 아님)
                     const attached = (spec?.sources ?? []).filter((x) => x.kind === "card" || x.kind === "report").length;
@@ -149,7 +154,16 @@ export default async function ReportCardsPage({ searchParams }: PageProps<"/repo
                         <td className={`${T.td} truncate text-ui text-muted-2`} title={teamName.get(c.team_id) ?? ""}>
                           {teamName.get(c.team_id) ?? "—"}
                         </td>
-                        <td className={T.td}>{st === "none" ? <Tag>초안 없음</Tag> : st === "stale" ? <Tag tone="warnSolid">다시 만들기 권장</Tag> : <Tag tone="navy">초안 있음</Tag>}</td>
+                        <td className={T.td}>
+                          {finalIds.has(c.id) ? (
+                            <span className="flex flex-wrap items-center gap-1">
+                              {draftTag}
+                              <FinalTag />
+                            </span>
+                          ) : (
+                            draftTag
+                          )}
+                        </td>
                         <td className={`${T.td} font-mono text-ui text-muted-2`} title={`초안에 넣은 첨부 ${spec ? `${attached}건` : "—"} / 고를 수 있는 자료 ${can.card + can.report}건(카드 전용 ${can.card} · 보고서 추가자료 ${can.report})`}>
                           {spec ? attached : "—"}/{can.card + can.report}
                         </td>

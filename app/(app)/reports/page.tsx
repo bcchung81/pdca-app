@@ -19,6 +19,7 @@ import { reportUnitOf } from "../../../lib/reports/mg-items.ts";
 import { listReports, loadSubmitCards, materialCounts, openCommentCounts, submitKey } from "../../../lib/reports/queries.ts";
 import { submitReadiness } from "../../../lib/reports/submission.ts";
 import { buildTodoBoard } from "../../../lib/reports/todo-board.ts";
+import { pendingConfirms } from "../../../lib/reports/final/text.ts";
 import { originalFindings, type UnitChunk } from "../../../lib/reports/unit-parts-mg.ts";
 import { loadUnitPartSpecs } from "../../../lib/reports/unit-parts-queries.ts";
 import { createClient } from "../../../lib/supabase/server.ts";
@@ -46,7 +47,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
   const status = STATUSES.includes(one(sp.status) as ReportStatus) ? (one(sp.status) as ReportStatus) : null;
   const year = Number(currentPeriod().slice(0, 4));
   const supabase = await createClient();
-  const [allReports, { data: units }, { data: cardRows }, { data: teams }, submitCards, unitParts, evaluator25] = await Promise.all([
+  const [allReports, { data: units }, { data: cardRows }, { data: teams }, submitCards, unitParts, evaluator25, { data: finals }] = await Promise.all([
     listReports(supabase, year),
     supabase.from("eval_units").select("id, name, card_group, lead_team_id").eq("track", track).order("sort").order("id"),
     supabase.from("cards").select(`id, uid, eval_unit_id, team_id, task_no, ${CARD_PART_COLS}, unit:eval_units!inner(track)`).eq("status", "active").eq("unit.track", track),
@@ -56,6 +57,8 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
     mg ? loadUnitPartSpecs(supabase, year) : Promise.resolve([]),
     // 소관 카드 없는 '25 지적(경영관리) — 그 트랙 지표들의 평가위원 지적 원문을 한 번에
     mg ? supabase.from("knowledge_chunks").select("chunk_key, title, text, unit_type, meta").eq("unit_type", "evaluator_comment").like("chunk_key", "plan-2607/eval25/MG-%").order("seq") : Promise.resolve({ data: [] }),
+    // 활성 최종본(2026-12-14 D7) — 그 과제는 채울 것 모음에서 최종본 글에 남은 【확인】 수만 셈(배치는 읽지 않음, 표가 없으면 빈 목록)
+    supabase.from("card_report_finals").select("card_id, text").eq("year", year).is("withdrawn_at", null),
   ]);
   timer.mark("data");
   // 원장은 필요한 구역만(card-slim), 올해 실적은 카드마다 한 번 읽어 모음·표가 같이 씀
@@ -79,12 +82,14 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
   const visibleUnits = (units ?? []).filter((u) => filtered.some((r) => r.evalUnitId === u.id));
   // 채울 것 모음(재료 결손: 원장 올해 실적 없음·【확인】·초안 없음·근거에 없는 숫자) — 상태 필터와 무관하게 이 트랙 전체
   const submitById = new Map([...submitCards.values()].flat().map((c) => [c.id, c]));
+  const finalPending = new Map((finals ?? []).map((f) => [f.card_id as string, pendingConfirms(String(f.text ?? ""))]));
   const todo = buildTodoBoard({
     units: (units ?? []).map((u) => ({ id: u.id as string, name: u.name as string, cardGroup: (u.card_group as string | null) ?? null })),
     teams: (teams ?? []).map((t) => ({ id: t.id as number, name: t.name as string })),
     cards: cards.flatMap((c) => {
       const submit = submitById.get(c.id as string);
-      return submit && c.team_id ? [{ unitId: c.ru, teamId: c.team_id as number, data: c.data, actuals: c.actuals, submit }] : [];
+      const pending = finalPending.get(c.id as string);
+      return submit && c.team_id ? [{ unitId: c.ru, teamId: c.team_id as number, data: c.data, actuals: c.actuals, submit, final: pending === undefined ? undefined : { pending } }] : [];
     }),
     today,
     reports: reports.map((r) => ({ id: r.id, unitId: r.evalUnitId, teamId: r.teamId })),

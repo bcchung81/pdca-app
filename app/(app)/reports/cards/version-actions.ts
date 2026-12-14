@@ -4,6 +4,7 @@ import { requireUser } from "../../../../lib/auth/dal.ts";
 import { PREVIEW_WRITE_MSG, previewWriteBlocked } from "../../../../lib/auth/preview.ts";
 import { currentPeriod } from "../../../../lib/cards/view.ts";
 import { reportLockedFor } from "../../../../lib/reports/queries.ts";
+import { FINAL_DRAFT_LOCKED_MSG, finalActiveFor, isFinalLockError } from "../../../../lib/reports/final-queries.ts";
 import { saveDraftRow } from "../../../../lib/reports/draft-store.ts";
 import { type DraftVersionItem, type DraftVersionListRow, DRAFT_VERSION_KEEP, RESTORE_SELECT, VERSION_LIST_COLS, restoreBlockReason, restoreRow, versionItems } from "../../../../lib/reports/draft-versions.ts";
 import { createClient } from "../../../../lib/supabase/server.ts";
@@ -31,7 +32,9 @@ async function restoreScope(uid: string, year: number) {
   const staff = me.role !== "dept_user";
   const canWrite = staff || card.team_id === me.team?.id;
   const locked = await reportLockedFor(supabase, card, year);
-  return { me, supabase, card, reason: (preview: boolean) => restoreBlockReason({ preview, active: card.status === "active", locked, canWrite }) };
+  // 활성 최종본이 있으면 되돌리기도 막음(D2 — 다른 까닭이 없을 때 그 문구)
+  const final = await finalActiveFor(supabase, card.id, year);
+  return { me, supabase, card, reason: (preview: boolean) => restoreBlockReason({ preview, active: card.status === "active", locked, canWrite }) ?? (final ? FINAL_DRAFT_LOCKED_MSG : null) };
 }
 
 export type DraftVersionList =
@@ -110,6 +113,7 @@ export async function restoreDraftVersion(uid: string, year: number, versionId: 
   const saved = await saveDraftRow(s.supabase, { cardId: s.card.id, year: y }, r.row, version, "restore");
   if (!saved.ok) {
     if (!saved.conflict) console.error("restoreDraftVersion save", saved.message);
+    if (isFinalLockError(saved.message)) return { ok: false, message: FINAL_DRAFT_LOCKED_MSG };
     return saved.conflict ? { ok: false, conflict: true, message: "그사이 초안이 바뀌었습니다. 화면을 새로 고친 뒤 다시 골라 주세요." } : { ok: false, message: "되돌리지 못했습니다(권한·잠금을 확인해 주세요)." };
   }
   refresh(uid);

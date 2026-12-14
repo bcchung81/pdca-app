@@ -49,7 +49,7 @@ export default async function ReportReviewPage({ params, searchParams }: PagePro
   const teamQ = deptView ? `team=${encodeURIComponent(teamParam)}` : "";
   // 과제별 초안의 없는 숫자는 저장값만 믿지 않고 다시 셈(2026-11-16 — 점선·확인 목록 건수, lib/reports/draft-recount*.ts).
   // 다시 세지 못한 과제는 recountFail(막힘 표지·확인 목록), 모양 검사에 걸린 초안은 spec 없이 옴(2026-11-17 3차)
-  const [comments, cardsForReport, teamCards] = await Promise.all([
+  const [comments, cardsForReport, teamCards, { data: finals }] = await Promise.all([
     listComments(supabase, id),
     loadSubmitCards(supabase, report.year, { evalUnitId: report.evalUnitId, teamId: report.teamId }).then((m) => {
       const cards = m.get(submitKey(report.evalUnitId, report.teamId)) ?? [];
@@ -58,7 +58,10 @@ export default async function ReportReviewPage({ params, searchParams }: PagePro
       return viewer ? kept : recountSubmitCards(supabase, report, cards);
     }),
     loadTeamSubmitCards(supabase, id),
+    // 활성 최종본(2026-12-14) — 과제 줄에 「최종본」(초안 상태는 그대로, 과제 id만 읽음)
+    supabase.from("card_report_finals").select("card_id").eq("year", report.year).is("withdrawn_at", null),
   ]);
+  const finalIds = new Set((finals ?? []).map((f) => f.card_id as string));
   const readiness = submitReadiness(cardsForReport);
   // 확정 단추 판정은 팀 전체 과제(지정 안 된 동료 과제 포함, 2026-11-03 §5-1) — 실패하면 읽은 과제로(서버 확정 검사가 다시 막음)
   const teamReadiness = teamCards ? submitReadiness(withTeamCards(teamCards, cardsForReport)) : readiness;
@@ -95,6 +98,7 @@ export default async function ReportReviewPage({ params, searchParams }: PagePro
       figures: row?.figures ?? 0,
       unknown: row?.unknown ?? 0,
       ...(c.bizStale?.length ? { bizStale: c.bizStale } : {}),
+      ...(finalIds.has(c.id) ? { final: true } : {}),
       html: d?.html ?? null,
       ...(d?.fail ? { recountFail: { label: RECOUNT_FAIL_HEAD, reason: d.fail, warning: recountFailWarning(d.fail) } } : {}),
       cardHref: withReturn(deptView ? `/my?${teamQ}&peek=${c.uid}` : staff ? `/cards?peek=${c.uid}` : `/my?peek=${c.uid}`, selfHref),

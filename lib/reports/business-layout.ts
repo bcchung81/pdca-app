@@ -29,6 +29,8 @@ import { FIT_BAND, HEAD_PART_MM, type HeadMode, LINE_MM, PAGE_MM, chipTitle, fit
 import { bigramSet, groundedSentences, textSimilarity } from "./ground.ts";
 import { PAGE_BUDGET, budgetState, outlineName } from "./outline.ts";
 import { evalNoOf } from "./mg-page-plan.ts";
+import { type FinalSlot, sameSlot } from "./final-slot.ts";
+import type { FinalLayout } from "./final/read.ts";
 import type { ReportSectionSpec } from "./section.ts";
 import { SAME_TEXT_MIN, SAME_TEXT_MIN_BIGRAMS } from "./same-text.ts";
 
@@ -74,10 +76,16 @@ export interface BusinessItem {
   /** 초안을 만들 때의 원장 개정 번호(card_report_drafts.source_rev)와 지금 원장 개정 번호(cards.data_rev) — 다르면 다시 만들기 권장 */
   sourceRev: number | null;
   dataRev: number | null;
+  /**
+   * 활성 최종본(card_report_finals — 부서가 한글에서 다듬어 올린 파일, 2026-12-14 docs/plan/경평초안-최종본-설계.md). 있으면 그 자리는 초안 대신 최종본을 머리째 그대로 끼우고
+   * 높이 = heightMm(머리 빼기·머리 지도 없음), 같은 문장·없는 숫자 등 시스템 점검에서 뺌(D7). folder = 그림 폴더(storage_path에서 확장자 뺀 것), pending = 남은 【확인】 수,
+   * imageUrls = 그림 키 → 서명 주소(화면·사본만 — loadBusinessItems opts.sign)
+   */
+  final?: { id: number; folder: string; layout: FinalLayout; heightMm: number; slot: FinalSlot | null; pending: number; imageUrls?: Record<string, string> };
 }
 
-/** 높이 출처: fit = 초안에 남은 판면 어림(spec.fit.total), estimate = 지금 다시 어림(fitReport — 블록 목록 v3), assigned = 초안이 없거나 옛 초안(v1·v2, 어림 없음)이라 배정 쪽수 × 255mm */
-export type HeightSource = "fit" | "estimate" | "assigned";
+/** 높이 출처: fit = 초안에 남은 판면 어림(spec.fit.total), estimate = 지금 다시 어림(fitReport — 블록 목록 v3), assigned = 초안이 없거나 옛 초안(v1·v2, 어림 없음)이라 배정 쪽수 × 255mm, final = 최종본 흐름 높이 */
+export type HeightSource = "fit" | "estimate" | "assigned" | "final";
 
 export interface LaidSection {
   cardId: string;
@@ -104,6 +112,8 @@ export interface LaidSection {
   fit: "over" | "under" | "ok" | null;
   /** 조판 높이 − 배정 높이(mm) */
   delta: number;
+  /** 최종본 자리(item.final이 있을 때만): 올릴 때 자리 모양이 지금 조판 자리 모양과 같은가(final-slot.ts sameSlot — 다르면 다시 올리기 안내), 남은 【확인】 수 */
+  final?: { slotOk: boolean; pending: number };
   startPage: number;
   endPage: number;
 }
@@ -243,7 +253,7 @@ const key = (s: string | null) => (s ?? "").trim();
 const stale = (it: BusinessItem) => Boolean(it.spec && it.sourceRev !== null && it.dataRev !== null && it.sourceRev !== it.dataRev);
 
 /** 초안 높이(머리 모두 넣은 값): 초안에 남은 어림 → 블록 목록(v3)이면 지금 어림 → 없으면 null */
-export function specHeight(spec: ReportSectionSpec | null): { mm: number; source: Exclude<HeightSource, "assigned"> } | null {
+export function specHeight(spec: ReportSectionSpec | null): { mm: number; source: "fit" | "estimate" } | null {
   if (!spec) return null;
   if (spec.fit && Number.isFinite(spec.fit.total) && spec.fit.total > 0) return { mm: Math.min(spec.fit.total, SECTION_MM_MAX), source: "fit" };
   if (spec.version === 3 && spec.blocks?.length) return { mm: fitReport(spec).total, source: "estimate" };
@@ -397,12 +407,20 @@ export function layoutBusiness(all: BusinessItem[], opts: { mg?: { budget: numbe
   const front = outside ? stackOutside(outside.front, 1) : null;
   const sections: LaidSection[] = items.map((it, i) => {
     const head = heads[i];
-    const h = mg ? (it.spec?.mg ? { mm: mgSpecHeight(it.spec), source: "estimate" as const } : specHeight(it.spec)) : specHeight(it.spec);
+    const fin = it.final;
+    // 최종본은 자리 모양대로 머리째 만든 파일이라 그 흐름 높이 그대로(머리 빼기 0·머리 지도 없음 — 저장값이라 과제 상한까지만)
+    const h: { mm: number; source: Exclude<HeightSource, "assigned"> } | null = fin
+      ? { mm: Math.min(Math.max(0, fin.heightMm), SECTION_MM_MAX), source: "final" }
+      : mg
+        ? it.spec?.mg
+          ? { mm: mgSpecHeight(it.spec), source: "estimate" }
+          : specHeight(it.spec)
+        : specHeight(it.spec);
     const assigned = it.pages * H;
     // 초안이 자기 머리 모드(spec.head — 없으면 all)로 판면을 맞췄으므로 조판의 머리 모드와의 차이만 뺌. 경영관리는 생략한 평가내용 상자·대주제 띠만큼
-    const cut = mg ? (conts[i].eval ? HEAD_PART_MM.eval : 0) + (conts[i].theme ? HEAD_PART_MM.task : 0) : headCut(head) - headCut(it.spec?.head ?? "all");
+    const cut = fin ? 0 : mg ? (conts[i].eval ? HEAD_PART_MM.eval : 0) + (conts[i].theme ? HEAD_PART_MM.task : 0) : headCut(head) - headCut(it.spec?.head ?? "all");
     // 대상사업 머리 지도: 초안·높이 어림이 있는 대상사업 첫 소항목에만(초안 없는 자리는 빈 칸만, 어림 없는 옛 초안은 배정 높이로 셈하므로 더할 곳이 없음)
-    const map = !mg && opts.map && head === "all" && it.spec && h ? bizMapRows(items, heads, i) : null;
+    const map = !fin && !mg && opts.map && head === "all" && it.spec && h ? bizMapRows(items, heads, i) : null;
     const extra = map ? bizMapMm(map) : 0;
     const height = h ? Math.max(0, h.mm - cut) + extra : assigned;
     const fit = !h ? null : height > assigned * FIT_BAND.over ? "over" : height < assigned * FIT_BAND.under ? "under" : "ok";
@@ -420,10 +438,11 @@ export function layoutBusiness(all: BusinessItem[], opts: { mg?: { budget: numbe
       height: round1(height),
       fullHeight: round1(h ? h.mm + extra : assigned),
       source: h ? h.source : "assigned",
-      drafted: Boolean(it.spec),
+      drafted: Boolean(it.spec || fin),
       stale: stale(it),
       fit,
       delta: round1(height - assigned),
+      ...(fin ? { final: { slotOk: sameSlot(fin.slot, { head, ...(mg ? { mgCont: conts[i] } : {}) }), pending: fin.pending } } : {}),
       startPage: 0,
       endPage: 0,
     };
@@ -482,7 +501,7 @@ export function layoutBusiness(all: BusinessItem[], opts: { mg?: { budget: numbe
       budget,
       state: state(pages.length),
       assignedState: state(assigned),
-      drafted: items.filter((it) => it.spec).length,
+      drafted: items.filter((it) => it.spec || it.final).length,
       total: items.length,
       excluded: all.length - items.length,
       blank: round1(pages.reduce((n, p) => n + Math.max(0, H - p.used), 0)),
@@ -574,12 +593,12 @@ const clip = (s: string, n = 40) => {
   return t.length > n ? `${t.slice(0, n)}…` : t;
 };
 
-/** 사업 전체 검사: 같은 문장·같은 짜임·이야기 틀·초안 없음·다시 만들기 권장 */
+/** 사업 전체 검사: 같은 문장·같은 짜임·이야기 틀·초안 없음·다시 만들기 권장. 최종본 과제는 모든 점검에서 뺌(최종본은 시스템 점검 제외·초안이 잠겨 다시 만들 수 없음 — D7) */
 export function businessChecks(items: BusinessItem[]): BusinessChecks {
   // ① 같은 문장 — 문장마다 글자 두 개 묶음을 한 번만 만들고 겹침을 세어 후보를 고른 뒤, 점수는 textSimilarity(규칙 한 곳)로 확인
   const sents: Array<{ item: number; text: string; set: Set<string> }> = [];
   items.forEach((it, i) => {
-    if (!it.spec) return;
+    if (!it.spec || it.final) return;
     const seen = new Set<string>();
     for (const text of sectionSentences(it.spec)) {
       const set = bigramSet(plainText(text));
@@ -610,7 +629,7 @@ export function businessChecks(items: BusinessItem[]): BusinessChecks {
   const bySig = new Map<string, string[]>();
   const byStory = new Map<string, string[]>();
   for (const it of items) {
-    if (!it.spec) continue;
+    if (!it.spec || it.final) continue;
     if (it.spec.version === 3 && it.spec.blocks?.length) {
       const sig = blockSignature(it.spec.blocks);
       bySig.set(sig, [...(bySig.get(sig) ?? []), it.taskNo]);
@@ -626,9 +645,9 @@ export function businessChecks(items: BusinessItem[]): BusinessChecks {
     sameSentenceCount: pairs.length,
     sameLayouts: [...bySig.entries()].filter(([, v]) => v.length > 1).map(([signature, taskNos]) => ({ signature, taskNos })),
     stories: [...byStory.entries()].map(([story, taskNos]) => ({ story, taskNos })).sort((a, b) => b.taskNos.length - a.taskNos.length || a.story.localeCompare(b.story, "ko")),
-    missing: items.filter((it) => !it.spec).map((it) => ({ ...brief(it), pages: it.pages })),
-    stale: items.filter(stale).map(brief),
-    unestimated: items.filter((it) => it.spec && !specHeight(it.spec)).map(brief),
+    missing: items.filter((it) => !it.spec && !it.final).map((it) => ({ ...brief(it), pages: it.pages })),
+    stale: items.filter((it) => !it.final && stale(it)).map(brief),
+    unestimated: items.filter((it) => it.spec && !it.final && !specHeight(it.spec)).map(brief),
   };
 }
 

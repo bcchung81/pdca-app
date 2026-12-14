@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MATERIAL_BUCKET_TABLE, ORPHAN_MIN_AGE_MS, PRUNE_BUCKETS, type RefIndex, addRefs, importFilePaths, isMaterialBucket, isPruneBucket, originalReferenced, planOrphans } from "./orphans.ts";
+import { FINAL_BUCKET, MATERIAL_BUCKET_TABLE, ORPHAN_MIN_AGE_MS, PRUNE_BUCKETS, type RefIndex, addRefs, finalReferenced, importFilePaths, isMaterialBucket, isPruneBucket, originalReferenced, planOrphans } from "./orphans.ts";
 
 const NOW = Date.parse("2026-11-18T12:00:00Z");
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -79,8 +79,9 @@ test("addRefs: 객체 키·깊은 배열·한글 사이에 붙은 이름도 모�
   assert.deepEqual([...index.keys()], ["u"]);
 });
 
-test("PRUNE_BUCKETS: 정리하는 버킷 다섯(knowledge는 범위 밖, 평가구분 자료 파일 eval-materials 더함), isPruneBucket은 그 다섯만", () => {
-  assert.deepEqual([...PRUNE_BUCKETS], ["card-materials", "report-materials", "card-imports", "card-originals", "eval-materials"]);
+test("PRUNE_BUCKETS: 정리하는 버킷 여섯(knowledge는 범위 밖, 평가구분 자료 파일 eval-materials·경평 초안 최종본 report-finals 더함), isPruneBucket은 그 여섯만", () => {
+  assert.deepEqual([...PRUNE_BUCKETS], ["card-materials", "report-materials", "card-imports", "card-originals", "eval-materials", "report-finals"]);
+  assert.equal(isPruneBucket("report-finals"), true);
   assert.equal(isPruneBucket("eval-materials"), true);
   assert.equal(isPruneBucket("card-originals"), true);
   assert.equal(isPruneBucket("knowledge"), false);
@@ -104,4 +105,21 @@ test("첨부 버킷의 참조 표: 카드·보고서는 예전 표 그대로, ev
     now,
   );
   assert.deepEqual(plan, { orphans: ["sg/SG-2/0f8fad5b-d9cb-469f-a165-70867728950e.pdf", "sg/common/7c9e6679-7425-40de-944b-e07fc1f90ae7.hwpx"], referenced: 1, young: 0 });
+});
+
+test("finalReferenced(report-finals — 20261214100000): 행의 storage_path 원본과 확장자를 뺀 폴더 아래 그림만 참조, 다른 업로드·다른 카드·폴더 자체·확장자 없는 경로의 폴더는 아님, 정리 목록에 있음(스크립트는 이 판정으로)", () => {
+  const isRef = finalReferenced(["uid-1/0f8fad5b-d9cb-469f-a165-70867728950e.hwpx", "uid-2/7c9e6679-7425-40de-944b-e07fc1f90ae7.hwp", "uid-3/noext"]);
+  assert.equal(isRef("uid-1/0f8fad5b-d9cb-469f-a165-70867728950e.hwpx"), true, "원본");
+  assert.equal(isRef("uid-1/0f8fad5b-d9cb-469f-a165-70867728950e/hwp-0123456789abcdef.png"), true, "그 업로드의 그림");
+  assert.equal(isRef("uid-2/7c9e6679-7425-40de-944b-e07fc1f90ae7/a/b.png"), true, "그림 키에 폴더가 있어도");
+  assert.equal(isRef("uid-1/0f8fad5b-d9cb-469f-a165-70867728950e/"), false, "폴더 자체");
+  assert.equal(isRef("uid-1/9b2c1e00-0000-4000-8000-000000000000.hwpx"), false, "행 없는 업로드(올리다 만 파일)");
+  assert.equal(isRef("uid-1/9b2c1e00-0000-4000-8000-000000000000/hwp-0123456789abcdef.png"), false, "행 없는 업로드의 그림");
+  assert.equal(isRef("uid-9/0f8fad5b-d9cb-469f-a165-70867728950e.hwpx"), false, "다른 카드 폴더");
+  assert.equal(isRef("uid-3/noext/x.png"), false, "확장자 없는 경로는 그림 폴더 없음");
+  assert.equal(isRef("uid-3/noext"), true);
+  assert.equal(finalReferenced([])("uid-1/a.hwpx"), false);
+  assert.equal(FINAL_BUCKET, "report-finals");
+  assert.equal(isPruneBucket(FINAL_BUCKET), true);
+  assert.equal(isMaterialBucket(FINAL_BUCKET), false, "첨부 표 판정(경로 그대로)이 아니라 finalReferenced — 그림 폴더도 참조");
 });
